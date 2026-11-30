@@ -10,6 +10,17 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.3.9] - 2026-11-30
+
+**Windows and Linux**
+- The operating mode list comes up right the first time. Eco is a battery mode and Turbo/Performance are charger
+  modes, but the first list was drawn before the charger state had been read, so it showed every mode and then
+  removed the ones that did not fit a moment later ("Eco disappears", issue #3).
+
+**Under the hood**
+- Two tests that failed now and then on a busy build machine were fixed at their cause (a setting saved after a
+  debounce, and a shared key-repeat guard), so a release build no longer stops on them.
+
 ## [1.3.8] - 2026-11-30
 
 A diagnostics release for the operating mode on the AN16-61 with BIOS 1.53 (issue #3).
