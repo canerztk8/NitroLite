@@ -19,7 +19,10 @@ NFPM_SHA256=6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-curl -fsSL -o "$work/nfpm.tar.gz" \
+# GitHub's release download host answers a transient error now and then (HTTP 618 stopped the v1.3.9 Linux package
+# and a CI run on the same day), so a failed download is retried before the build gives up. The digest check below
+# still decides whether what arrived is the packager we pinned.
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 -o "$work/nfpm.tar.gz" \
     "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
 echo "${NFPM_SHA256}  $work/nfpm.tar.gz" | sha256sum -c - >&2
 tar -xzf "$work/nfpm.tar.gz" -C "$work" nfpm
