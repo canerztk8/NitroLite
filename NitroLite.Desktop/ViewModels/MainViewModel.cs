@@ -1843,6 +1843,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Whether the charger is in, read from the platform without storing it, or null when the platform cannot say. Only
+    /// for a card list built before <see cref="ReadPowerState"/> has run.
+    /// </summary>
+    private bool? PeekAcPower()
+    {
+        if (_powerState == null) return null;
+        try
+        {
+            return _powerState().OnAc;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Re-filters the mode cards without writing the mode back. The machine is already in the mode it is in, and a
     /// rebuild that applied it would fight the firmware every time the charger was plugged in.
     /// </summary>
@@ -10982,7 +10999,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // The rule only applies when the platform can say which source is in use. An unknown source is not evidence
         // that Eco is unavailable, and hiding a working card is worse than showing one that turns out to be a no-op.
         var active = running ?? SelectedMode?.Mode ?? _settings.LastOperatingMode ?? OperatingMode.Default;
-        var (showHighPower, showEco) = OnAcPower is bool onAc
+
+        // The first list is built in the constructor, before the charger state has been read. Asking the platform here
+        // (a read only: the property and its side effects stay untouched) keeps that first list from showing every card
+        // and losing the charger-side ones a moment later (issue #3: "Eco disappears").
+        var source = OnAcPower ?? PeekAcPower();
+        var (showHighPower, showEco) = source is bool onAc
             ? ModePolicy.VisibleModeGroups(onAc, active)
             : (true, true);
 
