@@ -296,7 +296,7 @@ public sealed class CleanupBTests : IDisposable
         // A failed step does not stop the rest, and the result says something failed.
         Assert.Equal(new[] { "one", "two", "three", "four" }, order);
         Assert.Equal(1, code);
-        Assert.Equal(FanMode.Auto, hardware.FanWrites.Last().Mode);
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
         Assert.False(settings.FanCurveEnabled);
         Assert.False(settings.SchoolModeEnabled);
 

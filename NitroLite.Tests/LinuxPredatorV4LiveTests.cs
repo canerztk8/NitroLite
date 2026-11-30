@@ -544,7 +544,12 @@ public class LinuxPredatorV4LiveTests
     public async Task NitroKeyListener_StartAndStopFromTwoThreads_NeverLeaveAReaderOnAClosedDevice()
     {
         var source = new CountingSource(emptyFirst: false);
-        using var listener = new LinuxNitroKeyListener(source);
+
+        // The listener's debounce guard is shared by every reader it ever starts. A reader that lives for a moment
+        // during the start/stop storm already "pressed" the key (nobody listens yet), and with the default 400 ms window
+        // the real press after the storm was swallowed as a duplicate. A zero window leaves this test about the
+        // lifecycle only; debouncing has its own tests.
+        using var listener = new LinuxNitroKeyListener(source, new NitroKeyDebounceGuard(0));
 
         var starter = Task.Run(() => { for (var i = 0; i < 100; i++) listener.Start(); });
         var stopper = Task.Run(() => { for (var i = 0; i < 100; i++) listener.Stop(); });

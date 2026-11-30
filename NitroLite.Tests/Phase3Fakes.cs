@@ -40,6 +40,34 @@ internal static class Phase3Fakes
         }
     }
 
+    /// <summary>
+    /// A list several threads can add to while a test reads it. Every read works on a copy taken under the lock, so a
+    /// test never sees a half-written entry or an enumeration that changes under it.
+    /// </summary>
+    internal sealed class LockedList<T> : IReadOnlyList<T>
+    {
+        private readonly object _gate = new();
+        private readonly List<T> _items = new();
+
+        public void Add(T item) { lock (_gate) _items.Add(item); }
+
+        public void Clear() { lock (_gate) _items.Clear(); }
+
+        public int Count { get { lock (_gate) return _items.Count; } }
+
+        public T this[int index] { get { lock (_gate) return _items[index]; } }
+
+        public bool Exists(Predicate<T> match) { lock (_gate) return _items.Exists(match); }
+
+        public List<T> FindAll(Predicate<T> match) { lock (_gate) return _items.FindAll(match); }
+
+        public List<T> Snapshot() { lock (_gate) return new List<T>(_items); }
+
+        public IEnumerator<T> GetEnumerator() => Snapshot().GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     /// <summary>A battery that answers one fixed snapshot and keeps its wear history in memory.</summary>
     internal sealed class FakeBattery : IBatteryHealthService
     {
@@ -453,7 +481,11 @@ internal static class Phase3Fakes
         /// Every fan write with the speed it asked for. Kept apart from <see cref="Writes"/> so a test can assert the
         /// percentage a curve produced without changing the order-only assertions the other tests make.
         /// </summary>
-        public List<(FanMode Mode, int CpuPercent, int GpuPercent)> FanWrites { get; } = new();
+        /// <remarks>
+        /// Written from the fan loop and the debounced slider write while the test thread reads and clears it, so it is
+        /// a locked list that hands out copies. A plain <see cref="List{T}"/> lost or resurrected entries around Clear.
+        /// </remarks>
+        public LockedList<(FanMode Mode, int CpuPercent, int GpuPercent)> FanWrites { get; } = new();
 
         public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
         {

@@ -47,7 +47,11 @@ public class RampTargetAndAdapterTests
         await Phase3Fakes.WaitUntilAsync(() =>
             hardware.FanWrites.Exists(w => w.CpuPercent == 64 && w.GpuPercent == 37));
 
-        // The stored pair follows the sliders, so a restart opens on what the user set.
+        // The stored pair follows the sliders, so a restart opens on what the user set. It is saved by the debounced
+        // slider write (400 ms), while the fan loop can already have written the same pair, so the wait above does not
+        // imply it: wait for the store itself instead of asserting at once.
+        await Phase3Fakes.WaitUntilAsync(() =>
+            settings.CustomFanCpuPercent == 64 && settings.CustomFanGpuPercent == 37);
         Assert.Equal(64, settings.CustomFanCpuPercent);
         Assert.Equal(37, settings.CustomFanGpuPercent);
     }
