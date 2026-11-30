@@ -9714,6 +9714,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 : WithoutLightingElevationAsync(turnOff);
         }
 
+        // Same two conditions the restore hook below returns on: the step is not reported as restored when it wrote nothing.
+        school.LightingWritesAllowed = () => !_settings.IsBacklightOff && !LightingUnsupported;
+
         if (school.RestoreLightingAsync is { } restore)
         {
             school.RestoreLightingAsync = async () =>

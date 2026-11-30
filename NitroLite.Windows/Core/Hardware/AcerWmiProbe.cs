@@ -57,6 +57,17 @@ public sealed record AcerWmiProbeResult
     /// </summary>
     public bool InstanceAccessDenied { get; init; }
 
+    internal const string InvalidParametersCode = "0x8004102F";
+
+    /// <summary>
+    /// True for the expected outcome on a dynamic class whose instances were not refused: the class-level call failed
+    /// with <c>WBEM_E_INVALID_METHOD_PARAMETERS</c>, which says nothing about the provider. Not a failure, not a success.
+    /// </summary>
+    public bool ClassLevelCallNotApplicable =>
+        ClassPresent && !TimedOut && DynamicClass && !InstanceAccessDenied && !CallSucceeded
+        && !string.IsNullOrEmpty(CallMethod)
+        && CallError.Contains("8004102F", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>One line for the report: registered but silent, working, or absent.</summary>
     public string Summary
     {
@@ -67,6 +78,8 @@ public sealed record AcerWmiProbeResult
             if (InstanceAccessDenied)
                 return $"registered ({Methods.Count} methods, dynamic), instance access denied: needs elevation";
             if (string.IsNullOrEmpty(CallMethod)) return $"registered ({Methods.Count} methods), not called";
+            if (ClassLevelCallNotApplicable)
+                return $"registered ({Methods.Count} methods, dynamic), class-level call not applicable ({InvalidParametersCode}); instance reachable";
             return CallSucceeded
                 ? $"registered, {CallMethod} answered"
                 : $"registered ({Methods.Count} methods), {CallMethod} failed: {CallError}";

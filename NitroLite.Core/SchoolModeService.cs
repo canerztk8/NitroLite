@@ -251,6 +251,13 @@ public sealed class SchoolModeService : IDisposable
     /// <summary>Puts the keyboard backlight back the way the user had it.</summary>
     public Func<Task>? RestoreLightingAsync { get; set; }
 
+    /// <summary>
+    /// Asked just before the keyboard light is put back. False means the lighting hooks are deliberately silent (the
+    /// model profile switches keyboard lighting off, or the user turned the light off meanwhile): nothing is written,
+    /// so the "Klavye ışığı" step must not be reported as restored. Null means "allowed".
+    /// </summary>
+    public Func<bool>? LightingWritesAllowed { get; set; }
+
     public bool IsEnabled => _settings.SchoolModeEnabled;
 
     /// <summary>Applies school mode, recording what it replaces first. Already on: re-applies without re-recording.</summary>
@@ -558,7 +565,9 @@ public sealed class SchoolModeService : IDisposable
 
         if (backup.LightingWasOn)
         {
-            if (RestoreLightingAsync == null) backup.LightingWasOn = false;
+            // A gate that says "no writes" means the hook returns without touching the keyboard: there is nothing to
+            // report as restored, and nothing to keep in the record either.
+            if (RestoreLightingAsync == null || LightingWritesAllowed?.Invoke() == false) backup.LightingWasOn = false;
             else
             {
                 try

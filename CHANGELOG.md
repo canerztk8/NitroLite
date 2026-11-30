@@ -10,6 +10,24 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.3.7] - 2026-11-30
+
+Fixes from the Nitro Lite NL16-71G report (issue #15), and the Linux fixes that were waiting for a release.
+
+**Windows**
+- On a model whose profile marks the keyboard lighting methods as unsupported (the NL16-71G), no lighting write is
+  sent any more: not from the lighting page, not when the colour is put back at start-up or after sleep, not from school
+  mode and not from the `fix-lighting` command. The firmware refused them, and each refusal disabled the control for
+  the session. The lighting page now says the keyboard lighting is not reachable on that machine.
+- The keyboard lighting read-back note names the effect and colour it wrote instead of "wrote ?".
+- Switching school mode off no longer reports the keyboard light as restored when nothing was written.
+
+**Hardware report**
+- The list of Acer WMI methods and their signatures moved to the end of the report. The GitHub link is limited in
+  length, and the list in the middle used it up, so the sensor, fallback and read-back sections were cut off.
+- `wmi.gamingFunction` no longer reads "Failed" on firmware whose Acer WMI class only answers through its instance;
+  the class-level call is expected to fail there, and the report says so.
+
 **Linux**
 - The `predator_v4` button (and its undo) now applies at once: `acer_wmi` is reloaded with the option, so fan RPM and
   the Acer modes appear without a restart. If the module is in use, the file waits for the next boot as before; if the

@@ -303,6 +303,37 @@ public class HardwareIdentityTests
         Assert.Equal(expected, AcerWmiProbe.ExtractVersion(description));
 
     [Fact]
+    public void AcerWmiProbe_DynamicClassWithReachableInstance_IsNotReportedAsAFailure()
+    {
+        var wmi = new AcerWmiProbeResult
+        {
+            ClassPresent = true,
+            DynamicClass = true,
+            InstanceAccessDenied = false,
+            Methods = new[] { "GetGamingLED" },
+            CallMethod = "GetGamingLED",
+            CallSucceeded = false,
+            CallError = "InvalidMethodParameters (0x8004102F)"
+        };
+
+        Assert.DoesNotContain("failed", wmi.Summary);
+        Assert.Contains("class-level call not applicable", wmi.Summary);
+
+        var snapshot = CapabilityProbe.Probe(
+            new DeviceIdentity { ModelCode = "NL16-71G", IsAcer = true },
+            ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _),
+            new SchemaProbeResult
+            {
+                Wmi = wmi,
+                AcerClassGuids = new Dictionary<string, string>(),
+                Registry = AcerRegistrySnapshot.Empty
+            });
+        var cap = snapshot.Find(CapabilitySnapshot.WmiGamingFunction)!;
+        Assert.Equal(HardwareProbeOutcome.Unknown, cap.Outcome);
+        Assert.Contains("class-level call not applicable (0x8004102F); instance reachable", cap.Detail);
+    }
+
+    [Fact]
     public void AcerWmiProbe_SummaryNamesTheFailureWhenTheCallFails()
     {
         var result = new AcerWmiProbeResult

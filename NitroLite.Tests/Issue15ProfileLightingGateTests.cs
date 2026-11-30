@@ -19,6 +19,18 @@ namespace NitroLite.Tests;
 /// <remarks>Every write goes to <see cref="A3Hardware"/>, which records it and touches nothing.</remarks>
 public class Issue15ProfileLightingGateTests
 {
+    /// <summary>
+    /// A settings path in a folder of its own. The shared helper puts every settings file straight into the temp folder,
+    /// and the keyboard state store sits next to it, so <c>%TEMP%\active_rgb_state.json</c> is shared by every test:
+    /// an "OFF" another test left there made the re-assertion here write nothing.
+    /// </summary>
+    private static string TempSettingsPath()
+    {
+        var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "nitrolite-i15-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(folder);
+        return System.IO.Path.Combine(folder, "settings.json");
+    }
+
     private static readonly DeviceIdentity Nl16 = new()
     {
         Manufacturer = "Acer", Model = "Nitro NL16-71G", ModelCode = "NL16-71G", ModelFamily = "Nitro Lite",
@@ -152,6 +164,24 @@ public class Issue15ProfileLightingGateTests
         var normal = AppHost.GuardSchoolLightingByProfile(School(hardware, settings), An16_41);
         await normal.RestoreLightingAsync!();
         Assert.NotEmpty(hardware.LightingSnapshot());
+    }
+
+    [Fact]
+    public async Task SwitchingSchoolModeOff_OnAModelWithoutKeyboardLighting_DoesNotReportTheLightAsRestored()
+    {
+        var settings = LitSettings();
+        settings.SchoolModeEnabled = true;
+        var hardware = new A3Hardware { ReportedLighting = settings.KeyboardLighting };
+        var school = AppHost.GuardSchoolLightingByProfile(School(hardware, settings), Nl16);
+        var setting = SchoolModeService.PowerSettings[0];
+        System.IO.File.WriteAllText(school.BackupPath!, "{\"PowerSettings\":[{\"SubGroup\":\"" + setting.SubGroup
+            + "\",\"Setting\":\"" + setting.Setting + "\",\"PreviousDc\":55}],\"Mode\":0,\"Fan\":0,"
+            + "\"LightingWasOn\":true,\"EnabledUtc\":\"" + DateTime.UtcNow.ToString("O") + "\"}");
+
+        var outcome = await school.DisableAsync();
+
+        Assert.DoesNotContain(Loc.T("Klavye ışığı"), outcome.Applied);
+        Assert.Empty(hardware.LightingSnapshot());
     }
 
     private sealed class Platform : IPlatformSnapshot

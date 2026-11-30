@@ -413,6 +413,36 @@ public class SchoolModeServiceTests
     }
 
     [Fact]
+    public async Task DisableAsync_WhenLightingWritesAreNotAllowed_DoesNotReportTheKeyboardLightAsRestored()
+    {
+        var h = new Harness().WithPreviousValues();
+        h.Service.TurnLightingOffAsync = () => Task.FromResult(true);
+        h.Service.RestoreLightingAsync = () => Task.CompletedTask; // a guard that returns without writing
+        h.Service.LightingWritesAllowed = () => false;
+
+        await h.Service.EnableAsync();
+        var outcome = await h.Service.DisableAsync();
+
+        Assert.DoesNotContain(Loc.T("Klavye ışığı"), outcome.Applied);
+        Assert.DoesNotContain(Loc.T("Klavye ışığı"), outcome.Failed);
+        Assert.False(h.ReadBackup()?.LightingWasOn ?? false);
+    }
+
+    [Fact]
+    public async Task DisableAsync_WhenLightingWritesAreAllowed_StillReportsTheKeyboardLightAsRestored()
+    {
+        var h = new Harness().WithPreviousValues();
+        h.Service.TurnLightingOffAsync = () => Task.FromResult(true);
+        h.Service.RestoreLightingAsync = () => Task.CompletedTask;
+        h.Service.LightingWritesAllowed = () => true;
+
+        await h.Service.EnableAsync();
+        var outcome = await h.Service.DisableAsync();
+
+        Assert.Contains(Loc.T("Klavye ışığı"), outcome.Applied);
+    }
+
+    [Fact]
     public async Task DisableAsync_DoesNotRestoreTheKeyboardBacklightWhenItWasAlreadyOff()
     {
         var h = new Harness().WithPreviousValues();

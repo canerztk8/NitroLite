@@ -1055,6 +1055,7 @@ public sealed class AppHost : IDisposable
 
         if (service.TurnLightingOffAsync != null) service.TurnLightingOffAsync = () => Task.FromResult(false);
         if (service.RestoreLightingAsync != null) service.RestoreLightingAsync = () => Task.CompletedTask;
+        service.LightingWritesAllowed = () => false; // so the switch-off does not report a restore that wrote nothing
         return service;
     }
 

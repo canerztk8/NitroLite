@@ -345,6 +345,11 @@ public static class CapabilityProbe
         if (wmi.CallSucceeded)
             return HardwareProbeResult.Supported(CapabilitySnapshot.WmiGamingFunction, wmi.CallMethod);
 
+        // Expected on a dynamic class (methods live on instances): neither a failure nor a confirmation.
+        if (wmi.ClassLevelCallNotApplicable)
+            return HardwareProbeResult.Unknown(CapabilitySnapshot.WmiGamingFunction,
+                $"dynamic class: class-level call not applicable ({AcerWmiProbeResult.InvalidParametersCode}); instance reachable");
+
         return HardwareProbeResult.Failed(CapabilitySnapshot.WmiGamingFunction,
             string.IsNullOrWhiteSpace(wmi.CallError) ? "no method answered" : wmi.CallError);
     }
