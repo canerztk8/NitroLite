@@ -318,10 +318,24 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (UseAcerNativeProfiles?.Invoke() == true)
         {
             if (!AcerNativeProfiles.Modes.Contains(mode)) return false;
-            if (backend == _agent && await _agent.GetOperatingModeAsync().ConfigureAwait(false) != null)
-                return await _agent.SetOperatingModeAsync(mode).ConfigureAwait(false)
-                    && await _agent.GetOperatingModeAsync().ConfigureAwait(false) == mode;
-            return await AcerNativeProfiles.SetAsync(mode).ConfigureAwait(false);
+            string route;
+            if (backend == _agent)
+            {
+                if (await _agent.GetOperatingModeAsync().ConfigureAwait(false) != null)
+                {
+                    var setOk = await _agent.SetOperatingModeAsync(mode).ConfigureAwait(false);
+                    // Read back only after an accepted set, as before: a refused set sends the service nothing more.
+                    var readBack = setOk ? await _agent.GetOperatingModeAsync().ConfigureAwait(false) : null;
+                    var applied = setOk && readBack == mode;
+                    var detail = NativeProfileLog.AgentDetail(mode, setOk, readBack);
+                    if (applied) AppLog.Info("Operating mode set (Acer agent)", detail);
+                    else AppLog.Warn("Operating mode was not set (Acer agent)", detail);
+                    return applied;
+                }
+                route = "agent gave no mode, fell back to pipe";
+            }
+            else route = "active backend is not the agent, pipe";
+            return await AcerNativeProfiles.SetAsync(mode, route).ConfigureAwait(false);
         }
         if (UseWindowsModes) return SetWindowsPowerMode(mode);
 

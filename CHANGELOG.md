@@ -10,6 +10,17 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.3.8] - 2026-11-30
+
+A diagnostics release for the operating mode on the AN16-61 with BIOS 1.53 (issue #3).
+
+**Windows**
+- On that BIOS the operating mode is switched through Acer's own hardware service, and that path wrote nothing to
+  the log, so a mode that did not stick left no trace. Every mode change on it now logs one line: which route it took
+  (the Acer agent or the service pipe), the mode before, the service's answer to the write, each read-back after it,
+  and whether the mode was applied. A mode read that keeps failing is logged once, and again only when the failure
+  changes. The behaviour of the write itself is unchanged.
+
 ## [1.3.7] - 2026-11-30
 
 Fixes from the Nitro Lite NL16-71G report (issue #15), and the Linux fixes that were waiting for a release.
