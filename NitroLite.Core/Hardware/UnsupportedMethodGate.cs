@@ -45,6 +45,16 @@ public static class UnsupportedMethodGate
         profile?.UnsupportedMethods.Contains(OperatingModeMethod, StringComparer.OrdinalIgnoreCase) == true;
 
     /// <summary>
+    /// True when the profile lists a keyboard-lighting method (<c>SetGamingRgbKb</c>, <c>SetGamingKBBacklight</c>) as
+    /// unsupported: the model has said, in the profile, that the firmware accepts a lighting write and ignores it. Unlike
+    /// a Windows probe's "no keyboard", which the write path can contradict, this is a recorded fact about the model, so
+    /// nothing may send a lighting write on its account.
+    /// </summary>
+    public static bool DisablesKeyboardLighting(ModelProfile? profile) =>
+        profile != null && profile.UnsupportedMethods.Any(m =>
+            Methods.TryGetValue(m, out var capability) && capability == nameof(HardwareCapabilities.KeyboardLighting));
+
+    /// <summary>
     /// <paramref name="capabilities"/> with every capability the profile lists a method for switched off.
     /// <paramref name="disabled"/> names what was switched off and why, for the log and the report.
     /// </summary>

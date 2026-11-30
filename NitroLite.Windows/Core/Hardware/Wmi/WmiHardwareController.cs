@@ -897,7 +897,9 @@ public sealed class WmiHardwareController : IHardwareController
             ReadBackPolicy.KeyboardLighting,
             write: async () => await WriteLightingAsync(request).ConfigureAwait(false),
             readBack: ReadLightingStateAsync,
-            matches: observed => observed.Rgb == target.Rgb).ConfigureAwait(false);
+            matches: observed => observed.Rgb == target.Rgb,
+            // Named so a refusal reads "wrote STATIC #00E5FF", not "wrote ?" (issue 15).
+            requested: string.Create(CultureInfo.InvariantCulture, $"{request.Effect} #{target.Rgb:X6}")).ConfigureAwait(false);
 
         // After the policy's own verdict, which would clear a note made earlier: a colour that reads back is still not
         // proof the keys show it when the firmware refused the static lock.

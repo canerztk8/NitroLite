@@ -243,8 +243,6 @@ public static class HardwareReport
         sb.AppendLine("| Acer WMI | |");
         sb.AppendLine("| --- | --- |");
         AppendRow(sb, "AcerGamingFunction", probe.FromCache ? "not read (cached snapshot)" : probe.Wmi.Summary);
-        AppendRow(sb, "Methods", string.Join(", ", probe.Wmi.Methods));
-        AppendRow(sb, "Signatures", string.Join("<br>", probe.Wmi.Signatures));
         AppendRow(sb, "Acer classes", probe.AcerClassGuids.Count == 0
             ? "not read (cached snapshot)"
             : string.Join(", ", probe.AcerClassGuids.Select(p => $"{p.Key} {p.Value}")));
@@ -360,6 +358,15 @@ public static class HardwareReport
             foreach (var rejection in probe.Rejections) sb.AppendLine($"- {Escape(rejection)}");
             sb.AppendLine();
         }
+
+        // Last on purpose (issue 15): the GitHub link is capped at 7 000 characters and cuts the body from the end.
+        // Two dozen signatures in the middle used the whole budget, so the sensor, fallback and read-back sections
+        // never reached the issue. The list is long and nearly the same on every model, so it is the cheapest to lose.
+        sb.AppendLine("| Acer WMI methods | |");
+        sb.AppendLine("| --- | --- |");
+        AppendRow(sb, "Methods", string.Join(", ", probe.Wmi.Methods));
+        AppendRow(sb, "Signatures", string.Join("<br>", probe.Wmi.Signatures));
+        sb.AppendLine();
 
         sb.AppendLine("_No serial number, machine UUID, user name, file path or log content is included._");
 

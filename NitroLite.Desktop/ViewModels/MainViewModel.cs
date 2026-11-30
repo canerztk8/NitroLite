@@ -3318,7 +3318,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// offering a deck of controls whose every press fails. Windows keeps its controls, because its probe can answer
     /// "no keyboard" on a machine whose keyboard the write path paints (see <see cref="ApplyReactiveColour"/>).
     /// </summary>
-    public bool LightingUnsupported => _hardware != null && PlatformSaidNo && !_capabilities.KeyboardLighting;
+    /// <remarks>
+    /// The model profile counts as the same kind of answer: a profile that lists the keyboard-lighting methods as
+    /// unsupported (the Nitro Lite NL16-71G) is a recorded fact, not a probe that could not ask, so on Windows too no
+    /// lighting write goes out for it.
+    /// </remarks>
+    public bool LightingUnsupported =>
+        _hardware != null && (PlatformSaidNo || ProfileSaidNoLighting) && !_capabilities.KeyboardLighting;
+
+    /// <summary>True when the matched model profile lists a keyboard-lighting method as unsupported.</summary>
+    private bool ProfileSaidNoLighting => UnsupportedMethodGate.DisablesKeyboardLighting(ResolveGateProfile());
+
+    /// <summary>
+    /// True when the lighting page is covered because the platform (Linux) said there is no path. The explanation
+    /// there names the Linux kernel module, so it is not shown when only the model profile switched the lighting off.
+    /// </summary>
+    public bool LightingUnsupportedByPlatform => LightingUnsupported && PlatformSaidNo;
 
     /// <summary>
     /// True only when a real platform snapshot says its negatives are conclusive. Unlike
@@ -7858,6 +7873,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Raise(nameof(FanControlAvailable));
             Raise(nameof(LightingAvailable));
             Raise(nameof(LightingUnsupported));
+            Raise(nameof(LightingUnsupportedByPlatform));
             Raise(nameof(LightingControlsEnabled));
             Raise(nameof(CoolBoostAvailable));
             Raise(nameof(BacklightTimeoutAvailable));
@@ -9342,7 +9358,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task TurnOffLightingAsync()
     {
-        if (_hardware == null) return;
+        if (_hardware == null || LightingUnsupported) return;
 
         // A slider moved a moment ago still has its colour waiting out the debounce. Turning the lights off overrules
         // it; left queued, it would run after the "off" write and light the keys again.
@@ -9692,14 +9708,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (school.TurnLightingOffAsync is { } turnOff)
         {
-            school.TurnLightingOffAsync = () => WithoutLightingElevationAsync(turnOff);
+            // A model whose profile switches the keyboard lighting off gets no school-mode lighting write either.
+            school.TurnLightingOffAsync = () => LightingUnsupported
+                ? Task.FromResult(false)
+                : WithoutLightingElevationAsync(turnOff);
         }
 
         if (school.RestoreLightingAsync is { } restore)
         {
             school.RestoreLightingAsync = async () =>
             {
-                if (_settings.IsBacklightOff) return;
+                if (_settings.IsBacklightOff || LightingUnsupported) return;
                 await WithoutLightingElevationAsync(async () =>
                 {
                     await restore().ConfigureAwait(true);
@@ -10282,10 +10301,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            if (_platform?.Identity is not { } identity) return capabilities;
-
-            _gateProfile ??= ProfileCatalog.Load().Match(identity);
-            var gated = UnsupportedMethodGate.Apply(capabilities, _gateProfile, out var disabled);
+            var gated = UnsupportedMethodGate.Apply(capabilities, ResolveGateProfile(), out var disabled);
             foreach (var note in disabled) AppLog.Info("A control was switched off by the model profile", note);
             return gated;
         }
@@ -10297,6 +10313,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private ModelProfile? _gateProfile;
+    private bool _gateProfileFailed;
+
+    /// <summary>
+    /// The matched model profile, resolved on first use from the platform identity. One place for both the capability
+    /// gate and the lighting gate, so a write that runs before the capabilities are read (school mode's orphan
+    /// recovery at start) already sees the profile.
+    /// </summary>
+    private ModelProfile? ResolveGateProfile()
+    {
+        if (_gateProfile != null || _gateProfileFailed || _platform?.Identity is not { } identity) return _gateProfile;
+
+        try
+        {
+            _gateProfile = ProfileCatalog.Load().Match(identity);
+        }
+        catch (Exception ex)
+        {
+            _gateProfileFailed = true;
+            AppLog.Warn("The model profile could not be applied to the capabilities", ex.Message);
+        }
+
+        return _gateProfile;
+    }
 
     // ---------------------------------------------------------------- resume and the mode read-back
 

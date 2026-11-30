@@ -174,6 +174,7 @@ public sealed partial class MainViewModel
                 Raise(nameof(FanControlAvailable));
                 Raise(nameof(LightingAvailable));
                 Raise(nameof(LightingUnsupported));
+                Raise(nameof(LightingUnsupportedByPlatform));
                 Raise(nameof(LightingControlsEnabled));
                 Raise(nameof(CoolBoostAvailable));
                 Raise(nameof(BacklightTimeoutAvailable));

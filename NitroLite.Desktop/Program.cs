@@ -218,7 +218,7 @@ internal static class Program
                 : null;
 
             int code = CliTaskRunner.RunAsync(command, services.Hardware, services.Settings, services.AutoStart,
-                    steps, Console.Out)
+                    steps, Console.Out, profile: MatchProfile(services.Platform))
                 .GetAwaiter().GetResult();
 
             // The tasks change settings (optimize records the mode restore-optimize goes back to; uninstall-cleanup
@@ -275,6 +275,20 @@ internal static class Program
 
         return CliTaskRunner.BuildUninstallCleanupSteps(
             services.Settings, services.SchoolMode, services.Debloat, systemCleanup, elevatedTask);
+    }
+
+    /// <summary>The model profile for the machine the CLI run is on, or null when it cannot be matched.</summary>
+    private static ModelProfile? MatchProfile(IPlatformSnapshot? platform)
+    {
+        try
+        {
+            return platform?.Identity is { } identity ? ProfileCatalog.Load().Match(identity) : null;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The model profile could not be matched for the CLI command", ex.Message);
+            return null;
+        }
     }
 
     /// <summary>

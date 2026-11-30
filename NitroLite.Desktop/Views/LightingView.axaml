@@ -696,7 +696,7 @@
             <TextBlock Classes="section" Text="{Binding Labels.LightingUnsupportedTitle}"
                        HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
             <TextBlock Classes="hint" Text="{Binding Labels.LightingUnsupportedHint}" TextWrapping="Wrap"
-                       TextAlignment="Center" />
+                       TextAlignment="Center" IsVisible="{Binding LightingUnsupportedByPlatform}" />
           </StackPanel>
         </Border>
       </Grid>

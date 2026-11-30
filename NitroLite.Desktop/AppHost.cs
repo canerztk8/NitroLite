@@ -896,7 +896,7 @@ public sealed class AppHost : IDisposable
             PowerState = WindowsPowerStatus.Read
         };
 
-        var schoolMode = CreateWindowsSchoolMode(settings, hybrid);
+        var schoolMode = CreateWindowsSchoolMode(settings, hybrid, identity);
 
         AppLog.Info("The Windows hardware backend was attached",
             $"model={identity.ModelCode} board={identity.BoardProduct} BIOS={identity.BiosVersion} CPU={identity.CpuName} " +
@@ -920,7 +920,7 @@ public sealed class AppHost : IDisposable
     /// panel, and the display service for the refresh rate. The lighting hooks are wired here rather than inside the
     /// state machine so the machine-independent half stays free of the keyboard protocol.
     /// </summary>
-    private static SchoolModeService CreateWindowsSchoolMode(AppSettings settings, IHardwareController hardware)
+    private static SchoolModeService CreateWindowsSchoolMode(AppSettings settings, IHardwareController hardware, DeviceIdentity identity)
     {
         var service = new SchoolModeService(
             hardware,
@@ -957,7 +957,7 @@ public sealed class AppHost : IDisposable
             }
         };
 
-        return service;
+        return GuardSchoolLightingByProfile(service, identity);
     }
 #else
     /// <summary>
@@ -1029,9 +1029,34 @@ public sealed class AppHost : IDisposable
             }
         };
 
-        return service;
+        return GuardSchoolLightingByProfile(service, linux.Identity);
     }
 #endif
+
+    /// <summary>
+    /// School mode's keyboard hooks, switched off for a model whose profile lists the keyboard-lighting methods as
+    /// unsupported (issue 15, Nitro Lite NL16-71G). The window guards them again in the view model; this one also
+    /// covers the headless uninstall clean-up, which switches school mode off without a window. A profile that does
+    /// not list them leaves both hooks exactly as they were, so Linux and every other model behave as before.
+    /// </summary>
+    public static SchoolModeService GuardSchoolLightingByProfile(SchoolModeService service, DeviceIdentity? identity)
+    {
+        ModelProfile? profile = null;
+        try
+        {
+            if (identity != null) profile = ProfileCatalog.Load().Match(identity);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The model profile could not be matched for school mode's lighting", ex.Message);
+        }
+
+        if (!UnsupportedMethodGate.DisablesKeyboardLighting(profile)) return service;
+
+        if (service.TurnLightingOffAsync != null) service.TurnLightingOffAsync = () => Task.FromResult(false);
+        if (service.RestoreLightingAsync != null) service.RestoreLightingAsync = () => Task.CompletedTask;
+        return service;
+    }
 
     public void Dispose()
     {

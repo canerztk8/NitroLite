@@ -405,6 +405,27 @@ public class HalStep9Tests
     }
 
     [Fact]
+    public void Report_PutsTheMethodListAfterTheDiagnosticSections()
+    {
+        // Issue 15: the GitHub link is capped at 7 000 characters, and 25 method signatures placed in the middle of the
+        // report used the whole budget, so the sensor, fallback and read-back sections never reached the issue. The
+        // long, model-independent list goes last, where a cut costs the least.
+        var markdown = HardwareReport.BuildMarkdown(ReportSnapshot(), identity: ReportIdentity());
+
+        int signatures = markdown.IndexOf("GetGamingMiscSetting(gmInput:UInt32)", StringComparison.Ordinal);
+        Assert.True(signatures >= 0, "the signatures are still reported");
+        foreach (var section in new[] { "| Sensors | |", "| Telemetry fallbacks | |", "| Read-back policy |" })
+        {
+            int at = markdown.IndexOf(section, StringComparison.Ordinal);
+            Assert.True(at >= 0 && at < signatures, $"{section} must come before the method signatures");
+        }
+
+        // The WMI summary itself stays near the top: it is short and decides the triage.
+        Assert.True(markdown.IndexOf("| AcerGamingFunction |", StringComparison.Ordinal) <
+                    markdown.IndexOf("| Sensors | |", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Report_SaysNotReadRatherThanOmittingTheElevatedHalf()
     {
         // A report that silently dropped the WMI half would look like a machine without WMI, which is the opposite

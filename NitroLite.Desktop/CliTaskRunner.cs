@@ -187,6 +187,7 @@ public static class CliTaskRunner
         IAutoStartService? autoStart = null,
         IReadOnlyList<CliCleanupStep>? cleanupSteps = null,
         TextWriter? output = null,
+        ModelProfile? profile = null,
         CancellationToken cancellationToken = default)
     {
         if (!Commands.Contains(command, StringComparer.OrdinalIgnoreCase))
@@ -230,7 +231,7 @@ public static class CliTaskRunner
 
             return command.ToLowerInvariant() switch
             {
-                "fix-lighting" => await FixLightingAsync(hardware, settings).ConfigureAwait(false) ? 0 : 1,
+                "fix-lighting" => await FixLightingAsync(hardware, settings, profile).ConfigureAwait(false) ? 0 : 1,
                 "fix-services" => await FixServicesAsync(hardware).ConfigureAwait(false) ? 0 : 1,
                 "restore-mux" => await hardware.SetGpuModeAsync(GpuOperatingMode.Optimus).ConfigureAwait(false) ? 0 : 1,
                 "optimize" => await OptimizeAsync(hardware, settings).ConfigureAwait(false) ? 0 : 1,
@@ -246,8 +247,16 @@ public static class CliTaskRunner
     }
 
     /// <summary>Re-applies the stored keyboard lighting. The fix for a keyboard that stayed dark after a resume.</summary>
-    private static async Task<bool> FixLightingAsync(IHardwareController hardware, AppSettings settings)
+    private static async Task<bool> FixLightingAsync(IHardwareController hardware, AppSettings settings, ModelProfile? profile)
     {
+        // The model profile says the firmware ignores a lighting write: there is nothing to put back, and a write would
+        // only be refused (issue 15, Nitro Lite NL16-71G).
+        if (UnsupportedMethodGate.DisablesKeyboardLighting(profile))
+        {
+            AppLog.Info("The keyboard lighting was left alone", $"profile {profile!.Id} lists it as unsupported");
+            return true;
+        }
+
         // The user turned the lights off: "fix" means put the off state back, not the last lit profile.
         if (settings.IsBacklightOff) return await hardware.TurnOffLightingAsync().ConfigureAwait(false);
 
