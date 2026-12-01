@@ -496,6 +496,22 @@ public class AppSettings
 
     [JsonPropertyName("last_operating_mode")]
     public OperatingMode? LastOperatingMode { get; set; }
+
+    /// <summary>
+    /// The Acer firmware starts every boot in Balanced (NitroSense writes its own mode back each time). With this on,
+    /// the mode the user chose last is written back once at start-up when the firmware reports a different one.
+    /// </summary>
+    [JsonPropertyName("restore_mode_at_startup")]
+    public bool RestoreModeAtStartup { get; set; } = true;
+
+    /// <summary>
+    /// The sign-in time (UTC) of the Windows user session in which the start-up mode restore was last looked at. The
+    /// restore runs once per session, so a restart of the app, an update or a crash inside the same session does not
+    /// write the stored mode over one the user changed since.
+    /// </summary>
+    [JsonPropertyName("startup_restore_session_logon_utc")]
+    public DateTime? StartupRestoreSessionLogonUtc { get; set; }
+
     public GpuOperatingMode? RequestedGpuMode { get; set; }
     public DateTimeOffset? GpuModeRequestedAt { get; set; }
 
