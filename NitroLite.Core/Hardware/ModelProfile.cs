@@ -108,6 +108,13 @@ public sealed record ModelProfile
     public bool NitroHidKeyboard { get; init; }
 
     /// <summary>
+    /// True when the Acer service answers the connection check on this model but cannot serve operating modes (it
+    /// answers 5, not supported, for the mode capability) or the full sensor set. The direct-WMI helper then carries
+    /// the operating mode and the telemetry once it is connected; fan settings stay on the service.
+    /// </summary>
+    public bool ModesAndTelemetryOverWmi { get; init; }
+
+    /// <summary>
     /// True when this model's firmware drives the operating mode through EC MMIO rather than through
     /// <c>SetGamingMiscSetting(0x0B)</c>. Writing the WMI selector on such a machine is accepted and then ignored, so
     /// the mode write reports not-supported instead of claiming a change that never happened. The Windows power plan

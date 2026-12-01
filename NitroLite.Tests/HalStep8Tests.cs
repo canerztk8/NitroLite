@@ -273,6 +273,52 @@ public class HalStep8Tests
     }
 
     [Fact]
+    public void Profiles_ModesAndTelemetryOverWmi_ParsesAndDefaultsToFalse()
+    {
+        const string user = """
+        {
+          "schemaVersion": 1,
+          "profiles": [
+            {
+              "id": "anv15-52-user",
+              "match": { "modelCodes": [ "ANV15-52" ] },
+              "modesAndTelemetryOverWmi": true
+            },
+            {
+              "id": "an16-41-user",
+              "match": { "modelCodes": [ "AN16-41" ] }
+            }
+          ]
+        }
+        """;
+
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), user, out var rejections);
+        Assert.Empty(rejections);
+        Assert.True(catalog.Match(Identity("ANV15-52")).ModesAndTelemetryOverWmi);
+        Assert.False(catalog.Match(Identity("AN16-41")).ModesAndTelemetryOverWmi);
+    }
+
+    [Fact]
+    public void Profiles_ModesAndTelemetryOverWmi_RejectsANonBooleanValue()
+    {
+        const string user = """
+        {
+          "schemaVersion": 1,
+          "profiles": [
+            {
+              "id": "an16-41-bad",
+              "match": { "modelCodes": [ "AN16-41" ] },
+              "modesAndTelemetryOverWmi": "yes"
+            }
+          ]
+        }
+        """;
+
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), user, out _);
+        Assert.False(catalog.Match(Identity("AN16-41")).ModesAndTelemetryOverWmi);
+    }
+
+    [Fact]
     public void Profiles_UserFile_RejectsAnUnknownQuirkField()
     {
         const string user = """
