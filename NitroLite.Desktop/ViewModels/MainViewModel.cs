@@ -1303,8 +1303,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Action<string>? urlOpener = null,
         Task? probeTask = null,
         SessionVerification? verification = null,
-        IPlatformSetup? platformSetup = null)
+        IPlatformSetup? platformSetup = null,
+        Func<bool>? nitroSenseRunning = null,
+        Func<DateTime?>? sessionLogonUtc = null,
+        Func<bool>? startupRestoreSupported = null)
     {
+        _sessionLogonUtc = sessionLogonUtc ?? DefaultSessionLogonUtc;
+        _startupRestoreSupported = startupRestoreSupported ?? OperatingSystem.IsWindows;
+        _nitroSenseAppProbe = nitroSenseRunning ?? IsNitroSenseProcessRunning;
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _platformSetup = platformSetup;
         _verification = verification ?? SessionVerification.Shared;
@@ -7876,6 +7882,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _capabilitiesRead = true;
 
             gameSessionRecovered = true;
+
+            // Taken before the recovery runs: it clears the flag when it succeeds, and a record that owed the mode has
+            // already written it (or is keeping it for a retry), so the start-up restore must not write it a second time.
+            bool crashRecoveryOwedMode = _settings.GameSessionRecovery is { IsActive: true, RestoreMode: true };
             await RecoverGameSessionAsync().ConfigureAwait(true);
 
             BuildModeChoices();
@@ -7934,6 +7944,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
 
             IsReady = true;
+
+            // After the first read and the lighting, so the card already shows what the firmware reported; the write
+            // moves it to the chosen mode.
+            await RestoreChosenModeAtStartupAsync(crashRecoveryOwedMode).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -8235,7 +8249,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (protective == null) return;
 
         SyncControls(() => SelectedMode = protective);
-        _ = ApplyModeAsync(protective.Mode);
+        // The protective mode is the machine's reaction to a stopped fan, not the user's choice: it is not remembered,
+        // or the next start would restore Eco over the mode they picked.
+        _ = ApplyModeAsync(protective.Mode, remember: false);
     }
 
     /// <summary>
@@ -9044,7 +9060,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- writes
 
-    private async Task ApplyModeAsync(OperatingMode? mode)
+    private async Task ApplyModeAsync(OperatingMode? mode, bool remember = true)
     {
         if (_hardware == null || mode is not OperatingMode target) return;
 
@@ -9072,7 +9088,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         bool applied = await RunWriteAsync(async () =>
         {
             bool ok = await _hardware.SetOperatingModeAsync(target).ConfigureAwait(true);
-            if (ok) _settings.LastOperatingMode = target;
+            if (ok && remember) _settings.LastOperatingMode = target;
             return ok;
         }, Labels.OperatingMode).ConfigureAwait(true);
 
@@ -10485,6 +10501,150 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private static readonly TimeSpan PlugChangeModeReadDelay = TimeSpan.FromSeconds(2);
+
+    private readonly Func<bool> _nitroSenseAppProbe;
+    private readonly Func<DateTime?> _sessionLogonUtc;
+    private readonly Func<bool> _startupRestoreSupported;
+
+    private static DateTime? DefaultSessionLogonUtc() =>
+#if WINDOWS
+        SessionLogonTime.Query();
+#else
+        null;
+#endif
+
+    /// <summary>
+    /// The restore runs once per Windows user session, not once per NitroLite start. The firmware resets the mode when
+    /// the machine powers up, and a new boot always starts a new user session — including "Shut down, then power on"
+    /// with Fast Startup, where the system uptime does not reset but the session is closed. A NitroLite that is
+    /// restarted by hand, by an update or after a crash, or that wakes from sleep, stays in the same session; the mode
+    /// it finds then may have been changed with the mode key or in NitroSense, and the stored one must not be written
+    /// over it. The session's sign-in time is stored once it has been looked at, whether or not anything was written,
+    /// so a session gets at most one attempt.
+    /// </summary>
+    private bool ConsumeStartupRestoreSession()
+    {
+        var logon = _sessionLogonUtc();
+        if (logon is not DateTime now)
+        {
+            AppLog.Info("The chosen operating mode was not restored at startup: the session start is unknown");
+            return false;
+        }
+
+        if (_settings.StartupRestoreSessionLogonUtc == now) return false;
+
+        _settings.StartupRestoreSessionLogonUtc = now;
+        SaveSettings();
+        return true;
+    }
+
+    /// <summary>
+    /// The NitroSense window and its overlay. The launcher is left out on purpose: it is the Acer service's helper and
+    /// may sit in memory without the app being open, which would switch the restore off for good.
+    /// </summary>
+    private static readonly string[] NitroSenseAppProcessNames = { "NitroSense", "SenseOverlay", "PredatorSense" };
+
+    private static bool IsNitroSenseProcessRunning()
+    {
+        foreach (var name in NitroSenseAppProcessNames)
+        {
+            System.Diagnostics.Process[] found = Array.Empty<System.Diagnostics.Process>();
+            try
+            {
+                found = System.Diagnostics.Process.GetProcessesByName(name);
+                if (found.Length > 0) return true;
+            }
+            catch
+            {
+                // A process list that cannot be read is "not running": the restore is a convenience, not a guarantee.
+            }
+            finally
+            {
+                foreach (var process in found) process.Dispose();
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The Acer firmware boots into Balanced whatever was chosen before, so the mode the user chose last is written
+    /// back once, after the first read. Nothing is written when anything else owns the mode (a game, school mode, an
+    /// interrupted game session's own restore, NitroSense), when the battery rule forbids it, or when the firmware
+    /// already reports the chosen mode.
+    /// </summary>
+    /// <remarks>
+    /// Start-up only, deliberately not on resume: after start-up a difference between the firmware and the stored mode
+    /// cannot be told apart from a change the user made in NitroSense or with the mode key, and writing over that
+    /// would undo their choice. At boot nobody has had the chance to choose anything yet.
+    /// </remarks>
+    private async Task RestoreChosenModeAtStartupAsync(bool crashRecoveryOwedMode)
+    {
+        try
+        {
+            var hardware = _hardware;
+            if (hardware == null || _disposed || !_settings.RestoreModeAtStartup) return;
+
+            // Windows only: on Linux the platform profile may be owned by power-profiles-daemon or tuned, and whether the
+            // firmware resets it at boot there has not been verified.
+            if (!_startupRestoreSupported()) return;
+            if (!ConsumeStartupRestoreSession()) return;
+            if (_settings.LastOperatingMode is not OperatingMode chosen) return;
+            if (!ModeControlAvailable || !hardware.IsAvailable || !HardwareWritesAllowed) return;
+
+            // Crash recovery has first claim on the mode: it writes the pre-game mode itself, once.
+            if (crashRecoveryOwedMode || _gameRecoveryPending) return;
+            if (GameActive || _gameProfiles?.ActiveProfile != null) return;
+            if (_settings.SchoolModeEnabled || _schoolMode?.IsEnabled == true) return;
+
+            // A write may start the elevated helper, which is a UAC prompt the user did not ask for at sign-in. It only
+            // does when the Acer service is not answering: with a healthy service the write goes through the agent.
+            if (_settings.UseDirectWmiBackend && _directWmi is { IsAvailable: false } && !_capabilities.ServiceAvailable) return;
+
+            if (!IsModeSupported(chosen)) return;
+
+            if (await hardware.GetOperatingModeAsync().ConfigureAwait(true) is not OperatingMode observed) return;
+            if (observed == chosen || _disposed) return;
+
+            // An adapter state that is not known is not "on the charger": no high-power mode is written on a guess.
+            if (!IsModeAllowed(chosen) || (OnAcPower == null && ModePolicy.IsHighPowerMode(chosen)))
+            {
+                AppLog.Info("The chosen operating mode was not restored at startup: the battery rule forbids it",
+                    $"{chosen} · firmware started in {observed} · adapter={OnAcPower?.ToString() ?? "-"} · battery={BatteryPercent?.ToString(CultureInfo.InvariantCulture) ?? "-"}%");
+                return;
+            }
+
+            if (_nitroSenseAppProbe())
+            {
+                AppLog.Info("The chosen operating mode was not restored at startup: NitroSense is running",
+                    $"{chosen} · firmware started in {observed}");
+                return;
+            }
+
+            bool ok = await RunQuietWriteAsync(async () =>
+            {
+                // Re-checked inside the gate: the user may have clicked a card while the read was out.
+                if (_disposed || GameActive || _gameProfiles?.ActiveProfile != null) return false;
+                if (_settings.LastOperatingMode != chosen) return false;
+                return await hardware.SetOperatingModeAsync(chosen).ConfigureAwait(true);
+            }, Labels.OperatingMode).ConfigureAwait(true);
+
+            if (ok)
+            {
+                AppLog.Info("The chosen operating mode was restored at startup", $"{chosen} (firmware started in {observed})");
+                var card = CardForRunningMode(chosen);
+                if (card != null) SyncControls(() => SelectedMode = card);
+            }
+            else
+            {
+                AppLog.Warn("The chosen operating mode could not be restored at startup", $"{chosen} (firmware started in {observed})");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The chosen operating mode could not be restored at startup", ex.Message);
+        }
+    }
 
     public async Task ReassertKeyboardLightingAsync()
     {
