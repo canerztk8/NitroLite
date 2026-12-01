@@ -822,6 +822,212 @@ public class WmiControllerTests
         Assert.Equal("AASSvc", hybrid.ActiveBackendName);
     }
 
+    [Fact]
+    public async Task Hybrid_PartialAgent_UsesConnectedWmiForModeAndSensorsButKeepsFanControlOnAgent()
+    {
+        var agent = new RecordingController("AASSvc");
+        var wmi = new RecordingController("WMI")
+        {
+            CanSwitchModes = true,
+            MonitorSample = new MonitorData { CpuTemperature = 63, GpuTemperature = 52, CpuFanSpeed = 2097, GpuFanSpeed = 2362 }
+        };
+        using var hybrid = new HybridHardwareController(agent, wmiFactory: () => wmi,
+            useDirectWmi: () => true, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+
+        // The one-shot command can write a mode before the dashboard performs its first capability scan.
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(1, wmi.SetOperatingModeCalls);
+        Assert.Equal(0, agent.SetOperatingModeCalls);
+        Assert.True((await hybrid.GetCapabilitiesAsync()).OperatingModeControl);
+        Assert.Equal(OperatingMode.Quiet, await hybrid.GetOperatingModeAsync());
+        Assert.Same(wmi.MonitorSample, await hybrid.GetTelemetryAsync());
+        Assert.Same(wmi.MonitorSample, await hybrid.GetMonitorDataAsync());
+        Assert.True(await hybrid.SetFanModeAsync(FanMode.Auto));
+        Assert.Equal(1, agent.SetFanModeCalls);
+        Assert.Equal(0, wmi.SetFanModeCalls);
+    }
+
+    [Fact]
+    public async Task Hybrid_PartialAgent_StartsWmiAtLaunchWhenElevatedEvenThoughTheServiceIsHealthy()
+    {
+        var wmi = new RecordingController("WMI") { CanSwitchModes = true };
+        var created = 0;
+        using var hybrid = new HybridHardwareController(new RecordingController("AASSvc"),
+            wmiFactory: () => { created++; return wmi; }, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+
+        Assert.True(await hybrid.AutoStartDirectWmiAsync());
+        Assert.Equal(1, created);
+    }
+
+    [Fact]
+    public async Task Hybrid_PartialAgent_NonElevatedScanWaitsForExplicitStart()
+    {
+        var agent = new RecordingController("AASSvc");
+        var wmi = new RecordingController("WMI") { CanSwitchModes = true };
+        var created = 0;
+        using var hybrid = new HybridHardwareController(agent,
+            wmiFactory: () => { created++; return wmi; }, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => false
+        };
+
+        Assert.False(await hybrid.AutoStartDirectWmiAsync());
+        Assert.False((await hybrid.GetCapabilitiesAsync()).OperatingModeControl);
+        Assert.Same(agent.MonitorSample, await hybrid.GetTelemetryAsync());
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(1, agent.SetOperatingModeCalls);
+        Assert.Equal(0, created);
+
+        Assert.True(await hybrid.StartDirectWmiAsync());
+        Assert.True((await hybrid.GetCapabilitiesAsync()).OperatingModeControl);
+        Assert.Same(wmi.MonitorSample, await hybrid.GetTelemetryAsync());
+    }
+
+    [Fact]
+    public async Task Hybrid_PartialAgent_FallsBackToAgentWhenWmiReturnsNoSample()
+    {
+        var agent = new RecordingController("AASSvc");
+        var wmi = new RecordingController("WMI") { MonitorSample = null };
+        using var hybrid = new HybridHardwareController(agent,
+            wmiFactory: () => wmi, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+
+        Assert.True(await hybrid.AutoStartDirectWmiAsync());
+        Assert.Same(agent.MonitorSample, await hybrid.GetTelemetryAsync());
+        Assert.Same(agent.MonitorSample, await hybrid.GetMonitorDataAsync());
+    }
+
+    [Fact]
+    public async Task Hybrid_PartialAgent_DoesNotStartWmiWhenDirectBackendDisabled()
+    {
+        var created = 0;
+        using var hybrid = new HybridHardwareController(new RecordingController("AASSvc"),
+            wmiFactory: () => { created++; return new RecordingController("WMI"); },
+            useDirectWmi: () => false,
+            serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+        Assert.False(await hybrid.AutoStartDirectWmiAsync());
+        await hybrid.GetCapabilitiesAsync();
+        Assert.Equal(0, created);
+    }
+
+    [Fact]
+    public async Task Hybrid_PartialAgent_WaitsForTheModelProfileBeforeADecision()
+    {
+        // A one-shot --mode command reaches the hybrid before the machine identity has been read. The decision has to
+        // wait for it, otherwise the first write goes to the service that refuses it.
+        var agent = new RecordingController("AASSvc");
+        var wmi = new RecordingController("WMI") { CanSwitchModes = true };
+        var ready = new TaskCompletionSource();
+        var known = false;
+        using var hybrid = new HybridHardwareController(agent,
+            wmiFactory: () => wmi, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => known,
+            ModelProfileReady = () => ready.Task,
+            IsElevated = () => true
+        };
+
+        var write = hybrid.SetOperatingModeAsync(OperatingMode.Default);
+        Assert.False(write.IsCompleted);
+        known = true;
+        ready.SetResult();
+
+        Assert.True(await write);
+        Assert.Equal(1, wmi.SetOperatingModeCalls);
+        Assert.Equal(0, agent.SetOperatingModeCalls);
+    }
+
+    [Fact]
+    public async Task Hybrid_WithoutTheFlag_ServiceHealthyKeepsEverythingOnTheAgent()
+    {
+        var agent = new RecordingController("AASSvc");
+        var created = 0;
+        using var hybrid = new HybridHardwareController(agent,
+            wmiFactory: () => { created++; return new RecordingController("WMI") { CanSwitchModes = true }; },
+            serviceHealthy: () => Task.FromResult(true))
+        {
+            IsElevated = () => true
+        };
+
+        Assert.False(await hybrid.AutoStartDirectWmiAsync());
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.False((await hybrid.GetCapabilitiesAsync()).OperatingModeControl);
+        Assert.Same(agent.MonitorSample, await hybrid.GetTelemetryAsync());
+        Assert.Same(agent.MonitorSample, await hybrid.GetMonitorDataAsync());
+        Assert.Equal(1, agent.SetOperatingModeCalls);
+        Assert.Equal(0, created);
+    }
+
+    [Fact]
+    public async Task Hybrid_ModelProfileReady_IsAwaitedOnlyOnce()
+    {
+        // The wait is for the first decision only; a model without the flag must not pay it on every call.
+        var waits = 0;
+        using var hybrid = new HybridHardwareController(new RecordingController("AASSvc"),
+            wmiFactory: () => null, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => false,
+            ModelProfileReady = () => { waits++; return Task.CompletedTask; },
+            IsElevated = () => true
+        };
+
+        await hybrid.AutoStartDirectWmiAsync();
+        await hybrid.GetCapabilitiesAsync();
+        await hybrid.GetOperatingModeAsync();
+        await hybrid.SetOperatingModeAsync(OperatingMode.Default);
+        Assert.Equal(1, waits);
+    }
+
+    [Fact]
+    public async Task Hybrid_ModelProfileReady_ATimeoutIsNotRetriedOnEveryCall()
+    {
+        var waits = 0;
+        using var hybrid = new HybridHardwareController(new RecordingController("AASSvc"),
+            wmiFactory: () => null, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => false,
+            ModelProfileReady = () => { waits++; return Task.FromException(new TimeoutException("slow")); },
+            IsElevated = () => true
+        };
+
+        await hybrid.GetCapabilitiesAsync();
+        await hybrid.GetCapabilitiesAsync();
+        await hybrid.SetOperatingModeAsync(OperatingMode.Default);
+        Assert.Equal(1, waits);
+    }
+
+    [Fact]
+    public async Task Hybrid_DescribeBackend_SaysWhenModesAndTelemetryGoThroughWmi()
+    {
+        var wmi = new RecordingController("WMI") { CanSwitchModes = true };
+        using var hybrid = new HybridHardwareController(new RecordingController("AASSvc"),
+            wmiFactory: () => wmi, serviceHealthy: () => Task.FromResult(true))
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+
+        Assert.DoesNotContain("via WMI", hybrid.DescribeBackend());
+        Assert.True(await hybrid.AutoStartDirectWmiAsync());
+        Assert.Contains("modes/telemetry via WMI (profile)", hybrid.DescribeBackend());
+    }
+
     // ---------------------------------------------------------------- parent watchdog
 
     [Fact]
@@ -918,6 +1124,8 @@ public class WmiControllerTests
 
         public string BackendName { get; }
         public bool IsAvailable => true;
+        public bool CanSwitchModes { get; init; }
+        public MonitorData? MonitorSample { get; init; } = new();
 
         public int SetFanModeCalls { get; private set; }
         public int SetOperatingModeCalls { get; private set; }
@@ -929,11 +1137,12 @@ public class WmiControllerTests
         public Task<bool> EnsureConnectedAsync() => Task.FromResult(true);
 
         public Task<HardwareCapabilities> GetCapabilitiesAsync() =>
-            Task.FromResult(new HardwareCapabilities { Backend = BackendName, ServiceAvailable = true });
+            Task.FromResult(new HardwareCapabilities { Backend = BackendName, ServiceAvailable = true, OperatingModeControl = CanSwitchModes });
 
-        public Task<MonitorData?> GetMonitorDataAsync() => Task.FromResult<MonitorData?>(new MonitorData());
+        public Task<MonitorData?> GetMonitorDataAsync() => Task.FromResult(MonitorSample);
 
-        public Task<OperatingMode?> GetOperatingModeAsync() => Task.FromResult<OperatingMode?>(OperatingMode.Default);
+        public Task<OperatingMode?> GetOperatingModeAsync() =>
+            Task.FromResult<OperatingMode?>(CanSwitchModes ? OperatingMode.Quiet : OperatingMode.Default);
 
         public Task<bool> SetOperatingModeAsync(OperatingMode mode)
         {

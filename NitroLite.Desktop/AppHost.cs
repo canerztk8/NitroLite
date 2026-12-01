@@ -829,6 +829,37 @@ public sealed class AppHost : IDisposable
             }
         }
 
+        // Read once, on first use, once the machine is known (the same shape as the Windows mode route above). From the
+        // matched profile: it names the models whose Acer service answers the handshake but refuses the operating-mode
+        // capability and returns no fan or GPU sensor, so the direct-WMI helper carries modes and telemetry there.
+        var wmiModesGate = new object();
+        bool? modesAndTelemetryOverWmi = null;
+        bool PreferWmiForModesAndTelemetry()
+        {
+            lock (wmiModesGate)
+            {
+                if (modesAndTelemetryOverWmi is bool known) return known;
+
+                modesAndTelemetryOverWmi = ProfileRoutes.TryReadModesAndTelemetryOverWmi(CurrentIdentity(), ProfileCatalog.Load);
+                return modesAndTelemetryOverWmi ?? false;
+            }
+        }
+
+        // A one-shot --mode command and the launch-time start reach the hybrid on the pool, possibly before the
+        // identity read above has finished. They wait for it here (bounded, never throwing) so the first decision is
+        // made against the machine rather than against "no profile yet".
+        async Task ModelProfileReady()
+        {
+            try
+            {
+                await identityTask.WaitAsync(IdentityStartupWait).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The machine identity was not ready for the mode route", ex.Message);
+            }
+        }
+
         // The service is the default path; direct WMI is the fallback the settings page can switch on, and it is the
         // only one that can raise an elevation prompt.
         var hybrid = new HybridHardwareController(
@@ -852,6 +883,11 @@ public sealed class AppHost : IDisposable
             // Only a profile that lists the firmware's mode setter as unsupported switches modes through Windows; every
             // other model keeps writing its mode to the laptop's firmware. Read once, on first use.
             WindowsPowerMode = new NitroLite.Windows.Core.Hardware.WindowsPowerModeService(),
+            // From the matched profile (modesAndTelemetryOverWmi), never from a model name in code. Evaluated before the
+            // AN16-61 native branch below only for the choice of backend; that branch and the Windows-power-mode route
+            // still decide what a mode write does on the models that set them.
+            PreferWmiForModeAndTelemetry = PreferWmiForModesAndTelemetry,
+            ModelProfileReady = ModelProfileReady,
             UseAcerNativeProfiles = () =>
             {
                 var current = CurrentIdentity();
@@ -861,9 +897,10 @@ public sealed class AppHost : IDisposable
         };
 
         // The Task Scheduler entry starts this process already elevated. Use that token to bring the direct-WMI
-        // backend up immediately when the Acer service is not answering, so the user never sees a UAC prompt:
-        // AutoStartDirectWmiAsync is a no-op when the process is not elevated, the service is healthy, or the
-        // user pinned the app to the service path.
+        // backend up immediately when the Acer service is not answering, or when the model's profile needs WMI for
+        // modes and telemetry, so the user never sees a UAC prompt: AutoStartDirectWmiAsync is a no-op when the
+        // process is not elevated, the service is healthy (and the profile does not say otherwise), or the user pinned
+        // the app to the service path.
         _ = Task.Run(async () =>
         {
             try

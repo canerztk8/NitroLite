@@ -154,6 +154,21 @@ public class CapabilityProbeTests
     }
 
     [Fact]
+    public void OnlyTheAnv1642_CarriesModesAndTelemetryOverWmi()
+    {
+        // Issue 17: on this model the Acer service answers the handshake, refuses the operating-mode capability (5)
+        // and returns no fan or GPU sensor. Every other shipped profile keeps the service as the primary path.
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out var rejections);
+        Assert.Empty(rejections);
+        Assert.Equal(
+            new[] { "nitro-v-16-anv16-42" },
+            catalog.Profiles.Where(p => p.ModesAndTelemetryOverWmi).Select(p => p.Id));
+
+        var identity = new DeviceIdentity { Manufacturer = "Acer", Model = "ANV16-42", ModelCode = "ANV16-42", IsAcer = true };
+        Assert.True(catalog.Match(identity).ModesAndTelemetryOverWmi);
+    }
+
+    [Fact]
     public void OnlyTheNitroLite_MovesItsModesToWindows()
     {
         // Every other shipped profile keeps writing its operating mode to the laptop's own firmware.

@@ -288,7 +288,71 @@ public sealed class ProfileCatalog
 
         profiles.AddRange(embedded);
 
+        var flags = ReadShippedFlags(rejections);
+        if (flags.Count > 0)
+        {
+            for (int i = 0; i < profiles.Count; i++)
+            {
+                if (flags.TryGetValue(profiles[i].Id, out var shipped))
+                    profiles[i] = profiles[i] with { ModesAndTelemetryOverWmi = profiles[i].ModesAndTelemetryOverWmi || shipped };
+            }
+        }
+
         return new ProfileCatalog(profiles, rejections, defaultSensors);
+    }
+
+    /// <summary>
+    /// The profile ids this build flags as <c>modesAndTelemetryOverWmi</c>, from the embedded flag file only. A
+    /// malformed file costs the flags, never the table.
+    /// </summary>
+    private static Dictionary<string, bool> ReadShippedFlags(List<string> rejections)
+    {
+        var result = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var json = ReadEmbeddedFlagsJson();
+        if (string.IsNullOrWhiteSpace(json)) return result;
+
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root ||
+                root["schemaVersion"] is not JsonValue version || !version.TryGetValue<int>(out var v) || v != 1 ||
+                root["profiles"] is not JsonObject profiles)
+            {
+                rejections.Add("profile-flags.json: geçersiz belge");
+                return result;
+            }
+
+            foreach (var (id, node) in profiles)
+            {
+                if (node is JsonObject flags && ReadBool(flags, "modesAndTelemetryOverWmi") == true) result[id] = true;
+            }
+        }
+        catch (JsonException ex)
+        {
+            rejections.Add($"profile-flags.json: geçersiz JSON ({ex.Message})");
+        }
+
+        return result;
+    }
+
+    private static readonly HashSet<string> WarnedUnknownFields = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// What to do with fields this build does not know. A shipped or downloaded table may come from a newer build, and
+    /// a field added there must not cost an older build the whole table, so it is ignored with one warning per field
+    /// name. The user's own file stays strict: a typo there is a mistake the author wants to hear about.
+    /// </summary>
+    private static bool IgnoreUnknown(string origin, string fileName, string where, List<string> unknown)
+    {
+        if (origin == UserOrigin) return false;
+
+        foreach (var name in unknown)
+        {
+            bool first;
+            lock (WarnedUnknownFields) first = WarnedUnknownFields.Add($"{fileName}|{name}");
+            if (first) AppLog.Warn("An unknown profile field was ignored", $"{fileName}: {where}: {name}");
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -336,7 +400,7 @@ public sealed class ProfileCatalog
         var unknownRoot = rootObject.Select(p => p.Key)
             .Where(k => k is not ("schemaVersion" or "defaultSensorLayout" or "profiles"))
             .ToList();
-        if (unknownRoot.Count > 0)
+        if (unknownRoot.Count > 0 && !IgnoreUnknown(origin, fileName, "document", unknownRoot))
         {
             rejections.Add($"{fileName}: bilinmeyen alan(lar) {string.Join(", ", unknownRoot)}");
             return result;
@@ -384,9 +448,9 @@ public sealed class ProfileCatalog
 
         var unknown = node.Select(p => p.Key)
             .Where(k => k is not ("id" or "match" or "sensors" or "maxFanRpm" or "muxSwitch" or "fourZoneKeyboard"
-                or "nitroHidKeyboard" or "ecMmioProfile" or "kbZoneArm" or "unsupportedMethods" or "notes"))
+                or "nitroHidKeyboard" or "modesAndTelemetryOverWmi" or "ecMmioProfile" or "kbZoneArm" or "unsupportedMethods" or "notes"))
             .ToList();
-        if (unknown.Count > 0)
+        if (unknown.Count > 0 && !IgnoreUnknown(origin, fileName, label, unknown))
         {
             rejections.Add($"{fileName}: {label} bilinmeyen alan(lar) {string.Join(", ", unknown)}");
             return null;
@@ -458,7 +522,7 @@ public sealed class ProfileCatalog
         if (node["maxFanRpm"] is JsonObject rpmNode)
         {
             var unknownRpm = rpmNode.Select(p => p.Key).Where(k => k is not ("cpu" or "gpu")).ToList();
-            if (unknownRpm.Count > 0)
+            if (unknownRpm.Count > 0 && !IgnoreUnknown(origin, fileName, label + " maxFanRpm", unknownRpm))
             {
                 rejections.Add($"{fileName}: {label} maxFanRpm içinde bilinmeyen alan(lar) {string.Join(", ", unknownRpm)}");
                 return null;
@@ -494,6 +558,7 @@ public sealed class ProfileCatalog
             MuxSwitch = ReadBool(node, "muxSwitch"),
             FourZoneKeyboard = ReadBool(node, "fourZoneKeyboard"),
             NitroHidKeyboard = ReadBool(node, "nitroHidKeyboard") ?? false,
+            ModesAndTelemetryOverWmi = ReadBool(node, "modesAndTelemetryOverWmi") ?? false,
             EcMmioProfile = ReadBool(node, "ecMmioProfile") ?? false,
             KbZoneArm = ReadBool(node, "kbZoneArm") ?? false,
             UnsupportedMethods = unsupported,
@@ -509,7 +574,7 @@ public sealed class ProfileCatalog
             .Where(k => k is not ("cpuTempSensor" or "cpuFanRpmSensor" or "sys1TempSensor" or "gpuFanRpmSensor"
                 or "gpuTempSensor" or "verified" or "supported"))
             .ToList();
-        if (unknown.Count > 0)
+        if (unknown.Count > 0 && !IgnoreUnknown(origin, fileName, "sensors", unknown))
         {
             rejections.Add($"{fileName}: sensör düzeninde bilinmeyen alan(lar) {string.Join(", ", unknown)}");
             return null;
@@ -578,6 +643,32 @@ public sealed class ProfileCatalog
             Source = "none",
             Notes = "Hiçbir profil eşleşmedi."
         };
+    }
+
+    /// <summary>
+    /// Reads the shipped-only flag file out of the assembly. Returns "" when the resource is missing. These flags are
+    /// never downloaded: the published table is read by older builds, which reject a whole document on a field they
+    /// do not know.
+    /// </summary>
+    public static string ReadEmbeddedFlagsJson() => ReadResource(".profile-flags.json");
+
+    private static string ReadResource(string suffix)
+    {
+        try
+        {
+            var assembly = typeof(ProfileCatalog).Assembly;
+            var name = assembly.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+            if (name == null) return "";
+            using var stream = assembly.GetManifestResourceStream(name);
+            if (stream == null) return "";
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     /// <summary>Reads the embedded table out of the assembly. Returns "" when the resource is missing.</summary>

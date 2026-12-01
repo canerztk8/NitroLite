@@ -25,6 +25,10 @@
          Embedded and read-only; a user override lives in the data folder as profiles.user.json and is validated
          as strictly as this one. ProfileCatalog finds it by the ".profiles.json" suffix. -->
     <EmbeddedResource Include="Hardware\Profiles\profiles.json" />
+    <!-- Flags that only this build reads, keyed by profile id. Deliberately not in profiles.json: that file is also the
+         published table, and an older build rejects a whole downloaded table on one field it does not know. Never
+         downloaded. -->
+    <EmbeddedResource Include="Hardware\Profiles\profile-flags.json" />
   </ItemGroup>
 
   <ItemGroup>
