@@ -804,28 +804,21 @@ public sealed class AppHost : IDisposable
 
         // Read once, on first use — but only once the machine is known. A Lazy remembered the answer computed against an
         // empty identity for the whole session, which is the generic profile's answer, not this model's.
-        var modesGate = new object();
-        bool? modesThroughWindows = null;
-        bool RouteModesThroughWindows()
+        var profileGate = new object();
+        ModelProfile? controlProfile = null;
+        ModelProfile? ControlProfile()
         {
-            lock (modesGate)
+            lock (profileGate)
             {
-                if (modesThroughWindows is bool known) return known;
-
+                if (controlProfile != null) return controlProfile;
                 var current = CurrentIdentity();
-                if (current.IsEmpty) return false;
-
-                try
-                {
-                    modesThroughWindows = UnsupportedMethodGate.ModesThroughWindows(ProfileCatalog.Load().Match(current));
-                }
+                if (current.IsEmpty) return null;
+                try { return controlProfile = ProfileCatalog.Load().Match(current); }
                 catch (Exception ex)
                 {
-                    AppLog.Warn("The profile table could not be read for the operating-mode route", ex.Message);
-                    modesThroughWindows = false;
+                    AppLog.Warn("The model control profile could not be read", ex.Message);
+                    return null;
                 }
-
-                return modesThroughWindows ?? false;
             }
         }
 
@@ -891,9 +884,10 @@ public sealed class AppHost : IDisposable
             UseAcerNativeProfiles = () =>
             {
                 var current = CurrentIdentity();
-                return current.ModelCode == "AN16-61" && current.BiosVersion == "1.53";
+                return ProfileRoutes.UsesAn1661NativeModes(CapabilityProbe.CacheKey(current));
             },
-            ModesThroughWindows = RouteModesThroughWindows
+            ModesThroughWindows = () => UnsupportedMethodGate.ModesThroughWindows(ControlProfile()),
+            ProfileDisablesFans = () => UnsupportedMethodGate.DisablesFans(ControlProfile())
         };
 
         // The Task Scheduler entry starts this process already elevated. Use that token to bring the direct-WMI

@@ -822,6 +822,39 @@ public class WmiControllerTests
         Assert.Equal("AASSvc", hybrid.ActiveBackendName);
     }
 
+    [Theory]
+    [InlineData(OperatingMode.Default, OperatingMode.Default, true, 0)]
+    [InlineData(OperatingMode.Quiet, OperatingMode.Default, true, 1)]
+    [InlineData(OperatingMode.Quiet, OperatingMode.Quiet, false, 1)]
+    public async Task PartialAgent_CliBalancedChecksTheDirectHelper(OperatingMode before, OperatingMode after, bool expected, int writes)
+    {
+        var agent = new RecordingController("AASSvc");
+        var wmi = new RecordingController("WMI") { ReadMode = before, ModeAfterWrite = after, ModeWriteOk = false };
+        using var hybrid = new HybridHardwareController(agent, wmiFactory: () => wmi, useDirectWmi: () => true)
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+        Assert.Equal(expected, await hybrid.SetCommandModeAsync(OperatingMode.Default));
+        Assert.Equal(writes, wmi.SetOperatingModeCalls);
+        Assert.Equal(0, agent.SetOperatingModeCalls);
+    }
+
+    [Fact]
+    public async Task KnownUnsupportedFans_DoNotReachAnyBackend()
+    {
+        var agent = new RecordingController("AASSvc");
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
+        var profile = catalog.Match(new DeviceIdentity { IsAcer = true, ModelCode = "NL16-71G" });
+        using var hybrid = new HybridHardwareController(agent)
+        {
+            ProfileDisablesFans = () => UnsupportedMethodGate.DisablesFans(profile)
+        };
+        Assert.False(await hybrid.SetFanModeAsync(FanMode.Auto));
+        Assert.False(await hybrid.SetFanModeAsync(FanMode.Custom, 50, 50));
+        Assert.Equal(0, agent.SetFanModeCalls);
+    }
+
     [Fact]
     public async Task Hybrid_PartialAgent_UsesConnectedWmiForModeAndSensorsButKeepsFanControlOnAgent()
     {
@@ -1124,6 +1157,9 @@ public class WmiControllerTests
 
         public string BackendName { get; }
         public bool IsAvailable => true;
+        public OperatingMode? ReadMode { get; set; }
+        public OperatingMode? ModeAfterWrite { get; init; }
+        public bool ModeWriteOk { get; init; } = true;
         public bool CanSwitchModes { get; init; }
         public MonitorData? MonitorSample { get; init; } = new();
 
@@ -1142,12 +1178,13 @@ public class WmiControllerTests
         public Task<MonitorData?> GetMonitorDataAsync() => Task.FromResult(MonitorSample);
 
         public Task<OperatingMode?> GetOperatingModeAsync() =>
-            Task.FromResult<OperatingMode?>(CanSwitchModes ? OperatingMode.Quiet : OperatingMode.Default);
+            Task.FromResult<OperatingMode?>(ReadMode ?? (CanSwitchModes ? OperatingMode.Quiet : OperatingMode.Default));
 
         public Task<bool> SetOperatingModeAsync(OperatingMode mode)
         {
             SetOperatingModeCalls++;
-            return Task.FromResult(true);
+            ReadMode = ModeAfterWrite ?? ReadMode;
+            return Task.FromResult(ModeWriteOk);
         }
 
         public Task<GpuOperatingMode?> GetGpuModeAsync() => Task.FromResult<GpuOperatingMode?>(GpuOperatingMode.Optimus);

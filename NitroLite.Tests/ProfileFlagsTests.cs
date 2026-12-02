@@ -152,7 +152,9 @@ public sealed class ProfileFlagsTests
     public void Route_FollowsTheMatchedProfile()
     {
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
-        Assert.True(ProfileRoutes.TryReadModesAndTelemetryOverWmi(Machine("ANV16-42"), () => catalog));
+        Assert.True(ProfileRoutes.TryReadModesAndTelemetryOverWmi(Machine("ANV16-42") with { BiosVersion = "1.09" }, () => catalog));
+        Assert.False(ProfileRoutes.TryReadModesAndTelemetryOverWmi(Machine("ANV16-42") with { BiosVersion = "1.10" }, () => catalog));
+        Assert.False(ProfileRoutes.TryReadModesAndTelemetryOverWmi(Machine("ANV16-42"), () => catalog));
         Assert.False(ProfileRoutes.TryReadModesAndTelemetryOverWmi(Machine("AN16-41"), () => catalog));
     }
 

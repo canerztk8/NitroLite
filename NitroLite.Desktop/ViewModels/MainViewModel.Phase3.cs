@@ -437,7 +437,7 @@ public sealed partial class MainViewModel
     /// The pack temperature when provided by the battery driver.
     /// </summary>
     public string BatteryTemperatureText => _batterySnapshot.Details?.TemperatureC is double celsius
-        ? $"{celsius:0.#} °C" : "--";
+        ? $"{celsius:0.#} °C" : Labels.Unknown;
 
     // ---------------------------------------------------------------- storage
 

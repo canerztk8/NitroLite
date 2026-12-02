@@ -8,7 +8,7 @@ namespace NitroLite.Core.Hardware.Wmi;
 internal static class AcerNativeProfiles
 {
     internal static IReadOnlyList<OperatingMode> Modes { get; } =
-        Array.AsReadOnly(new[] { OperatingMode.Eco, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo });
+        Array.AsReadOnly(new[] { OperatingMode.Eco, OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo });
 
     // AcerAgentService 5.2.84 uses these two requests to AcerHardwareService for its operating-mode API.
     internal static byte[] Request(OperatingMode? mode)

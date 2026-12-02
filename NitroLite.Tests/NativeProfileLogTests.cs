@@ -23,7 +23,7 @@ public class NativeProfileLogTests
         Assert.Contains("target Turbo", trace.Detail);
         Assert.Contains("set reply 0 (ok)", trace.Detail);
         Assert.Contains("read-back 1/3 raw 0x500 = Turbo", trace.Detail);
-        Assert.EndsWith("result: applied.", trace.Detail);
+        Assert.EndsWith("result: mode read-back matched.", trace.Detail);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class NativeProfileLogTests
     public void AgentDetail_SaysAppliedOnlyWhenReadBackMatches()
     {
         var applied = NativeProfileLog.AgentDetail(OperatingMode.Eco, true, OperatingMode.Eco);
-        Assert.EndsWith("result: applied.", applied);
+        Assert.EndsWith("result: mode read-back matched.", applied);
         Assert.DoesNotContain("NOT", applied);
         Assert.EndsWith("NOT applied.", NativeProfileLog.AgentDetail(OperatingMode.Eco, true, OperatingMode.Default));
         Assert.Contains("read-back no answer", NativeProfileLog.AgentDetail(OperatingMode.Eco, false, null));

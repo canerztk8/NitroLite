@@ -1,0 +1,341 @@
+NitroLite — NitroSense model ve özellik uyumluluğu
+1 Aralık 2026 | Windows referans cihazı: Acer Nitro AN16-41, Sierra_PEH, BIOS V1.27
+
+İlk düzeltme için iki aday var. NitroLite, hizmetten eksik gelen fan devrini
+ölçülmüş 0 RPM olarak değerlendirebiliyor. Ayrıca hizmetin bildirdiği fanları
+okuyabildiği halde fan ayarını iki sabit kanala göre hazırlıyor. İkisi de model
+doğru tanındığında ortaya çıkabilir. Aşağıdaki çevrimdışı örneklerle ayrıştırılabilir.
+
+Çalışmanın sınırı
+Kurulu uygulama arşivini, Windows'un hizmet yapılandırmasını, iki PredatorService
+paketini, SysMonitor paketini, OEM model ayarlarını ve NitroLite çalışma ağacını
+okudum. Yedi yerel ikilinin SHA-256 değerini önceden üretilmiş Ghidra 12.2
+indeksleriyle eşleştirdim ve ilgili işlev gövdelerini inceledim. Acer ikilileri
+çalıştırılmadı. NitroLite açılmadı. Fan, güç planı, çalışma modu, MUX, aydınlatma
+ve hizmet ayarları değiştirilmedi. Canlı OEM sorgusu veya donanım testi yapılmadı.
+Kayıt defterindeki Start başlangıç yapılandırmasını gösterir. Anlık hizmet
+durumu ayrıca doğrulanamadı. Kaynak satırları f486adf tabanlı, yerel değişiklikleri
+içeren çalışma ağacına aittir.
+
+1. Model adı hangi soruya cevap veriyor?
+
+• NitroSense 5.0.1327 ana süreci Windows'un BIOS kaydındaki SystemProductName
+  alanını okuyor. Normal açılışta ürün adını SupportedModel.txt metninde
+  alt dize olarak arıyor. Bu yöntem kısmi bir adı da kabul edebilir. İki ASAR
+  kopyasında da 16 ad var. Diskte bulunan 4.5.975.0 AppX paketindeki listede
+  bunların altısı var. Bunlar ilgili arayüz paketlerinin açılış listeleri.
+  Kanıt: dist/main/main.js, checkModel @131103 ve çağıranı @135067 (bayt ofseti).
+• OEM ayarlarını seçerken tam ürün adlı Models klasörünü arıyor. Klasör yoksa
+  Default seçiliyor. Common/Settings.json, seçilen modelin Settings.json dosyası
+  ve win32/Settings.json sırayla üst düzey anahtarları birleştiriyor. Okuma
+  hatası boş katman bırakabiliyor. Sonrasında eksik aydınlatma ayarları için
+  varsayılanlar uygulanıyor. Kanıt: aynı JS, readOEMSettings @11718.
+• ProgramData içinde 16 model klasörü ve Default var. 13 model, Default ile
+  bayt bayt aynı. ANV15-41 ve ANV15-51'de Lighting.keyboard, ModeSwitchKey ve
+  ModeSwitchKeyUI false. ANV16-41'de keyboard false, ModeSwitchKey true,
+  ModeSwitchKeyUI eksik. Renderer eksik/null ModeSwitchKeyUI için görünür
+  sonucunu üretiyor (@1257223). Bu varsayılanı klavyede fiziksel tuş veya dört
+  RGB bölgesi tespit edildi diye yorumlamak yanlış sonuç verir.
+• 2023 hizmet paketinde 18, 2025 paketinde 42 model INI dosyası var. Güncel
+  katalog 59 profil ve 63 ayrı açık model kodu içeriyor. 2025 paketindeki
+  41 Nitro/Predator kodunun tamamı katalogda. Kalan INI T7001. Katalogdaki
+  diğer 22 kod 2025 INI kümesinin dışında. Dolayısıyla eski envanterdeki
+  “eksik modelleri ekle” önerisi bugün bu 41 kod için sorunu çözmez. Yalnız
+  AN16-41'in sensör yerleşimi katalogda verified=true. Bu işaret fan, klavye
+  veya MUX doğrulaması sayılmaz. Model bazındaki eşleşmeler Ek B'de.
+• NitroLite tam model kodunu, ardından satış ekinden arındırılmış kodu dener.
+  Yalnız aile/kart eşleşirse profilin donanım özelliklerini devretmeyen bir
+  kayıt üretir. Sonra genel Acer ve bilinmeyen cihaz yolları gelir. Bu ayrım
+  korunmaya değer. Kaynak: NitroLite.Core/Hardware/ProfileCatalog.cs:606–643.
+
+2. Acer hizmetleri ve donanım özelliklerinin kaynağı
+
+• Bu cihazda AASSvc'nin kayıtlı ImagePath'i 2025 paketindeki AcerCentralService.exe.
+  AcerLightingService ayrı kayıtlı. PredatorService.inf:32–57 bunu doğruluyor.
+  Merkez süreç Agent ve Hardware yardımcılarını yönetiyor. Central @0x140006630
+  iki süreç adını karşılaştırıyor, @0x140007010 Agent yardımcısının başlatma
+  yolunu içeriyor. Hizmet adıyla aynı isimli yürütülebiliri aramak yanlış
+  paketi veya yardımcıyı seçtirebilir. Eski PredatorService sürücü kaydı da
+  2023 klasörüne işaret ediyor. Aynı makinede iki paket birlikte bulunuyor.
+  PredatorServiceExtension.inf:20–34 aynı DEV_165F için altı ACPI alt sistem
+  kimliği listeliyor. Bunlar INF içinde Nitro/Predator ve Intel/AMD gruplarına
+  ayrılmış. Bir sürücü paketine eşleşmek tek bir kasa veya fan düzeni seçmiyor.
+• Arayüz ile hizmet arasındaki iki aşama ayrıca ayırt edilebilir. Renderer
+  yerel MQTT/WebSocket katmanına bağlanıyor (renderer @787066). NitroLite'ın
+  AcerAgentClient.cs:42 ve :50–55 içinde tanımladığı OEM hizmet yolu yerel TCP
+  kullanıyor. Başlatma/yetenek, telemetri, ayar okuma, bağlı cihazlar ve efektler
+  farklı işlemler. Bu incelemede hiçbirine bağlantı açılmadı.
+• Agent, fan desteği, çalışma modu ve GPU modu için ayrı sorular işliyor.
+  Agent @0x1400210c0 fan sayısı yardımcısını çağırıyor, her kanal için ad,
+  indeks, en düşük ve en yüksek özel hız alanlarını üretiyor. Fan desteğinin
+  alınabilmesi, mod değiştirme veya sıcaklık okumanın da çalışacağını göstermez.
+  Ana süreçte SUPPORT_FAN_CONTROL @109674, SUPPORT_OPERATING_MODE_CAPABILITY
+  @108913 ve SUPPORT_GPU_MODE_CAPABILITY @110810 ayrı işlemler.
+• Hardware @0x14000cfa0 grup fan davranışı yolunu, @0x140008a90 OEM SMBIOS
+  Type 172 alanlarının işlendiği ve Two_AC_Support değerinin saklandığı yolu
+  içeriyor. @0x140017800 Model_Name_1st_brand kaydını kullanıyor. Bu bilgisayarın
+  kayıtlarında Model_Name_1st = Nitro AN16-41, marka Nitro, EC_HID_Support,
+  EC_HID_Version ve Two_AC_Support sıfır. Tip 172 alanlarının tüm BIOS'larda
+  aynı anlamı taşıdığı doğrulanmadı. NitroLite'ın SmbiosProbe.cs dosyası
+  standart kimlik sınıflarını okuyor. OEM verisi kullanılacaksa yapı uzunluğu
+  ve sürümü bilinen örneklerle sınanmalı, bilinmeyen alanlar korunmalı.
+• Lighting @0x140023250 klavye arka ışığı okuma yolunu içeriyor. RGBDevice.ini
+  eski pakette 10, yenisinde 40 denetleyici tanımlıyor. Belirli bir denetleyicinin
+  pakette tanımlı olması kullanıcının laptopunda takılı olduğunu göstermez.
+  Arayüz ayrıca bağlı cihazları ve efekt yeteneklerini ayrı soruyor. Kanıt:
+  main.js @100734 ve @100786 ile renderer'daki initDynamicEffects. Fiziksel
+  klavye desteği için model ayarı, bulunan denetleyici ve desteklenen efekt
+  ayrı kaydedilmeli.
+• 2026 SysMonitorService.inf 1.0.19.0 (10 Şubat 2026), x64 için ASMSvc'yi
+  AcerSystemCentralService.exe'ye bağlıyor. Yerel kayıt Start=4 (devre dışı).
+  SysMonitor @0x14000adf0 PDH sayaçlarını başlatma kodunu, SysHardware
+  @0x14000b140 GetGamingSystemInformation yolunu içeriyor. Aynı cihazda bu
+  dosyaların varlığı, arayüz trafiğinin bu paketten geçtiğini göstermez.
+  docs/NitroSense-REA-6-agent-service-ve-fan-kontrolu.md §9 önceki incelemenin
+  WebSocket bulgularını içerir. Yeni paketin hangi cihazlarda asıl fan ve mod
+  kontrolünü üstlendiği bu verilerle belirlenemiyor.
+• 42 INI'nin hepsinde OC_GPU var. Bunlar GPU/PCI kimliğine göre saat ofsetleri.
+  OC_CPU ve PL_CPU bölümleri beşer dosyada. Örneğin ANV16-42'de iki PCI SUBSYS
+  eşleşmesi ve Quiet/Balanced/Performance/Turbo etiketleri, AN16-41'de dört
+  kimlik ve Quiet/Default/Extreme/Turbo görülüyor. Bu etiketleri desteklenen
+  mod listesi olarak kullanmak iki veri türünü karıştırır. Her iki pakette de
+  yalnız Predator PTX17-71.ini açık fan sayılarını veriyor: CPU=1, GPU=2,
+  System=0. Diğer dosyalarda bölümün yokluğu “iki fan” anlamına gelmiyor.
+
+3. NitroLite'ta düzeltilmeye aday davranışlar
+
+A. Eksik telemetri, fiziksel fan arızası gibi görünebilir. Öncelik yüksek.
+   AcerAgentClient.cs:779–821 eksik veya bozuk fan devrini 0 yapıyor.
+   AgentHardwareController.cs:219–223 boş olmayan her örneği fan devirleri
+   ölçülmüş sayıyor. HybridHardwareController.cs:383–400 kısmi bir nesne
+   geldiğinde diğer kaynağı denemiyor. Sıcaklık geçerliyse etkisi görünür:
+   FanStallWatchdog.cs:35–42 eşiği ≥88 °C, <400 RPM ve en az 10 saniye.
+   MainViewModel.cs:8217–8254 uyarı veriyor. Fan koruması açıksa kullanılabilir
+   Eco veya Quiet modunu uygulamaya çalışıyor. Bu, koddan çıkarılan olası
+   sonuçtur. İncelemede laptopta böyle bir olay gözlenmedi.
+   Düzeltme: Her fan kanalında ölçümün varlığını ve kaynağını taşı. Zamanlayıcıyı
+   yalnız geçerli sıcaklık/RPM çiftiyle ilerlet. Gerçekten ölçülmüş 0 RPM'yi koru.
+
+B. Keşfedilen fanlar ile ayar gönderilen fanlar ayrışıyor. Öncelik yüksek.
+   NitroSense main.js @109756 gelen indeks ve limitleri ayrıştırıyor. Renderer
+   @1799438 GPU fanlarını indeksle ayırıyor ve @1799802 mevcut fan dizisini
+   kullanıyor. Agent @0x14003cdf0 gövdesinde CPU/0 ve GPU/0 kontrolleri ile
+   koşullu GPU2/1 dalı açıkça görülüyor. Bu, aynı adı taşıyan her hizmet nesli
+   için genel bir protokol garantisi değildir.
+   NitroLite AcerAgentClient.cs:1038–1054 gerçek listeyi okuyor. Özel hızda
+   AgentHardwareController.cs:260–308 CPU/GPU için bildirilen aralığı uyguluyor.
+   Ancak AcerAgentClient.cs:1062–1078 çıkışta her zaman CPU/0 ve GPU/0 üretiyor.
+   Tek fanlı bir bildirimde fazladan bir kayıt oluşur. Üçüncü kanal bildirilirse
+   gönderime girmez. Aynı istemcinin ParseMonitorData işlevi GPU1_FANSPEED'i
+   alıyor, GPU2_FANSPEED'i taşımıyor. Üçüncü fiziksel fanın bu durumda ne
+   yaptığı burada ölçülmedi. Referans AN16-41'in eski hizmet kaydında CPU ve
+   GPU indekslerinin ikisi de gerçekten 0. GPU indeksini her modelde 1 yapmak
+   bu makinedeki doğru eşleşmeyi de bozar.
+   Düzeltme: Kanalı hizmetin bildirdiği (ad, indeks) çiftiyle eşleştir. Ayarı
+   yalnız davranışı bilinen kanallar için hazırla. Bildirilen üst sınır uygulama
+   tabanı olan %30'un altındaysa iki kuralın ortak geçerli değeri yok. Şu an
+   alt sınır son aşamada üstün geliyor. Bu durumda özel hızı uygulanamaz göster.
+
+C. Satış son eki bazı BIOS korumalarını atlatabiliyor. Koddan karşı örnek.
+   AN16-61-ABCD + BIOS 1.53 sentetik girdisinde katalog AN16-61 taban profilini
+   bulur. AppHost.cs:891–895 ise özel mod yolu için tam olarak AN16-61 bekliyor.
+   WmiHardwareController.cs:101–109 doğrudan mod korumasını, :640–648 MUX'un
+   yeniden başlatma dalını AN16-61|1.53 anahtarıyla seçiyor. CapabilityProbe.cs:
+   255–259 anahtarı tam model koduyla kuruyor. WindowsHardwareSnapshot.cs:37–47
+   aynı cihaz ailesini taban koduyla tanıyor. Bu nedenle aynı kimlik farklı
+   kararlara yol açabiliyor. Satış ekli fiziksel cihazda yeniden üretilmedi.
+   Düzeltme: Donanım istisnasının model/BIOS eşlemesini tek yerde yap.
+   Önbelleğin ayrıntılı kimliğini sakla. Bilinmeyen BIOS'u doğrulanmış sayma.
+
+D. Hizmetin yanıt vermesi, her özelliğin kullanılabildiğini göstermiyor.
+   ANV16-42, RX_SKF, BIOS 1.09 ve hizmet paketi 1.2.108.3 için proje #17
+   kaydında fan desteği hizmetten geliyor. Mod yeteneği sorgusu sonuç 5,
+   fan devirleri ve GPU sıcaklığı eksik. Kullanıcı doğrudan WMI ile Quiet ve
+   Balanced geri okumasını, iki fanın ve sıcaklıkların ölçümünü doğrulamış.
+   Çalışma ağacında profile-flags.json:4–6 mod/telemetri için WMI yolunu
+   seçiyor. Fanlar hizmette kalıyor. Bu düzeltme mevcut. Açık nokta kararı
+   modelin tüm BIOS'larına yayması ve henüz WMI bağlanmadan alınan kısmi veri.
+   Etkin yol, hizmet paketi ve alan bazında geçerli sonuç hata raporuna yazılmalı.
+
+E. İstek kabulü kullanıcıya erken “uygulandı” sonucu verebilir.
+   Genel hizmet yolunda AcerAgentClient.cs:850–857 ve :1126–1139 durum kodunu
+   başarı olarak geçiriyor. MainViewModel.cs:9088–9098 başarılı mod isteğini
+   kaydediyor. Özel AN16-61 yolunda HybridHardwareController.cs:415–435 anında
+   geri okuma yapabiliyor. Sonraki periyodik eşitleme ayrı bir işlem. Hemen
+   okunabilen mod, gecikmeli değişen mod, yalnız kabul edilmiş istek ve yeniden
+   başlatma bekleyen MUX için farklı sonuç gösterilmeli.
+
+F. Tanınmayan yanıt şeması iki özelliği ters yönlerde etkiliyor.
+   ParseFanList beklenmedik nesne veya tümü geçersiz öğe için boş liste
+   üretebilir. AgentHardwareController.cs:153–171 gerçek boş listeyle aynı
+   sonucu kullanarak fan kontrolünü kapatır. Modlarda kayıp/boş liste
+   ModePolicy.cs:38–41 üzerinden tüm modları uygun gösterebilir. Bu yaklaşımın
+   saha sıklığı bilinmiyor. Geçerli boş liste, desteklenmiyor yanıtı, bağlantı
+   kaybı ve bilinmeyen biçim ayrı kaydedilmeli. AC/DC ve düşük pil de ayrıca
+   değerlendirilmeli. OEM renderer @1784164 ve @1784984–1785103 güç durumunu
+   mod seçimine katıyor.
+
+G. Ek iki sürüm farkı. Önceki raporlarda geçen SupportAES ve yeniden tarama
+   önerilerini doğrudan tekrar uygulamamak gerekir. Güncel AcerAgentClient.cs:
+   128–147 şifreli kanal bayrağı varsa düz metin yolunu atlıyor. AcerRegistrySnapshot.cs:
+   72–99 ilk bulunan kayıt görünümünden dönüyor. Ayarların 32/64 bit görünümler
+   arasında dağıldığı durumda tamamlayıcı alanlar kaçabilir (varsayımsal).
+   CapabilityRescan.cs çalışma ağacında ayrıca mevcut. Değişen hizmet sürümü
+   veya yenilenen yetenek listesi için kararları çevrimdışı tekrar sınamak gerekir.
+
+4. Saha kayıtlarından çıkarılabilecek sonuçlar
+
+AN16-41 / V1.27 — Eski kayıt iki fanı CPU/0 ve GPU/0, özel hız aralığını %0–100,
+mod yanıtını [0,1,4,5,6], GPU modu yetenek maskesini 7 olarak veriyor. Mod
+listesi ve GPU maskesi farklı veri türleri. Bu oturumda sorgu tekrarlanmadı.
+Kaynak: docs/NitroSense-inventory-2026-11-25.md, “First capability dump”.
+
+AN16-61 / EV9_SKF / 1.53 — ACER_COMPATIBILITY.md:110 eski bir “mod çalışıyor”
+kaydı taşıyor. Kullanıcı daha sonra her seçimin Balanced kaldığını NitroSense
+ile kontrol ettiğini, klavye ışığının ise düzeldiğini bildirmiş. Aynı başlıkta
+geniş durum yakalamayla iki sert yeniden başlama bildirimi var. Tetikleyen
+tekil çağrı bilinmiyor. Bu vakada eski kapsamlı taramayı tekrarlamak yerine
+kaydedilmiş veriler kullanılmalı. Kaynak: .issue-audit/thread3.md:302–307 ve
+:352–353, .issue-audit/35276867.diff.txt. Güncel korumalar için bkz. C.
+
+NL16-71G / BIOS 1.19 — v1.3 saha kaydı ürün adını doğru okuyup genel Acer
+profili seçmiş. AASSvc bağlı değil, 557 sensör örneğinin 557'si reddedilmiş.
+Güncel profilde sensör, fan ve renk kapıları ile Windows güç modu yolu var.
+Acer, Nitro Lite ailesi için NitroSense dağıtmadığını açıkça belirtiyor.
+Kaynak: .issue-audit/35227022.md:13–32 ve :57–69, profiles.json:879–910,
+https://community.acer.com/en/en/kb/articles/16481 (Acer Answers, satır 35–41).
+
+Linux / ANV16-I31 — Katalogda birebir kod yok. Linux HID klavye yolu
+denetleyicinin kimliğini ve HID tanımını inceleyebiliyor. I²C-HID testleri
+farklı taşıma yolunu kapsıyor. Bir klavye sonucundan Windows fan veya mod
+desteği çıkarılamaz. Kaynak: NitroLite.Linux/LinuxHidrawKeyboard.cs:19,
+NitroLite.Tests/Issue13I2cHidKeyboardTests.cs. Linux için çekirdek/sürücü
+sürümü, sysfs ve hidraw erişimi ayrıca kaydedilmeli.
+
+5. Donanıma dokunmadan doğrulama sırası
+
+Örnek girdi                                      Beklenen sonuç
+• Sıcak CPU, RPM alanı eksik veya metin bozuk    Ölçüm bilinmiyor, fan arızası kararı yok.
+• Aynı sıcaklık, gerçekten ölçülmüş 0 RPM       Süre eşiği sonunda koruma kararı korunur.
+• CPU/0 + GPU/0, ardından yalnız CPU/0          Çıkış yalnız bildirilen geçerli kanalları içerir.
+• CPU/0 + GPU/0 + GPU2/1, farklı limitler       Kanal kimliği, limiti ve telemetrisi korunur.
+• Hizmet azamisi %25, uygulama asgarisi %30      Özel hız isteği oluşturulmaz.
+• AN16-61 ve AN16-61-ABCD, ikisi de BIOS 1.53   Aynı korumalar ve aynı MUX bekleme durumu.
+• Aynı taban model, farklı veya eksik BIOS       Sonuç kanıt düzeyiyle birlikte raporlanır.
+• ANV16-42, fan geçerli, mod reddedildi          Fan yolu korunur, mod/telemetri ayrı değerlendirilir.
+• Mod kabul edildi, geri okuma Balanced kaldı   İstenen mod doğrulanmış olarak kaydedilmez.
+• Boş dizi / bozuk nesne / zaman aşımı          Üç sonuç ayrı tanılanır.
+
+Var olan AgentServiceCapabilityTests.cs:108–133 ve FanStallWatchdogTests.cs
+başlangıç noktaları. HardwareMatrixAndChaosTests.cs yapay kasalar kullanıyor.
+LinuxModelSupportTests.cs sahte sysfs ve kayıtla tekrar oynatmayı destekliyor.
+tools/linux-capture/samples altında bulunan gerçek kayıt AN16-41 Ubuntu 26.04.
+Bu oturumda testler çalıştırılmadı. Önerilen ölçüm birimi cihaz başına tek
+“çalıştı” oyu yerine model/kart/BIOS/hizmet sürümü/özellik birleşimidir.
+Yanlış “uygulandı”, yanlış “desteklenmiyor” ve bilinmeyen sonuçlar ayrı
+sayılmalı. Başarı oranının paydasına kaç bağımsız cihaz ve doğrulanmış işlem
+girdiği belirtilmeli. Eldeki kayıtlar filonun hata oranını hesaplamaya yetmiyor.
+
+Ek A — İncelemeyi tekrarlamak için dosya kimlikleri
+
+Kurulu paket: C:\Program Files\WindowsApps\ULICTekInc.NitroSenseforNotebook_5.0.1327.0_x64__nt9dgb7efx6bt\app\resources\app.asar
+SHA-256: F64D9E04455D12586FF266CD173B744A106BB2B77C2222A6325595F40B53B312
+ASAR dizini okundu. Üye verisi 2089112. bayttan başlar. İç manifest sürümü 5.0.1327.
+dist/main/main.js (266243 bayt): 744bd4f6e9b63059c1d33e7159aa9482f2ccc68865ec9cf9f4a0ccbc5f2bd10e
+dist/widgets/main/main.d3f3d715308855c4.js (6528706 bayt): df9711c132339aacee51c4429d871a73b59720e1a41bb213e69ccb3c522de37a
+dist/main/assets/SupportedModel.txt (242 bayt): 5abfae416b93608ba09219f618f392a18462496f3b4c05c99313553573a06117
+Eski AppX: C:\Nitro Sense_Acer_4.5.975_20230809_W11x64\NitroSense_v4.5.975_20230809\UWP\d16dd655df3b42e78630b1f64ee9a64e.appx
+OEM ayarları: C:\ProgramData\OEM\NitroSense\Models\<tam ürün adı>\Settings.json
+DriverStore kökü: C:\Windows\System32\DriverStore\FileRepository
+2023: predatorservice.inf_amd64_269fd3cb3a95f72c (1.1.0.54)
+2025: predatorservice.inf_amd64_c634eb8e856fb962 (1.2.108.3)
+2026: sysmonitorservice.inf_amd64_9a721f842c75068a (1.0.19.0, x64 ikilileri)
+Ghidra 12.2 kayıtları: %LOCALAPPDATA%\Temp\rea-ns\dec\<klasör>\decompile-index.json
+İşlev adresleri aynı klasördeki functions\<adres>.c dosyalarını gösterir.
+Her satırda ikili adı, klasör adı, kayıtlı işlev gövdesi sayısı ve doğrulanan SHA-256 var.
+
+AcerCentralService.exe       central    1028  5BB16FA594878F7014BC61E2A7B2A6C6B640F0CE0E6A1BF1E18E440C3DD4C9F3
+AcerAgentService.exe         agent      1796  46533208B86B48EA901C8CE41368C44B512BA57B941D3E02048B08C039959484
+AcerHardwareService.exe      hardware    556  B8B7D6093012AAFC2B89C38120D8B834BD94476D3A20FDE23139051C0674B0B4
+AcerLightingService.exe      lighting    509  4F07DA2FD8AE5A9562254FB33F7434C83DD2A724AC2880EBFC82ED43EC18B66D
+AcerSystemCentralService.exe syscentral 1028  34A1BCF18E79CE4231248427B1A430B16F4545D4A15368F7A5E0934335A8D7CE
+AcerSysMonitorService.exe    sysmon     1825  8C329268044BF7466F6412D8A3A530B6367CC986A8965BEF04F841212B4DFE7C
+AcerSysHardwareService.exe   syshw       464  D37AC209260808B5460E3394AED4EA09A97F45823260770B15C007CE90A37283
+
+Önceki çalışmanın ayrıntıları docs/NitroSense-REA-4-decompile-bulgulari.md
+(donanım ve aydınlatma), -5-siniflandirma-ve-model-veritabani.md (model seçimi),
+-6-agent-service-ve-fan-kontrolu.md (hizmetler), -7-tum-model-uyumluluk-matrisi.md
+ve -8-tum-modeller-sentez-uyumluluk.md içinde saklı. Yukarıdaki sayımlar ve
+kaynak kodu gözlemleri bu inceleme tarihindeki dosyalar için geçerlidir.
+
+Ek B — Model bazında yerel paket ve NitroLite katalog kapsamı
+
+UI4/UI5 ilgili arayüz sürümünün model listesi, INI23/INI25 hizmet paketinin
+model dosyası, son sütun katalogdaki açık model eşleşmesidir. “+” dosyada var,
+“.” bu dosyada yok demektir. Satırlar fiziksel çalışma garantisi vermez.
+
+Model kodu     UI4  UI5  INI23  INI25  NitroLite profili
+AN14-41        .    +    .      +      nitro-14-an14-41
+AN16-41        +    +    +      +      nitro-16-an16-41
+AN16-42        .    +    .      +      nitro-16-an16-42
+AN16-43        .    +    .      +      nitro-16-an16-43
+AN16-51        +    +    +      +      nitro-16-an16-51
+AN16-61        .    .    .      .      nitro-16-an16-61
+AN16-71        .    .    +      +      nitro-16-an16-71
+AN16-72        .    +    .      +      nitro-16-an16-72
+AN16-73        .    +    .      +      nitro-16-an16-73
+AN17-41        +    +    +      +      nitro-17-an17-41
+AN17-42        .    +    .      +      nitro-17-an17-42
+AN17-51        +    +    +      +      nitro-17-an17-51
+AN17-71        +    +    +      +      nitro-17-an17-71
+AN17-72        .    +    .      +      nitro-17-an17-72
+AN515-44       .    .    .      .      nitro-5-an515-44
+AN515-45       .    .    .      .      nitro-5-an515-45
+AN515-46       .    .    .      .      nitro-5-an515-46
+AN515-47       .    .    .      .      nitro-5-an515-47
+AN515-54       .    .    .      .      nitro-5-an515
+AN515-55       .    .    .      .      nitro-5-an515
+AN515-56       .    .    .      .      nitro-5-an515
+AN515-57       .    .    .      .      nitro-5-an515
+AN515-58       .    .    +      +      nitro-5-an515
+AN517-41       .    .    .      .      nitro-5-an517-41
+AN517-54       .    .    .      .      nitro-5-an517-54
+AN517-55       .    .    +      +      nitro-5-an517-55
+ANV14-61       .    +    .      +      nitro-v-14-anv14-61
+ANV15-41       .    +    .      +      nitro-v-15-anv15-41
+ANV15-42       .    .    .      +      nitro-v-15-anv15-42
+ANV15-51       +    +    +      +      nitro-v-15-anv15-51
+ANV15-52       .    .    .      +      nitro-v-15-anv15-52
+ANV16-41       .    +    .      +      nitro-v-16-anv16-41
+ANV16-42       .    .    .      +      nitro-v-16-anv16-42
+ANV16-61       .    .    .      +      nitro-v-16-anv16-61
+ANV16-71       .    .    .      +      nitro-v-16-anv16-71
+ANV16S-41      .    .    .      .      nitro-v-16-anv16s-41
+ANV17-41       .    .    .      +      nitro-v-17-anv17-41
+ANV17-61       .    .    .      +      nitro-v-17-anv17-61
+NL16-71G       .    .    .      .      nitro-lite-16-nl16-71g
+PH16-71        .    .    +      +      predator-helios-16-ph16-71
+PH16-72        .    .    .      +      predator-helios-16-ph16-72
+PH18-71        .    .    +      +      predator-helios-18-ph18-71
+PH18-72        .    .    .      +      predator-helios-18-ph18-72
+PH18-73        .    .    .      .      predator-helios-18-ph18-73
+PH315-52       .    .    .      .      predator-helios-300-ph315-52
+PH315-53       .    .    .      .      predator-helios-300-ph315-53
+PH315-54       .    .    .      .      predator-helios-300-ph315-54
+PH315-55       .    .    +      +      predator-helios-300-ph315-55
+PH315-55s      .    .    +      +      predator-helios-300-ph315-55
+PH3D15-71      .    .    +      +      predator-helios-3d-ph3d15-71
+PHIN16-71      .    .    .      .      predator-triton-phin16-71
+PHIN16S-71     .    .    .      .      predator-triton-phin16s-71
+PHN14-51       .    .    .      +      predator-helios-neo-14-phn14-51
+PHN16-71       .    .    +      +      predator-helios-16-phn16-71
+PHN16-72       .    .    .      +      predator-helios-neo-16-phn16-72
+PHN16-73       .    .    .      .      predator-helios-neo-16-phn16-73
+PHN16S-71      .    .    .      .      predator-helios-neo-16-phn16s-71
+PHN18-71       .    .    .      +      predator-helios-neo-18-phn18-71
+PHN18-72       .    .    .      .      predator-helios-neo-18-phn18-72
+PT14-51        .    .    +      +      predator-triton-pt14-51
+PT16-51        .    .    +      +      predator-triton-pt16-51
+PTN16-51       .    .    .      +      predator-triton-neo-16-ptn16-51
+PTX17-71       .    .    +      +      predator-triton-ptx17-71
+T7001          .    .    .      +      (açık eşleşme yok)

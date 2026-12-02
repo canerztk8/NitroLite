@@ -299,6 +299,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // The service refuses the mode capability on these models; the connected helper answers it. Fan, charge-limit
         // and the rest keep the service's answer. The two branches below still win for the models that set them.
         var direct = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false);
+        if (ProfileDisablesFans?.Invoke() == true) capabilities = capabilities with { FanControl = false };
         if (direct != null && direct != backend)
         {
             var wmiCapabilities = await direct.GetCapabilitiesAsync().ConfigureAwait(false);
@@ -409,6 +410,19 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return await backend.GetOperatingModeAsync().ConfigureAwait(false);
     }
 
+    // A standalone command asks for an end state. On the ANV16-42 the direct helper
+    // can report that state even when the setter reports a refusal (issue 17).
+    public async Task<bool> SetCommandModeAsync(OperatingMode mode)
+    {
+        var direct = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false);
+        if (direct == null || UseWindowsModes || UseAcerNativeProfiles?.Invoke() == true)
+            return await SetOperatingModeAsync(mode).ConfigureAwait(false);
+
+        if (await direct.GetOperatingModeAsync().ConfigureAwait(false) == mode) return true;
+        if (await direct.SetOperatingModeAsync(mode).ConfigureAwait(false)) return true;
+        return await direct.GetOperatingModeAsync().ConfigureAwait(false) == mode;
+    }
+
     public async Task<bool> SetOperatingModeAsync(OperatingMode mode)
     {
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
@@ -469,9 +483,15 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     public async Task<FanMode?> GetFanModeAsync() => await (await ResolveAsync().ConfigureAwait(false))
         .GetFanModeAsync().ConfigureAwait(false);
 
-    public async Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1) =>
-        await (await ResolveAsync().ConfigureAwait(false))
-            .SetFanModeAsync(mode, cpuPercent, gpuPercent).ConfigureAwait(false);
+    public Func<bool>? ProfileDisablesFans { get; init; }
+
+    public async Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+    {
+        await WaitForModelProfileOnceAsync().ConfigureAwait(false);
+        if (ProfileDisablesFans?.Invoke() == true) return false;
+        var backend = await ResolveAsync().ConfigureAwait(false);
+        return await backend.SetFanModeAsync(mode, cpuPercent, gpuPercent).ConfigureAwait(false);
+    }
 
     // Keyboard lighting: the service when it answers, direct WMI when it does not — except for four different zone
     // colours, which only the firmware can hold. The WMI path writes colour only (no effects, no brightness), so a

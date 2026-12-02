@@ -92,16 +92,16 @@ public class AgentServiceCapabilityTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task Fans_NoAnswer_FallsBackToTheFanModeRead(bool modeReadable, bool expected)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Fans_NoAnswer_OffersNoUnaddressableFanWrite(bool modeReadable)
     {
         var caps = await CapabilitiesAsync(new FakeAgent
         {
             Fans = null,
             FanMode = modeReadable ? Core.FanMode.Auto : null
         });
-        Assert.Equal(expected, caps.FanControl);
+        Assert.False(caps.FanControl);
     }
 
     [Fact]
@@ -159,6 +159,32 @@ public class AgentServiceCapabilityTests
         Assert.Equal(expectedCpu, agent.LastFanWrite.Cpu);
         Assert.Equal(expectedGpu, agent.LastFanWrite.Gpu);
         Assert.Equal(FanMode.Custom, agent.LastFanWrite.Mode);
+    }
+
+    [Fact]
+    public async Task FanWrite_TwoGpuFansKeepIndependentRanges()
+    {
+        using var service = new AgentCapabilityDumpTests.EchoService(function => function switch
+        {
+            "SUPPORT_FAN_CONTROL" => """
+                {"request":"SUPPORT_FAN_CONTROL","result":"0","data":[
+                    {"fan_index":0,"fan_name":"CPU","fan_custom_min_speed":20,"fan_custom_max_speed":90},
+                    {"fan_index":0,"fan_name":"GPU","fan_custom_min_speed":20,"fan_custom_max_speed":60},
+                    {"fan_index":1,"fan_name":"GPU2","fan_custom_min_speed":30,"fan_custom_max_speed":95}]}
+                """,
+            "FAN_CONTROL" => """{"request":"FAN_CONTROL","result":"0"}""",
+            _ => null
+        });
+        using var controller = new AgentHardwareController(NewClient(service), new FakeCareCenter());
+
+        Assert.True(await controller.SetFanModeAsync(FanMode.Custom, 50, 90));
+        var fans = Assert.Single(service.FanWrites)!["custom_fan_data"]!.AsArray();
+        Assert.Equal(3, fans.Count);
+        Assert.Equal(50, (int)fans[0]!["fan_custom_speed"]!);
+        Assert.Equal(60, (int)fans[1]!["fan_custom_speed"]!);
+        Assert.Equal(90, (int)fans[2]!["fan_custom_speed"]!);
+        Assert.Equal("GPU2", (string?)fans[2]!["fan_name"]);
+        Assert.Equal(1, (int)fans[2]!["fan_index"]!);
     }
 
     [Fact]

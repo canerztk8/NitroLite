@@ -91,6 +91,27 @@ public class AcerAgentClientTests
         Assert.Equal(1, autoDoc.RootElement.GetProperty("custom_fan_data")[0].GetProperty("fan_custom_auto").GetInt32());
     }
 
+    [Theory]
+    [InlineData("GPU")]
+    [InlineData("GPU2")]
+    public void FanPacketUsesAdvertisedIndicesAndPerFanRanges(string secondGpuName)
+    {
+        var gpu = new AgentFan(1, secondGpuName, 35, 65);
+        var cpu = new AgentFan(0, "CPU", 40, 100);
+        var gpu0 = new AgentFan(0, "GPU", 35, 80);
+        var payload = AcerAgentClient.BuildFanControlParameter(FanMode.Custom, 50, 90, new[] { gpu, cpu, gpu0 });
+        var entries = JsonSerializer.SerializeToElement(payload).GetProperty("custom_fan_data");
+        Assert.Equal(3, entries.GetArrayLength());
+        Assert.Equal(1, entries[0].GetProperty("fan_index").GetInt32());
+        Assert.Equal(secondGpuName, entries[0].GetProperty("fan_name").GetString());
+        Assert.Equal(65, entries[0].GetProperty("fan_custom_speed").GetInt32());
+        Assert.Equal(80, entries[2].GetProperty("fan_custom_speed").GetInt32());
+        var single = AcerAgentClient.BuildFanControlParameter(FanMode.Auto, 50, 50, new[] { cpu });
+        Assert.Equal(1, JsonSerializer.SerializeToElement(single).GetProperty("custom_fan_data").GetArrayLength());
+        Assert.Null(AcerAgentClient.BuildFanControlParameter(FanMode.Custom, 50, 50, new[] { gpu, gpu }));
+        Assert.Null(AcerAgentClient.BuildFanControlParameter(FanMode.Custom, 50, 50, Array.Empty<AgentFan>()));
+    }
+
     private static bool IsValidJson(string str)
     {
         if (string.IsNullOrWhiteSpace(str)) return false;

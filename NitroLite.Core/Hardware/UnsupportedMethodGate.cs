@@ -26,6 +26,10 @@ public static class UnsupportedMethodGate
         ["SetBatteryHealthControl"] = nameof(HardwareCapabilities.BatteryChargeLimit),
     };
 
+    public static bool DisablesFans(ModelProfile? profile) =>
+        profile?.UnsupportedMethods.Any(method => Methods.TryGetValue(method, out var control) &&
+            control == nameof(HardwareCapabilities.FanControl)) == true;
+
     /// <summary>The firmware's operating-mode setter (<c>SetGamingMiscSetting(0x0B)</c>).</summary>
     public const string OperatingModeMethod = "SetGamingMiscSetting";
 

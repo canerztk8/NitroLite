@@ -86,6 +86,7 @@ public class AgentCapabilityDumpTests
         public int Port { get; }
 
         public ConcurrentQueue<uint> Packets { get; } = new();
+        public ConcurrentQueue<JsonNode?> FanWrites { get; } = new();
 
         private async Task LoopAsync()
         {
@@ -122,7 +123,10 @@ public class AgentCapabilityDumpTests
                     pending.RemoveRange(0, 8 + end);
                     Packets.Enqueue(packet);
 
-                    var function = JsonNode.Parse(json)?["Function"]?.GetValue<string>() ?? "";
+                    var request = JsonNode.Parse(json);
+                    var function = request?["Function"]?.GetValue<string>() ?? "";
+                    if (packet == 100 && function == "FAN_CONTROL") // SET_DEVICE_DATA
+                        FanWrites.Enqueue(request?["Parameter"]);
                     var reply = function == "VERSION"
                         ? "{\"request\":\"VERSION\",\"result\":\"0\"}"
                         : _answer(function);

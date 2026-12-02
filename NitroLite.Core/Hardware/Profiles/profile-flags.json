@@ -3,7 +3,8 @@
   "profiles": {
     "nitro-v-16-anv16-42": {
       "modesAndTelemetryOverWmi": true,
-      "note": "Issue 17 (BIOS 1.09, board RX_SKF, predatorservice 1.2.108.3, AMD Ryzen 5 240 with GeForce RTX 5050): AASSvc answers the connection check but returns 5 (not supported) for SUPPORT_OPERATING_MODE_CAPABILITY and gives no fan RPM or GPU temperature, while SUPPORT_FAN_CONTROL works. The owner confirmed on hardware that the direct WMI helper switches Quiet and Balanced with firmware read-back and reads both fans and both temperatures, so modes and telemetry go over WMI once it is connected and fan settings stay on the service. Only BIOS 1.09 was tested; the profile table cannot match on BIOS, so every ANV16-42 uses this path."
+      "biosVersion": "1.09",
+      "note": "Issue 17 (BIOS 1.09, board RX_SKF, predatorservice 1.2.108.3, AMD Ryzen 5 240 with GeForce RTX 5050): AASSvc answers the connection check but returns 5 (not supported) for SUPPORT_OPERATING_MODE_CAPABILITY and gives no fan RPM or GPU temperature, while SUPPORT_FAN_CONTROL works. The owner confirmed on hardware that the direct WMI helper switches Quiet and Balanced with firmware read-back and reads both fans and both temperatures, so modes and telemetry go over WMI once it is connected and fan settings stay on the service. This route is limited to the tested BIOS 1.09."
     }
   }
 }

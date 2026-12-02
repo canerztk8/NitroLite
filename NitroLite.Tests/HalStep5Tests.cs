@@ -238,19 +238,24 @@ public class HalStep5Tests
         Assert.Null(watchdog.Observe(derived.CpuTemperature, derived.GpuTemperature, 4000, 4000, start));
     }
 
-    [Fact]
-    public async Task AgentController_MarksItsSampleAsMeasured()
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("""{"CPU_FANSPEED":2400}""", false)]
+    [InlineData("""{"CPU_FANSPEED":2400,"GPU1_FANSPEED":"bad"}""", false)]
+    [InlineData("""{"CPU_FANSPEED":2400,"GPU1_FANSPEED":-1}""", false)]
+    [InlineData("""{"CPU_FANSPEED":"2400","GPU1_FANSPEED":0}""", true)]
+    public async Task AgentController_PreservesMeasuredFanStatus(string json, bool measured)
     {
         var agent = new TelemetryAgent
         {
-            Sample = new MonitorData { CpuTemperature = 60, CpuFanSpeed = 2400, GpuFanSpeed = 2300 }
+            Sample = AcerAgentClient.ParseMonitorData(System.Text.Json.Nodes.JsonNode.Parse(json))
         };
         using var controller = new AgentHardwareController(agent, new CareCenterClient());
 
         var data = await controller.GetMonitorDataAsync();
 
         Assert.NotNull(data);
-        Assert.True(data!.IsFanRpmMeasured);
+        Assert.Equal(measured, data!.IsFanRpmMeasured);
     }
 
     [Fact]
