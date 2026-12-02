@@ -445,10 +445,8 @@ Recorded so the next reader does not "fix" these back.
     also refused. That name is in every published build's known-method list, so no new field was
     needed: current builds read it as "switch the operating mode through the Windows power mode"
     (Quiet / Balanced / Performance, via `PowerSetActiveOverlayScheme`), older builds log it as
-    ignored. Acer ships no NitroSense or AcerSense for the Nitro Lite line and fixes its power limits
-    in firmware (65 W measured against the processor's 115 W), so the Windows power mode is the only
-    official lever this machine has. No other profile lists the setter, so every other model keeps
-    writing its mode to the firmware.
+    ignored. Acer lists AcerSense 1.2.2002.0 for NL16-71G. The owner's capture showed a 65 W limit
+    and no successful Acer firmware mode write. NitroLite uses the Windows power mode on this profile.
   - `nitro-16-an16-61` (issue 3) now sets `nitroHidKeyboard: true`: the owner's NitroSense snapshot
     kept the WMI zone colours unchanged while NitroSense switched red to blue, `SetGamingRgbKb` reads
     back what it was given without lighting it, and the HID list carries the ENE KB5130 (`0CF2:5130`).

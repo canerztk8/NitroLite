@@ -113,6 +113,7 @@ public sealed record ModelProfile
     /// the operating mode and the telemetry once it is connected; fan settings stay on the service.
     /// </summary>
     public bool ModesAndTelemetryOverWmi { get; init; }
+    public string? WmiRouteBiosVersion { get; init; }
 
     /// <summary>
     /// True when this model's firmware drives the operating mode through EC MMIO rather than through

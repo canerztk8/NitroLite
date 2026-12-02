@@ -14,6 +14,9 @@ namespace NitroLite.Core;
 /// </summary>
 public sealed record AgentFan(int Index, string Name, int MinSpeed, int MaxSpeed)
 {
+    // NitroSense 5.2.84 names its second GPU fan GPU2. Keep Name unchanged for the service packet.
+    internal string SpeedGroup => Name.Equals("GPU2", StringComparison.OrdinalIgnoreCase) ? "GPU" : Name;
+
     /// <summary>
     /// True when the service gave a usable percent range: inside 0-100, a positive maximum, and no maximum below the
     /// minimum. Absent fields parse as 0-0, which is "not stated", not "this fan may only run at 0".
@@ -66,6 +69,7 @@ public class AcerAgentClient : IDisposable
     /// into "the poll that was going to happen anyway". Consumed once, under <see cref="_lock"/>.
     /// </summary>
     private string? _prefetchedMonitorResponse;
+    private IReadOnlyList<AgentFan>? _connectionFans;
 
     /// <summary>
     /// True once the fallback has been described in the log. The greeting is answered differently by different AASSvc
@@ -161,6 +165,7 @@ public class AcerAgentClient : IDisposable
         _stream = null;
         _client = null;
         _prefetchedMonitorResponse = null;
+        _connectionFans = null;
         // Dispose() may already have released the buffer; clearing it then would throw.
         try { _pending.SetLength(0); } catch (ObjectDisposedException) { }
     }
@@ -780,13 +785,16 @@ public class AcerAgentClient : IDisposable
     {
         if (dataNode is not JsonObject obj) return null;
 
+        var cpuRpm = ReadNumber(obj, "CPU_FANSPEED");
+        var gpuRpm = ReadNumber(obj, "GPU1_FANSPEED");
         return new MonitorData
         {
             CpuTemperature = ReadInt(obj, "CPU_TEMPERATURE"),
             GpuTemperature = ReadInt(obj, "GPU1_TEMPERATURE"),
             SysTemperature = ReadInt(obj, "SYS1_TEMPERATURE"),
-            CpuFanSpeed = ReadInt(obj, "CPU_FANSPEED"),
-            GpuFanSpeed = ReadInt(obj, "GPU1_FANSPEED"),
+            CpuFanSpeed = ToInt(cpuRpm ?? 0),
+            GpuFanSpeed = ToInt(gpuRpm ?? 0),
+            IsFanRpmMeasured = cpuRpm is >= 0 and <= int.MaxValue && gpuRpm is >= 0 and <= int.MaxValue,
             SysFanSpeed = ReadInt(obj, "SYS1_FANSPEED"),
             CpuUsage = ReadDouble(obj, "CPU_USAGE"),
             GpuUsage = ReadDouble(obj, "GPU1_USAGE"),
@@ -798,27 +806,31 @@ public class AcerAgentClient : IDisposable
         };
     }
 
-    private static int ReadInt(JsonObject obj, string name)
+    private static int ReadInt(JsonObject obj, string name) => ToInt(ReadDouble(obj, name));
+
+    private static int ToInt(double value)
     {
-        double value = ReadDouble(obj, name);
         if (value <= 0) return 0;
         return value >= int.MaxValue ? int.MaxValue : (int)Math.Round(value);
     }
 
     /// <summary>Reads one numeric field, accepting numbers and numeric strings; anything else counts as 0.</summary>
-    private static double ReadDouble(JsonObject obj, string name)
+    private static double ReadDouble(JsonObject obj, string name) => ReadNumber(obj, name) ?? 0;
+
+    private static double? ReadNumber(JsonObject obj, string name)
     {
-        if (obj[name] is not JsonValue value) return 0;
+        if (obj[name] is not JsonValue value) return null;
         try
         {
-            if (value.TryGetValue<double>(out var number)) return double.IsFinite(number) ? number : 0;
+            if (value.TryGetValue<double>(out var number)) return double.IsFinite(number) ? number : null;
+            if (value.TryGetValue<int>(out var int32)) return int32;
             if (value.TryGetValue<long>(out var integer)) return integer;
             if (value.TryGetValue<string>(out var text) &&
                 double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
-                return double.IsFinite(parsed) ? parsed : 0;
+                return double.IsFinite(parsed) ? parsed : null;
         }
         catch { }
-        return 0;
+        return null;
     }
 
     /// <summary>Reads the operating mode. Returns null when the service is unreachable or rejects the query.</summary>
@@ -1017,9 +1029,7 @@ public class AcerAgentClient : IDisposable
         {
             if (!await EnsureConnectedInternalAsync()) return null;
 
-            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_FAN_CONTROL");
-            var data = GetSuccessData(resp);
-            return data == null ? null : ParseFanList(data);
+            return await ReadFanListLockedAsync().ConfigureAwait(false);
         }
         catch
         {
@@ -1029,6 +1039,14 @@ public class AcerAgentClient : IDisposable
         {
             _lock.Release();
         }
+    }
+
+    private async Task<IReadOnlyList<AgentFan>?> ReadFanListLockedAsync()
+    {
+        var response = await SendFunctionAsync(PacketInitialization, "SUPPORT_FAN_CONTROL").ConfigureAwait(false);
+        _connectionFans = GetSuccessData(response) is JsonArray array && array.All(item => item is JsonObject)
+            ? ParseFanList(array) : null;
+        return _connectionFans;
     }
 
     /// <summary>
@@ -1046,8 +1064,9 @@ public class AcerAgentClient : IDisposable
             string name = obj["fan_name"] is JsonValue nameValue && nameValue.TryGetValue<string>(out var text)
                 ? text
                 : "";
+            var index = ReadNumber(obj, "fan_index");
             fans.Add(new AgentFan(
-                (int)ReadDouble(obj, "fan_index"),
+                index is >= 0 and <= int.MaxValue && index == Math.Truncate(index.Value) ? (int)index.Value : -1,
                 name,
                 (int)ReadDouble(obj, "fan_custom_min_speed"),
                 (int)ReadDouble(obj, "fan_custom_max_speed")));
@@ -1060,24 +1079,36 @@ public class AcerAgentClient : IDisposable
     /// { mode, custom_fan_data: [ { fan_custom_auto, fan_custom_speed (0-100 %), fan_index, fan_name } ] }.
     /// </summary>
     public static object BuildFanControlParameter(FanMode mode, int cpuPercent = 50, int gpuPercent = 50)
+        => BuildFanControlParameter(mode, cpuPercent, gpuPercent,
+            new[] { new AgentFan(0, "CPU", 0, 100), new AgentFan(0, "GPU", 0, 100) })!;
+
+    internal static object? BuildFanControlParameter(FanMode mode, int cpuPercent, int gpuPercent,
+        IReadOnlyList<AgentFan> fans)
     {
-        // A custom speed of 0 stops the fan, and the firmware keeps it stopped for as long as a custom speed is
-        // set. Every caller already clamps to AppSettings.MinCustomFanPercent, but this is the single choke point
-        // every fan write passes through, so the floor belongs here as well: one bad call site is all it takes.
         int floor = mode == FanMode.Custom ? AppSettings.MinCustomFanPercent : 0;
-        int cpu = Math.Clamp(cpuPercent, floor, 100);
-        int gpu = Math.Clamp(gpuPercent, floor, 100);
-        int customAuto = mode == FanMode.Custom ? 0 : 1;
-        return new
+        if (!HasAddressableFans(fans)) return null;
+        var entries = new List<object>(fans.Count);
+        foreach (var fan in fans)
         {
-            mode = (int)mode,
-            custom_fan_data = new object[]
+            var name = fan.SpeedGroup.ToUpperInvariant();
+            if (mode == FanMode.Custom && name is not ("CPU" or "GPU")) return null;
+            var percent = name == "GPU" ? gpuPercent : cpuPercent;
+            if (mode == FanMode.Custom && fan.HasRange)
+                percent = Math.Clamp(percent, fan.MinSpeed, fan.MaxSpeed);
+            entries.Add(new
             {
-                new { fan_custom_auto = customAuto, fan_custom_speed = cpu, fan_index = 0, fan_name = "CPU" },
-                new { fan_custom_auto = customAuto, fan_custom_speed = gpu, fan_index = 0, fan_name = "GPU" }
-            }
-        };
+                fan_custom_auto = mode == FanMode.Custom ? 0 : 1,
+                fan_custom_speed = Math.Clamp(percent, floor, 100),
+                fan_index = fan.Index,
+                fan_name = fan.Name
+            });
+        }
+        return new { mode = (int)mode, custom_fan_data = entries };
     }
+
+    internal static bool HasAddressableFans(IReadOnlyList<AgentFan>? fans) =>
+        fans is { Count: > 0 } && fans.All(f => f.Index >= 0 && !string.IsNullOrWhiteSpace(f.Name)) &&
+        fans.Select(f => (f.Name.ToUpperInvariant(), f.Index)).Distinct().Count() == fans.Count;
 
     /// <summary>Reads the current fan mode (GET_UPDATED_DATA FAN_CONTROL → data.mode). Null if unknown.</summary>
     public virtual async Task<FanMode?> GetFanModeAsync()
@@ -1135,7 +1166,11 @@ public class AcerAgentClient : IDisposable
         try
         {
             if (!await EnsureConnectedInternalAsync()) return false;
-            var resp = await SendFunctionAsync(PacketSetDeviceData, "FAN_CONTROL", BuildFanControlParameter(mode, cpuPercent, gpuPercent));
+            var fans = _connectionFans ?? await ReadFanListLockedAsync().ConfigureAwait(false);
+            if (fans == null) return false;
+            var parameter = BuildFanControlParameter(mode, cpuPercent, gpuPercent, fans);
+            if (parameter == null) return false;
+            var resp = await SendFunctionAsync(PacketSetDeviceData, "FAN_CONTROL", parameter);
             return IsSuccessResult(resp);
         }
         catch

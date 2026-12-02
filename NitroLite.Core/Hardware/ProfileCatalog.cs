@@ -294,7 +294,7 @@ public sealed class ProfileCatalog
             for (int i = 0; i < profiles.Count; i++)
             {
                 if (flags.TryGetValue(profiles[i].Id, out var shipped))
-                    profiles[i] = profiles[i] with { ModesAndTelemetryOverWmi = profiles[i].ModesAndTelemetryOverWmi || shipped };
+                    profiles[i] = profiles[i] with { ModesAndTelemetryOverWmi = true, WmiRouteBiosVersion = shipped };
             }
         }
 
@@ -305,9 +305,9 @@ public sealed class ProfileCatalog
     /// The profile ids this build flags as <c>modesAndTelemetryOverWmi</c>, from the embedded flag file only. A
     /// malformed file costs the flags, never the table.
     /// </summary>
-    private static Dictionary<string, bool> ReadShippedFlags(List<string> rejections)
+    private static Dictionary<string, string?> ReadShippedFlags(List<string> rejections)
     {
-        var result = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
         var json = ReadEmbeddedFlagsJson();
         if (string.IsNullOrWhiteSpace(json)) return result;
 
@@ -323,7 +323,15 @@ public sealed class ProfileCatalog
 
             foreach (var (id, node) in profiles)
             {
-                if (node is JsonObject flags && ReadBool(flags, "modesAndTelemetryOverWmi") == true) result[id] = true;
+                if (node is JsonObject flags && ReadBool(flags, "modesAndTelemetryOverWmi") == true)
+                {
+                    if (flags.ContainsKey("biosVersion") && string.IsNullOrWhiteSpace(ReadString(flags, "biosVersion")))
+                    {
+                        rejections.Add($"profile-flags.json: {id}: invalid biosVersion");
+                        continue;
+                    }
+                    result[id] = flags.ContainsKey("biosVersion") ? ReadString(flags, "biosVersion") : null;
+                }
             }
         }
         catch (JsonException ex)

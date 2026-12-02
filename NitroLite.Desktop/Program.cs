@@ -441,7 +441,18 @@ internal static class Program
 
             bool ok = true;
             if (command.Mode is OperatingMode mode)
-                ok &= hardware.SetOperatingModeAsync(mode).GetAwaiter().GetResult();
+            {
+#if WINDOWS
+                var operation = hardware is HybridHardwareController hybrid
+                    ? hybrid.SetCommandModeAsync(mode)
+                    : hardware.SetOperatingModeAsync(mode);
+#else
+                var operation = hardware.SetOperatingModeAsync(mode);
+#endif
+                bool reached = operation.GetAwaiter().GetResult();
+                if (!reached) Console.Error.WriteLine($"Operating mode {mode} could not be confirmed.");
+                ok &= reached;
+            }
 
             if (command.Fan is FanMode fan)
             {

@@ -125,10 +125,24 @@ public class HygieneBatchTests : IDisposable
     // ---------------------------------------------------------------- DATA-18
 
     [Fact]
-    public void AppLog_WriterHandle_AllowsTheFileToBeRenamedWhileOpen()
+    public void AppLog_KeepsRecordsAppendedByAnotherWriter()
     {
-        // Rotation moves the file while another process (the elevated worker) may hold the same log. A handle opened
-        // without FileShare.Delete makes that move fail for the whole session.
+        string marker = Guid.NewGuid().ToString("N");
+        AppLog.Info(marker + "-open");
+        using (var stream = new FileStream(AppLog.LogFilePath, FileMode.Append, FileAccess.Write,
+                   FileShare.ReadWrite | FileShare.Delete))
+            stream.Write(Encoding.UTF8.GetBytes(marker + "-worker\n"));
+        AppLog.Info(marker + "-desktop");
+
+        string text = (File.Exists(AppLog.LogFilePath + ".old") ? File.ReadAllText(AppLog.LogFilePath + ".old") : "")
+                      + AppLog.ReadAllText();
+        Assert.Contains(marker + "-worker\n", text);
+        Assert.Contains(marker + "-desktop", text);
+    }
+
+    [Fact]
+    public void AppLog_RecreatesCurrentLogAfterRename()
+    {
         AppLog.Info("hygiene-share-probe", "x");
         var log = AppLog.LogFilePath;
         var moved = log + ".probe-" + Guid.NewGuid().ToString("N");
@@ -138,12 +152,8 @@ public class HygieneBatchTests : IDisposable
         {
             AppLog.Info("hygiene-share-probe-2", "x");
 
-            // The size check runs once per 64 KB of text. When it notices the file is gone from the path, the writer
-            // must reopen it instead of writing into the moved-aside copy for the rest of the session.
-            AppLog.Info("hygiene-reopen-probe", new string('x', 70 * 1024));
-            AppLog.Info("hygiene-reopen-after", "x");
             Assert.True(File.Exists(log));
-            Assert.Contains("hygiene-reopen-after", AppLog.ReadAllText() ?? "");
+            Assert.Contains("hygiene-share-probe-2", AppLog.ReadAllText() ?? "");
         }
         finally
         {

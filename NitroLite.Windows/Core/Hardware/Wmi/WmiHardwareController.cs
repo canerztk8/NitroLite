@@ -105,7 +105,7 @@ public sealed class WmiHardwareController : IHardwareController
         {
             var snapshot = Snapshot;
             return snapshot?.EcMmioProfile != true
-                && !string.Equals(snapshot?.CacheKey, "AN16-61|1.53", StringComparison.OrdinalIgnoreCase);
+                && !ProfileRoutes.UsesAn1661NativeModes(snapshot?.CacheKey);
         }
     }
 
@@ -637,7 +637,7 @@ public sealed class WmiHardwareController : IHardwareController
                 return false;
             }
 
-            if (Snapshot?.CacheKey == "AN16-61|1.53")
+            if (ProfileRoutes.UsesAn1661NativeModes(Snapshot?.CacheKey))
             {
                 if (_readBack.IsDisabled(ReadBackPolicy.MuxMode) || AcerWmiProtocol.DecodeStatus(raw) != AcerWmiProtocol.StatusOk)
                     return false;
@@ -728,6 +728,7 @@ public sealed class WmiHardwareController : IHardwareController
                 // HW-16: the GPU fan's read-back after a custom write has never been measured on real hardware. A
                 // mismatch on that leg alone is reported and hands the fans back to Auto for the session, but it must
                 // not count toward the permanent disable of the CPU-proven fan control.
+                requested: $"CPU {cpu}% / GPU {gpu}%",
                 mismatchCounts: observed => Math.Abs(observed.Cpu - cpu) > FanPercentReadBackTolerance)
                 .ConfigureAwait(false);
 
@@ -749,7 +750,8 @@ public sealed class WmiHardwareController : IHardwareController
                         ["gpu"] = (int)FanMode.Auto
                     }),
                     readBack: GetFanModeAsync,
-                    matches: observed => observed == FanMode.Auto).ConfigureAwait(false);
+                    matches: observed => observed == FanMode.Auto,
+                    requested: nameof(FanMode.Auto)).ConfigureAwait(false);
             }
 
             return speed.Applied;
@@ -763,7 +765,8 @@ public sealed class WmiHardwareController : IHardwareController
                 ["gpu"] = (int)mode
             }),
             readBack: GetFanModeAsync,
-            matches: observed => observed == mode).ConfigureAwait(false);
+            matches: observed => observed == mode,
+            requested: mode.ToString()).ConfigureAwait(false);
 
         return behaviour.Applied;
     }

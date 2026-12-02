@@ -74,13 +74,13 @@ internal static class NativeProfileLog
 
         internal string Detail =>
             $"target {target}; route {route}; pipe {PipeName}; " + string.Join("; ", _steps) +
-            (Succeeded ? "; result: applied." : "; result: NOT applied.");
+            (Succeeded ? "; result: mode read-back matched." : "; result: NOT applied.");
     }
 
     internal static string AgentDetail(OperatingMode target, bool setOk, OperatingMode? readBack) =>
         $"target {target}; route Acer agent service; set {(setOk ? "accepted" : "refused")}; " +
         $"read-back {(readBack?.ToString() ?? "no answer")}; result: " +
-        (setOk && readBack == target ? "applied." : "NOT applied.");
+        (setOk && readBack == target ? "mode read-back matched." : "NOT applied.");
 
     /// <summary>
     /// Lets a repeating read failure be logged once. The text is the state: it is logged when it differs from the

@@ -47,6 +47,15 @@ public class WindowsPowerModeTests
         Assert.Null(WindowsPowerModeMapping.ToMode(null, OperatingMode.Turbo));
     }
 
+    [Theory]
+    [InlineData("AN16-61|1.53", true)]
+    [InlineData("AN16-61-ABCD|1.53", true)]
+    [InlineData("AN16-61|1.54", false)]
+    [InlineData("AN16-610|1.53", false)]
+    [InlineData(null, false)]
+    public void NativeRouteUsesTheBaseModelAndTestedBios(string? key, bool expected) =>
+        Assert.Equal(expected, ProfileRoutes.UsesAn1661NativeModes(key));
+
     [Fact]
     public async Task NativeAcerProfilesNeverWriteTheWindowsOverlay()
     {
@@ -60,10 +69,11 @@ public class WindowsPowerModeTests
         };
         var caps = await hybrid.GetCapabilitiesAsync();
         Assert.False(caps.UsesWindowsPowerMode);
-        Assert.Equal(new[] { OperatingMode.Eco, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo },
+        Assert.Equal(new[] { OperatingMode.Eco, OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo },
             caps.SupportedOperatingModes);
         Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
         Assert.False(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo)); // stub still reports Balanced
+        Assert.Equal(0, AcerNativeProfiles.Request(OperatingMode.Quiet)[7]);
         Assert.Empty(power.Writes);
         Assert.Equal(new byte[] { 0x14, 0, 0 }, AcerNativeProfiles.Request(null));
         Assert.Equal(new byte[] { 0x15, 0, 1, 4, 0, 0, 0, 5, 0, 0, 0 }, AcerNativeProfiles.Request(OperatingMode.Turbo));

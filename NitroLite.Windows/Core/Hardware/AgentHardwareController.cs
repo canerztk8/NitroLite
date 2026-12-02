@@ -166,8 +166,7 @@ public sealed class AgentHardwareController : IHardwareController, ICareCenterTr
         {
             Backend = BackendName,
             ServiceAvailable = true,
-            // A list the service sent is the answer; only without one does a readable fan mode stand in for it.
-            FanControl = fans != null ? fans.Count > 0 : fanMode.HasValue,
+            FanControl = AcerAgentClient.HasAddressableFans(fans),
             OperatingModeControl = mode.HasValue,
             // The capability is a bitmask of the GPU modes the firmware has; an answer of 0 means there is no switch
             // even though the service replied.
@@ -212,16 +211,7 @@ public sealed class AgentHardwareController : IHardwareController, ICareCenterTr
         catch { return null; }
     }
 
-    /// <summary>
-    /// The service's own sample. Its fan speeds are tachometer readings, so the flag is set here rather than left to
-    /// the caller: the fan-stall watchdog is allowed to judge this sample and nothing else.
-    /// </summary>
-    public async Task<MonitorData?> GetMonitorDataAsync()
-    {
-        var data = await _agent.GetMonitorDataAsync().ConfigureAwait(false);
-        if (data != null) data.IsFanRpmMeasured = true;
-        return data;
-    }
+    public Task<MonitorData?> GetMonitorDataAsync() => _agent.GetMonitorDataAsync();
 
     public Task<OperatingMode?> GetOperatingModeAsync() => _agent.TryGetOperatingModeAsync();
 
@@ -287,7 +277,9 @@ public sealed class AgentHardwareController : IHardwareController, ICareCenterTr
     /// </summary>
     private int ClampToFan(IReadOnlyList<AgentFan> fans, string name, int position, int percent)
     {
-        var fan = fans.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+        var matching = fans.Where(f => string.Equals(f.SpeedGroup, name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matching.Count > 1) return percent; // The client applies each indexed fan's individual range.
+        var fan = matching.FirstOrDefault();
         if (fan == null)
         {
             var unnamed = fans.Where(f => string.IsNullOrEmpty(f.Name)).ToList();
