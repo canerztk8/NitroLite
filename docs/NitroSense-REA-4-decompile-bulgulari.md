@@ -404,7 +404,7 @@ Fonksiyon envanteri:
 
 ```bash
 export GHIDRA_INSTALL_DIR="C:\\tools\\ghidra_12.2_PUBLIC"
-REA="node /c/Users/caner/AppData/Local/npm-cache/_npx/9b9809298fe40d2c/node_modules/rea-agents/scripts/rea.mjs"
+REA="node <rea.mjs-yolu>"   # REA'nın rea.mjs yolu (kendi kurulumunuzdaki konum)
 PKG="/c/Windows/System32/DriverStore/FileRepository/predatorservice.inf_amd64_c634eb8e856fb962"
 
 # 1) sağlık

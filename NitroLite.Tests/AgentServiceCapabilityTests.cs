@@ -94,15 +94,113 @@ public class AgentServiceCapabilityTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Fans_NoAnswer_OffersNoUnaddressableFanWrite(bool modeReadable)
+    public async Task Fans_NoAnswer_FanControlFollowsTheReadableFanMode(bool modeReadable)
     {
         var caps = await CapabilitiesAsync(new FakeAgent
         {
             Fans = null,
             FanMode = modeReadable ? Core.FanMode.Auto : null
         });
-        Assert.False(caps.FanControl);
+        Assert.Equal(modeReadable, caps.FanControl);
     }
+
+    [Theory]
+    [InlineData(FanMode.Auto)]
+    [InlineData(FanMode.Max)]
+    public async Task Fans_NoAnswer_AutoAndMax_GoOutAsTheFixedIndexZeroPacket(FanMode mode)
+    {
+        using var service = NoFanListService();
+        using var client = NewClient(service);
+
+        Assert.True(await client.SetFanModeAsync(mode, 10, 10));
+
+        var write = Assert.Single(service.FanWrites)!;
+        Assert.Equal((int)mode, (int)write["mode"]!);
+        var fans = write["custom_fan_data"]!.AsArray();
+        Assert.Equal(new[] { "CPU", "GPU" }, fans.Select(f => (string?)f!["fan_name"]).ToArray());
+        Assert.All(fans, f => Assert.Equal(0, (int)f!["fan_index"]!));
+        Assert.All(fans, f => Assert.Equal(1, (int)f!["fan_custom_auto"]!));
+    }
+
+    [Fact]
+    public async Task Fans_NoAnswer_Custom_IsRefused_AndTheListIsNotAskedAgainEveryStep()
+    {
+        using var service = NoFanListService();
+        using var client = NewClient(service);
+
+        for (int i = 0; i < 3; i++) Assert.False(await client.SetFanModeAsync(FanMode.Custom, 60, 60));
+
+        Assert.Empty(service.FanWrites);
+        Assert.Equal(1, Volatile.Read(ref _fanListRequests));
+    }
+
+    [Fact]
+    public async Task Fans_ListLostOnReconnect_AutoOnExitStillGoesOut()
+    {
+        bool listAnswers = true;
+        using var service = new AgentCapabilityDumpTests.EchoService(function => function switch
+        {
+            "SUPPORT_FAN_CONTROL" => listAnswers
+                ? """{"request":"SUPPORT_FAN_CONTROL","result":"0","data":[{"fan_index":0,"fan_name":"CPU","fan_custom_min_speed":0,"fan_custom_max_speed":100},{"fan_index":1,"fan_name":"GPU","fan_custom_min_speed":0,"fan_custom_max_speed":100}]}"""
+                : """{"request":"SUPPORT_FAN_CONTROL","result":"1"}""",
+            "FAN_CONTROL" => """{"request":"FAN_CONTROL","result":"0"}""",
+            _ => null
+        });
+        using var client = NewClient(service);
+        Assert.True(await client.SetFanModeAsync(FanMode.Custom, 60, 60));
+
+        // The connection drops; on the next one the list cannot be read.
+        listAnswers = false;
+        typeof(AcerAgentClient).GetMethod("Disconnect", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(client, null);
+
+        Assert.True(await client.SetFanModeAsync(FanMode.Auto));
+        Assert.Equal(2, service.FanWrites.Count);
+        var auto = service.FanWrites.Last()!["custom_fan_data"]!.AsArray();
+        Assert.All(auto, f => Assert.Equal(1, (int)f!["fan_custom_auto"]!));
+    }
+
+    [Fact]
+    public async Task FanWrite_Custom_AFanOtherThanCpuOrGpu_IsLeftOnAuto()
+    {
+        // NitroSense's own fan data carries fan_custom_auto per fan (rapor #6 §6.2: fanAuto[i] == 1 -> the auto packet),
+        // so a fan this app has no speed for stays on the firmware's behaviour instead of failing the whole write.
+        using var service = new AgentCapabilityDumpTests.EchoService(function => function switch
+        {
+            "SUPPORT_FAN_CONTROL" => """
+                {"request":"SUPPORT_FAN_CONTROL","result":"0","data":[
+                    {"fan_index":0,"fan_name":"CPU","fan_custom_min_speed":0,"fan_custom_max_speed":100},
+                    {"fan_index":0,"fan_name":"GPU","fan_custom_min_speed":0,"fan_custom_max_speed":100},
+                    {"fan_index":0,"fan_name":"SYS","fan_custom_min_speed":0,"fan_custom_max_speed":100}]}
+                """,
+            "FAN_CONTROL" => """{"request":"FAN_CONTROL","result":"0"}""",
+            _ => null
+        });
+        using var controller = new AgentHardwareController(NewClient(service), new FakeCareCenter());
+
+        Assert.True((await controller.GetCapabilitiesAsync()).FanControl);
+        Assert.True(await controller.SetFanModeAsync(FanMode.Custom, 50, 70));
+
+        var fans = Assert.Single(service.FanWrites)!["custom_fan_data"]!.AsArray();
+        Assert.Equal(0, (int)fans[0]!["fan_custom_auto"]!);
+        Assert.Equal(0, (int)fans[1]!["fan_custom_auto"]!);
+        Assert.Equal(1, (int)fans[2]!["fan_custom_auto"]!);
+        Assert.Equal("SYS", (string?)fans[2]!["fan_name"]);
+    }
+
+    private int _fanListRequests;
+
+    private AgentCapabilityDumpTests.EchoService NoFanListService() =>
+        new(function =>
+        {
+            if (function == "SUPPORT_FAN_CONTROL") Interlocked.Increment(ref _fanListRequests);
+            return function switch
+            {
+                "SUPPORT_FAN_CONTROL" => """{"request":"SUPPORT_FAN_CONTROL","result":"1"}""",
+                "FAN_CONTROL" => """{"request":"FAN_CONTROL","result":"0"}""",
+                _ => null
+            };
+        });
 
     [Fact]
     public void FanList_ReadsNumbersAndStringsAlike()
@@ -227,29 +325,6 @@ public class AgentServiceCapabilityTests
         await controller.SetFanModeAsync(FanMode.Custom, 10, 100);
 
         Assert.Equal((FanMode.Custom, 20, 70), agent.LastFanWrite);
-    }
-
-    [Fact]
-    public async Task FanWrite_Custom_UnnamedFansWithDistinctIndices_AreMatchedByPosition()
-    {
-        var agent = new FakeAgent { Fans = new[] { new AgentFan(0, "", 20, 90), new AgentFan(1, "", 40, 70) } };
-        using var controller = new AgentHardwareController(agent, new FakeCareCenter());
-
-        await controller.SetFanModeAsync(FanMode.Custom, 10, 100);
-
-        Assert.Equal((FanMode.Custom, 20, 70), agent.LastFanWrite);
-    }
-
-    [Fact]
-    public async Task FanWrite_Custom_UnnamedFansWithTheSameIndex_AreNotGuessedAt()
-    {
-        // Two unnamed fans that share an index: which one is the CPU fan is unknowable, so nothing is clamped.
-        var agent = new FakeAgent { Fans = new[] { new AgentFan(0, "", 40, 70), new AgentFan(0, "", 20, 90) } };
-        using var controller = new AgentHardwareController(agent, new FakeCareCenter());
-
-        await controller.SetFanModeAsync(FanMode.Custom, 10, 100);
-
-        Assert.Equal((FanMode.Custom, 10, 100), agent.LastFanWrite);
     }
 
     [Fact]

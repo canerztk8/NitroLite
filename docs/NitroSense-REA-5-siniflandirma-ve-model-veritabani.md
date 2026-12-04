@@ -263,7 +263,7 @@ Yorum: `4C83AB41` / `4C83B641` **bölüm içi anahtar** olarak duruyor ve değer
 
 ```bash
 export GHIDRA_INSTALL_DIR="C:\\tools\\ghidra_12.2_PUBLIC"
-REA="node /c/Users/caner/AppData/Local/npm-cache/_npx/9b9809298fe40d2c/node_modules/rea-agents/scripts/rea.mjs"
+REA="node <rea.mjs-yolu>"   # REA'nın rea.mjs yolu (kendi kurulumunuzdaki konum)
 
 # sınıflandırma motoru
 sed -n '150,300p'  dec/hardware/functions/0x140008a90.c   # Model + brand

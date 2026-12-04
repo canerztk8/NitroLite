@@ -343,7 +343,7 @@ curl -sS -A "Mozilla/5.0" "https://www.acer.com/us-en/support/product-support/AN
 
 # 2) Ghidra 12.2 headless decompile
 export GHIDRA_INSTALL_DIR='C:\tools\ghidra_12.2_PUBLIC'
-REA=/c/Users/caner/AppData/Local/npm-cache/_npx/9b9809298fe40d2c/node_modules/rea-agents/scripts/rea.mjs
+REA="<rea.mjs-yolu>"   # REA'nın rea.mjs yolu (kendi kurulumunuzdaki konum)
 node "$REA" decompile-all "<x64>/AcerHardwareService.exe" --output dec/hw       --layout address
 node "$REA" decompile-all "<x64>/AcerAgentService.exe"    --output dec/agent    --layout address
 node "$REA" decompile-all "<x64>/AcerLightingService.exe" --output dec/light    --layout address

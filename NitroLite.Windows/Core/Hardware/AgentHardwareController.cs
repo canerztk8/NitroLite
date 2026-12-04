@@ -166,7 +166,10 @@ public sealed class AgentHardwareController : IHardwareController, ICareCenterTr
         {
             Backend = BackendName,
             ServiceAvailable = true,
-            FanControl = AcerAgentClient.HasAddressableFans(fans),
+            // A list that names addressable fans is the answer. Without any list a readable fan mode stands in for it:
+            // Auto and Max still go out as the fixed packet, and Custom is refused (and logged once) by the client.
+            // An empty or unusable list is an answer too: nothing to control.
+            FanControl = fans == null ? fanMode.HasValue : AcerAgentClient.HasAddressableFans(fans),
             OperatingModeControl = mode.HasValue,
             // The capability is a bitmask of the GPU modes the firmware has; an answer of 0 means there is no switch
             // even though the service replied.
@@ -261,8 +264,8 @@ public sealed class AgentHardwareController : IHardwareController, ICareCenterTr
                     if (cpuPercent < 0) cpuPercent = saved.Cpu;
                     if (gpuPercent < 0) gpuPercent = saved.Gpu;
                 }
-                cpuPercent = ClampToFan(fans, "CPU", 0, cpuPercent);
-                gpuPercent = ClampToFan(fans, "GPU", 1, gpuPercent);
+                cpuPercent = ClampToFan(fans, "CPU", cpuPercent);
+                gpuPercent = ClampToFan(fans, "GPU", gpuPercent);
             }
         }
 
@@ -270,22 +273,14 @@ public sealed class AgentHardwareController : IHardwareController, ICareCenterTr
     }
 
     /// <summary>
-    /// The fan is found by name. Only the unnamed fans in the list are matched by position, and only when its
-    /// indices are distinct: two nameless fans sharing an index cannot be told apart, so the speed is left alone
-    /// rather than clamped into the range of whichever fan happens to come first. A fan with no usable range also
-    /// leaves the speed alone.
+    /// The fan is found by name (GPU2 counts as GPU). A fan with no usable range leaves the speed alone. An unnamed fan
+    /// is never matched: the client refuses a list with one, so no write reaches this point for it.
     /// </summary>
-    private int ClampToFan(IReadOnlyList<AgentFan> fans, string name, int position, int percent)
+    private int ClampToFan(IReadOnlyList<AgentFan> fans, string name, int percent)
     {
         var matching = fans.Where(f => string.Equals(f.SpeedGroup, name, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matching.Count > 1) return percent; // The client applies each indexed fan's individual range.
         var fan = matching.FirstOrDefault();
-        if (fan == null)
-        {
-            var unnamed = fans.Where(f => string.IsNullOrEmpty(f.Name)).ToList();
-            if (unnamed.Select(f => f.Index).Distinct().Count() == unnamed.Count)
-                fan = unnamed.FirstOrDefault(f => f.Index == position);
-        }
 
         if (fan is not { HasRange: true }) return percent;
 
