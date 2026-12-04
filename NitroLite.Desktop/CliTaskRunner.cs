@@ -202,7 +202,8 @@ public static class CliTaskRunner
         {
             try
             {
-                return await UninstallCleanupAsync(hardware, settings, autoStart, cleanupSteps, output, cancellationToken)
+                return await UninstallCleanupAsync(hardware, settings, autoStart, cleanupSteps, output, cancellationToken,
+                        UnsupportedMethodGate.DisablesFanControl(profile))
                     .ConfigureAwait(false) ? 0 : 1;
             }
             catch (Exception ex)
@@ -234,8 +235,8 @@ public static class CliTaskRunner
                 "fix-lighting" => await FixLightingAsync(hardware, settings, profile).ConfigureAwait(false) ? 0 : 1,
                 "fix-services" => await FixServicesAsync(hardware).ConfigureAwait(false) ? 0 : 1,
                 "restore-mux" => await hardware.SetGpuModeAsync(GpuOperatingMode.Optimus).ConfigureAwait(false) ? 0 : 1,
-                "optimize" => await OptimizeAsync(hardware, settings).ConfigureAwait(false) ? 0 : 1,
-                "restore-optimize" => await RestoreOptimizeAsync(hardware, settings).ConfigureAwait(false) ? 0 : 1,
+                "optimize" => await OptimizeAsync(hardware, settings, UnsupportedMethodGate.DisablesFanControl(profile)).ConfigureAwait(false) ? 0 : 1,
+                "restore-optimize" => await RestoreOptimizeAsync(hardware, settings, UnsupportedMethodGate.DisablesFanControl(profile)).ConfigureAwait(false) ? 0 : 1,
                 _ => 2
             };
         }
@@ -280,23 +281,24 @@ public static class CliTaskRunner
         await hardware.EnsureConnectedAsync().ConfigureAwait(false);
 
     /// <summary>Turbo and maximum fans: the one-click "give me everything" the WPF window offered.</summary>
-    private static async Task<bool> OptimizeAsync(IHardwareController hardware, AppSettings settings)
+    private static async Task<bool> OptimizeAsync(IHardwareController hardware, AppSettings settings, bool profileDisablesFans = false)
     {
         // The mode the machine was in is remembered first, so restore-optimize has something to go back to.
         var current = await hardware.GetOperatingModeAsync().ConfigureAwait(false);
         if (current is OperatingMode previous) settings.LastOperatingMode = previous;
 
         bool mode = await hardware.SetOperatingModeAsync(OperatingMode.Turbo).ConfigureAwait(false);
-        bool fan = await hardware.SetFanModeAsync(FanMode.Max).ConfigureAwait(false);
+        // A model whose profile lists the fan methods as unsupported has no fan to raise (issue 15): the mode still counts.
+        bool fan = profileDisablesFans || await hardware.SetFanModeAsync(FanMode.Max).ConfigureAwait(false);
         return mode && fan;
     }
 
     /// <summary>Puts back the mode the machine was in before <c>optimize</c>, and hands the fans to the firmware.</summary>
-    private static async Task<bool> RestoreOptimizeAsync(IHardwareController hardware, AppSettings settings)
+    private static async Task<bool> RestoreOptimizeAsync(IHardwareController hardware, AppSettings settings, bool profileDisablesFans = false)
     {
         bool mode = await hardware.SetOperatingModeAsync(settings.LastOperatingMode ?? OperatingMode.Default)
             .ConfigureAwait(false);
-        bool fan = await hardware.SetFanModeAsync(FanMode.Auto).ConfigureAwait(false);
+        bool fan = profileDisablesFans || await hardware.SetFanModeAsync(FanMode.Auto).ConfigureAwait(false);
         return mode && fan;
     }
 
@@ -313,7 +315,8 @@ public static class CliTaskRunner
     /// </remarks>
     private static async Task<bool> UninstallCleanupAsync(
         IHardwareController? hardware, AppSettings settings, IAutoStartService? autoStart,
-        IReadOnlyList<CliCleanupStep>? steps, TextWriter? output, CancellationToken cancellationToken)
+        IReadOnlyList<CliCleanupStep>? steps, TextWriter? output, CancellationToken cancellationToken,
+        bool profileDisablesFans = false)
     {
         bool ok = true;
 
@@ -349,6 +352,12 @@ public static class CliTaskRunner
         if (hardware == null)
         {
             fanDetail = Loc.T("Donanım arka ucu yok.");
+        }
+        else if (profileDisablesFans)
+        {
+            // The firmware owns the fans on this model and ignores the write (issue 15): nothing to hand back.
+            fan = true;
+            AppLog.Info("The fans were left to the firmware on uninstall", "the model profile lists the fan methods as unsupported");
         }
         else
         {

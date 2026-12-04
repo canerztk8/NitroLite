@@ -988,7 +988,7 @@ public sealed class AppHost : IDisposable
             }
         };
 
-        return GuardSchoolLightingByProfile(service, identity);
+        return GuardSchoolFansByProfile(GuardSchoolLightingByProfile(service, identity), identity);
     }
 #else
     /// <summary>
@@ -1087,6 +1087,27 @@ public sealed class AppHost : IDisposable
         if (service.TurnLightingOffAsync != null) service.TurnLightingOffAsync = () => Task.FromResult(false);
         if (service.RestoreLightingAsync != null) service.RestoreLightingAsync = () => Task.CompletedTask;
         service.LightingWritesAllowed = () => false; // so the switch-off does not report a restore that wrote nothing
+        return service;
+    }
+
+    /// <summary>
+    /// School mode's fan writes, switched off for a model whose profile lists the fan methods as unsupported (issue 15,
+    /// Nitro Lite NL16-71G). The window guards them again in the view model; this one also covers the headless uninstall
+    /// clean-up. A profile that does not list them leaves school mode exactly as it was.
+    /// </summary>
+    public static SchoolModeService GuardSchoolFansByProfile(SchoolModeService service, DeviceIdentity? identity)
+    {
+        ModelProfile? profile = null;
+        try
+        {
+            if (identity != null) profile = ProfileCatalog.Load().Match(identity);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The model profile could not be matched for school mode's fans", ex.Message);
+        }
+
+        if (UnsupportedMethodGate.DisablesFanControl(profile)) service.FanWritesAllowed = () => false;
         return service;
     }
 

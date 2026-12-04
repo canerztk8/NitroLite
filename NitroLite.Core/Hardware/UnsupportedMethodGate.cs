@@ -26,9 +26,18 @@ public static class UnsupportedMethodGate
         ["SetBatteryHealthControl"] = nameof(HardwareCapabilities.BatteryChargeLimit),
     };
 
-    public static bool DisablesFans(ModelProfile? profile) =>
-        profile?.UnsupportedMethods.Any(method => Methods.TryGetValue(method, out var control) &&
-            control == nameof(HardwareCapabilities.FanControl)) == true;
+    /// <summary>
+    /// True when the profile lists a fan method (<c>SetGamingFanSpeed</c>, <c>SetGamingFanBehavior</c>) as unsupported:
+    /// the firmware accepts a fan write and ignores it, so nothing may send one on this model's account, including the
+    /// "hand the fans back to Auto" writes (the firmware already owns the fans there). A recorded fact about the model,
+    /// not a probe result a write path could contradict.
+    /// </summary>
+    public static bool DisablesFanControl(ModelProfile? profile) =>
+        profile != null && profile.UnsupportedMethods.Any(m =>
+            Methods.TryGetValue(m, out var capability) && capability == nameof(HardwareCapabilities.FanControl));
+
+    /// <inheritdoc cref="DisablesFanControl"/>
+    public static bool DisablesFans(ModelProfile? profile) => DisablesFanControl(profile);
 
     /// <summary>The firmware's operating-mode setter (<c>SetGamingMiscSetting(0x0B)</c>).</summary>
     public const string OperatingModeMethod = "SetGamingMiscSetting";

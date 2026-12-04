@@ -155,6 +155,13 @@ public sealed class GameProfileService
     private volatile bool _writesStopped;
 
     /// <summary>
+    /// Asked before a fan write. False means the model profile lists the fan methods as unsupported: the firmware owns
+    /// the fans and ignores the write, so none is sent (when a game starts or when it ends) and the missing write does
+    /// not make the apply look partial. Null means "allowed".
+    /// </summary>
+    public Func<bool>? FanWritesAllowed { get; set; }
+
+    /// <summary>
     /// <paramref name="hardware"/> is optional so the detection half can be tested on its own. Without it the service
     /// still reports transitions; it simply has nothing to write them to.
     /// </summary>
@@ -652,7 +659,9 @@ public sealed class GameProfileService
         // A curve is driven by the caller's telemetry loop; all this has to do is put the fans under software control so
         // that loop's writes are the ones that take effect. A fixed Custom rule is the user's own slider speed: written
         // without the percentages it used to get the backend's default speed instead.
-        bool fanWritten = profile.TargetFanCurveEnabled || profile.TargetFanMode == FanMode.Custom
+        bool fanWritten = FanWritesAllowed?.Invoke() == false
+            ? true
+            : profile.TargetFanCurveEnabled || profile.TargetFanMode == FanMode.Custom
             ? await WriteAsync(profile.DisplayName, "fan mode Custom",
                 () => hardware.SetFanModeAsync(
                     FanMode.Custom,
@@ -764,6 +773,8 @@ public sealed class GameProfileService
                 _settings.SchoolModeEnabled,
                 () => _writesStopped).ConfigureAwait(false);
         }
+
+        if (FanWritesAllowed?.Invoke() == false) return;
 
         await RestoreWriteAsync(profile.DisplayName, "fan mode",
             () => hardware.SetFanModeAsync(

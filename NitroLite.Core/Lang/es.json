@@ -109,6 +109,7 @@
   "Bu makinede Acer donanım düğümü bulunamadı.": "No se encontró ningún nodo de hardware Acer en este equipo.",
   "Bu makinede Nitro tuşu yok; yönlendirme devre dışı.": "Esta máquina no tiene tecla Nitro; la redirección está desactivada.",
   "Bu makinede bulunan Acer düğümleri ve desteklenen özellikler aşağıda listelendi. Desteklenmeyen satırlar gizlenir.": "Los nodos Acer encontrados en este equipo y las funciones que admiten se listan abajo. Las filas no admitidas se ocultan.",
+  "Bu modelde fan kontrolü yok; fan ayarı gönderilmedi.": "Este modelo no tiene control de ventiladores; no se envió el ajuste del ventilador.",
   "Bu onarım aracı çalıştırılsın mı?": "¿Ejecutar esta herramienta de reparación?",
   "Bu oyun açılınca profili uygula": "Aplicar este perfil al iniciar el juego",
   "Bu platformda oyun kitaplığı taraması yok.": "El escaneo de la biblioteca de juegos no está disponible en esta plataforma.",

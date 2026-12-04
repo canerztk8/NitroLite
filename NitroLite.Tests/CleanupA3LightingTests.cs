@@ -440,6 +440,11 @@ public class CleanupA3LightingTests
             lock (_lock) return _fanWrites.ToList();
         }
 
+        public void ClearFanWrites()
+        {
+            lock (_lock) _fanWrites.Clear();
+        }
+
         public void ClearLighting()
         {
             lock (_lock) _lighting.Clear();

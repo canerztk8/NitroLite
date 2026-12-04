@@ -1326,9 +1326,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _gameProfiles = gameProfiles;
 
         // The crash record is written before the game's first write, not after the whole apply (see StartAsync).
-        if (gameProfiles != null) gameProfiles.BeforeApply = OnGameAboutToApply;
+        if (gameProfiles != null)
+        {
+            gameProfiles.BeforeApply = OnGameAboutToApply;
+            gameProfiles.FanWritesAllowed = () => !FanWritesBlocked;
+        }
         _schoolMode = schoolMode;
-        if (schoolMode != null) GuardSchoolModeLighting(schoolMode);
+        if (schoolMode != null)
+        {
+            GuardSchoolModeLighting(schoolMode);
+            schoolMode.FanWritesAllowed = () => !FanWritesBlocked;
+        }
         _rgbProfiles = rgbProfiles ?? new RgbProfileService();
         _themeApplier = themeApplier;
         _cpuBoost = cpuBoost;
@@ -3019,7 +3027,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SaveSettings();
 
         // A game's own fan rule owns the fans while it runs; writing here would fight it.
-        if (_hardware == null || GameActive) return;
+        if (_hardware == null || GameActive || FanWritesBlocked) return;
         if (SelectedFanMode?.Mode != FanMode.Custom) return;
 
         // The hotter of the two dies, the same figure the loop decides on (FanActingTemperature).
@@ -3348,6 +3356,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </remarks>
     public bool LightingUnsupported =>
         _hardware != null && (PlatformSaidNo || ProfileSaidNoLighting) && !_capabilities.KeyboardLighting;
+
+    /// <summary>
+    /// True when the matched profile lists the fan methods as unsupported (issue 15, Nitro Lite NL16-71G): the firmware
+    /// accepts a fan write and ignores it, so nothing sends one, including the hand-back to Auto. Read from the profile
+    /// rather than <c>_capabilities.FanControl</c>, which is false before the capabilities are read as well.
+    /// </summary>
+    private bool FanWritesBlocked => UnsupportedMethodGate.DisablesFanControl(ResolveGateProfile());
 
     /// <summary>True when the matched model profile lists a keyboard-lighting method as unsupported.</summary>
     private bool ProfileSaidNoLighting => UnsupportedMethodGate.DisablesKeyboardLighting(ResolveGateProfile());
@@ -7030,7 +7045,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (recovery.RestoreFan)
         {
             var savedFan = recovery.SavedFan;
-            if (await TryRecoverHardwareAsync("fan mode", FanControlAvailable,
+            if (await TryRecoverHardwareAsync("fan mode", FanControlAvailable && !FanWritesBlocked,
                     hardware => savedFan == FanMode.Custom
                         ? hardware.SetFanModeAsync(FanMode.Custom, _settings.CustomFanCpuPercent, _settings.CustomFanGpuPercent)
                         : hardware.SetFanModeAsync(savedFan)).ConfigureAwait(true))
@@ -8486,7 +8501,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             try
             {
-                if (_disposed || _handingBackFans) return;
+                if (_disposed || _handingBackFans || FanWritesBlocked) return;
                 ok = await _hardware!.SetFanModeAsync(FanMode.Auto).ConfigureAwait(false);
             }
             finally
@@ -8719,7 +8734,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // before the gate wait, so a step that passed it and was descheduled can arrive here after the mode was
             // switched away from Custom — or after the shutdown hand-back wrote Auto. Writing then would put a fixed
             // speed back over the firmware's own control with no loop left to correct it.
-            if (_disposed || _handingBackFans || SelectedFanMode?.Mode != FanMode.Custom) return;
+            if (_disposed || _handingBackFans || FanWritesBlocked || SelectedFanMode?.Mode != FanMode.Custom) return;
 
             // The same for the reason the step was taken: a game that ended or changed its rule, or a game that
             // started under a user step (FanStepStillWanted).
@@ -9122,7 +9137,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ApplyFanModeAsync()
     {
-        if (_hardware == null || SelectedFanMode is not FanModeChoice choice) return;
+        if (_hardware == null || FanWritesBlocked || SelectedFanMode is not FanModeChoice choice) return;
 
         // A fixed speed goes through the thermal floor even when the user picked it from the mode card rather than
         // from the slider: the floor is a property of the temperature, not of which control asked for the write.
@@ -9174,7 +9189,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task ApplyCurveToHardwareAsync()
     {
         var hardware = _hardware;
-        if (hardware == null) return;
+        if (hardware == null || FanWritesBlocked) return;
 
         // A game's own fan rule owns the fans while it runs; writing here would fight it.
         if (GameActive) return;
@@ -10192,7 +10207,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             try
             {
                 // Something newer owns the fans: the exit hand-back, or a selection that moved on (a new game).
-                if (_disposed || _handingBackFans || SelectedFanMode?.Mode != fan) return;
+                if (_disposed || _handingBackFans || FanWritesBlocked || SelectedFanMode?.Mode != fan) return;
 
                 if (!await hardware.SetFanModeAsync(fan, cpuPercent, gpuPercent).ConfigureAwait(false))
                     AppLog.Warn("The fan mode could not be written again after the game", fan.ToString());
@@ -10806,6 +10821,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         // A copy in a second user session never wrote the fans, so it has nothing to hand back.
         if (_hardware == null || !_hardwareWritesAllowed) return true;
+
+        // The firmware owns the fans on a model whose profile lists the fan methods as unsupported: there is nothing of
+        // NitroLite's to hand back, and the Auto write would only be refused (issue 15).
+        if (FanWritesBlocked)
+        {
+            _handingBackFans = true;
+            _curveLoop.StopAndWait(FanHandbackLoopTimeout);
+            return true;
+        }
 
         if (!FansNeedHandBack(gameSessionWasActive))
         {
