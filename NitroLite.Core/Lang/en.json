@@ -109,6 +109,7 @@
   "Bu makinede Acer donanım düğümü bulunamadı.": "No Acer hardware node was found on this machine.",
   "Bu makinede Nitro tuşu yok; yönlendirme devre dışı.": "This machine has no Nitro key; redirection is off.",
   "Bu makinede bulunan Acer düğümleri ve desteklenen özellikler aşağıda listelendi. Desteklenmeyen satırlar gizlenir.": "The Acer nodes found on this machine and the features they support are listed below. Unsupported rows are hidden.",
+  "Bu modelde fan kontrolü yok; fan ayarı gönderilmedi.": "This model has no fan control; the fan setting was not sent.",
   "Bu onarım aracı çalıştırılsın mı?": "Run this repair tool?",
   "Bu oyun açılınca profili uygula": "Apply this profile when the game starts",
   "Bu platformda oyun kitaplığı taraması yok.": "Game library scanning is not available on this platform.",

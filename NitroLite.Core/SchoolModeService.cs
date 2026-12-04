@@ -258,6 +258,13 @@ public sealed class SchoolModeService : IDisposable
     /// </summary>
     public Func<bool>? LightingWritesAllowed { get; set; }
 
+    /// <summary>
+    /// Asked before school mode writes the fan mode (to Auto on, back to the saved one off). False means the model
+    /// profile lists the fan methods as unsupported: the firmware already owns the fans and ignores the write, so none is
+    /// sent and the step is neither reported as applied nor as failed. Null means "allowed".
+    /// </summary>
+    public Func<bool>? FanWritesAllowed { get; set; }
+
     public bool IsEnabled => _settings.SchoolModeEnabled;
 
     /// <summary>Applies school mode, recording what it replaces first. Already on: re-applies without re-recording.</summary>
@@ -525,7 +532,8 @@ public sealed class SchoolModeService : IDisposable
 
         if (!backup.FanRestored)
         {
-            if (await _hardware.SetFanModeAsync(backup.Fan))
+            if (FanWritesAllowed?.Invoke() == false) backup.FanRestored = true; // the firmware owns the fans on this model
+            else if (await _hardware.SetFanModeAsync(backup.Fan))
             {
                 outcome.Applied.Add(Loc.T("Fan"));
                 backup.FanRestored = true;
@@ -683,7 +691,8 @@ public sealed class SchoolModeService : IDisposable
             outcome.Applied.Add(Loc.T(targetMode == OperatingMode.Eco ? "Çalışma modu (Eco)" : "Çalışma modu (Sessiz)"));
         else outcome.Failed.Add(Loc.T("Çalışma modu"));
 
-        if (await _hardware.SetFanModeAsync(FanMode.Auto)) outcome.Applied.Add(Loc.T("Fan (Otomatik)"));
+        if (FanWritesAllowed?.Invoke() == false) { /* the firmware owns the fans on this model: nothing to write or report */ }
+        else if (await _hardware.SetFanModeAsync(FanMode.Auto)) outcome.Applied.Add(Loc.T("Fan (Otomatik)"));
         else outcome.Failed.Add(Loc.T("Fan (Otomatik)"));
 
         if (_displayService.IsSupported)

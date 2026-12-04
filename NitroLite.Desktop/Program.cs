@@ -454,7 +454,14 @@ internal static class Program
                 ok &= reached;
             }
 
-            if (command.Fan is FanMode fan)
+            if (command.Fan != null && UnsupportedMethodGate.DisablesFanControl(MatchProfile(services.Platform)))
+            {
+                // The model's profile lists the fan methods as unsupported (issue 15): the firmware owns the fans.
+                Console.Error.WriteLine(Loc.T("Bu modelde fan kontrolü yok; fan ayarı gönderilmedi."));
+                // Nothing reached the fans, so a script must not read this as success.
+                ok = false;
+            }
+            else if (command.Fan is FanMode fan)
             {
                 ok &= fan == FanMode.Custom
                     ? hardware.SetFanModeAsync(fan, customCpu, customGpu).GetAwaiter().GetResult()
