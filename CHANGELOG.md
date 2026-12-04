@@ -10,6 +10,39 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
+> None of these changes has been tried on the affected laptops yet. If a fan or mode control behaves differently
+> after updating, please open an issue with the hardware report.
+
+**New**
+- The operating mode you chose is put back once at the start of each Windows session. Acer firmware starts every boot in
+  Balanced, so a Quiet picked before a restart (or a shut-down with Fast Startup) used to come back as Balanced. A
+  relaunch of NitroLite, an update or a crash in the same session never overwrites a mode you changed in between.
+  Nothing is written on battery for Turbo/Performance, while school mode or a game profile owns the mode, or while
+  NitroSense or PredatorSense is running. Setting: `restore_mode_at_startup` (on by default). Windows only.
+
+**Windows**
+- Nitro V 16 ANV16-42 with BIOS 1.09 (issue #17): operating modes and fan/GPU telemetry now come from the direct WMI
+  helper, because Acer's service answers there but has no modes and no fan readings. Fan settings stay on the service.
+  This was verified by the owner on that BIOS; other BIOS versions keep the old path.
+- Nitro Lite NL16-71G (issue #15): no fan write is sent any more (fan cards, curve, exit, school mode, game profiles,
+  command line), because the firmware refuses them. `--fan` says so and returns an error code.
+- Acer service fan control follows the fan list the service reports, including a second GPU fan (`GPU2`) on
+  NitroSense 5.2.84 machines, with each fan kept inside its own range. A fan the app does not know is left on
+  automatic. When the service reports no list, Auto and Max still go out as before, so handing the fans back to
+  automatic on exit always works; a custom speed then needs the list.
+- Nitro 16 AN16-61 with BIOS 1.53: Quiet is offered on the Acer service mode path, and the match covers its sales
+  variants (`AN16-61-xxxx`).
+- The command-line `--mode` reports success when the machine is already in the requested mode or reads it back.
+- The log is shared safely between NitroLite and its helper process; a line that has to wait for the other process is
+  queued briefly instead of blocking the window, and nothing queued is lost on exit.
+
+**Under the hood**
+- Model profiles accept fields a newer release adds, with a warning, so a future profile table cannot stop older
+  releases from updating. Model-specific routes live in a separate file that only ships with the app.
+- More reverse-engineering notes and a model inventory from Acer's published packages under `docs/`.
+
 ## [1.3.9] - 2026-11-30
 
 **Windows and Linux**
