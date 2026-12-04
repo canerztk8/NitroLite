@@ -29,6 +29,23 @@ public static class AppLog
     private static string? _logFile;
     private const long MaxLogBytes = 1024 * 1024;
 
+    // The wait for the cross-process lock happens on the caller's thread, which can be the UI thread, so it is short.
+    private const int LockAttempts = 6;
+    private const int LockRetryMs = 5;
+
+    // After a lock wait ran out, later lines skip the wait for this long and go straight to the queue.
+    private const long BackoffMs = 250;
+
+    // Lines that could not get the lock wait here for the next successful append. Bounded: past the limit the oldest
+    // line goes, and the count of those is written as a line of its own so nothing disappears without a trace.
+    internal const int MaxPendingLines = 64;
+    private static readonly Queue<string> _pending = new();
+    private static int _dropped;
+    private static long _retryAfter;
+
+    // Directory.CreateDirectory is not repeated for every line; a failure to open the file clears the flag.
+    private static bool _directoryReady;
+
     private static string LogFile
     {
         get
@@ -58,10 +75,18 @@ public static class AppLog
     public static void Warn(string title, string? details = null) => Write("WARN", title, details);
     public static void Error(string title, string? details = null) => Write("ERROR", title, details);
 
-    /// <summary>Wait for any in-process append to finish. Each append closes its stream before releasing Gate.</summary>
+    /// <summary>
+    /// Wait for any in-process append to finish, and give the lines deferred by a held lock one more try (ignoring the
+    /// back-off), so a shutdown does not leave them behind when the other process has already let go.
+    /// </summary>
     public static void Flush()
     {
-        lock (Gate) { }
+        lock (Gate)
+        {
+            if (_pending.Count == 0 && _dropped == 0) return;
+            try { AppendLocked(null, durable: false, force: true); }
+            catch { /* Diagnostics must not interrupt a shutdown. */ }
+        }
     }
 
     /// <summary>Reads the current log, including while another process has it open.</summary>
@@ -87,32 +112,8 @@ public static class AppLog
         try
         {
             // Scrubbed before the lock: the substitution is pure and does not need to hold the writer.
-            var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {level} {Redaction.Scrub(title)}:\n" +
-                       $"{Redaction.Scrub(details)}\n\n";
-
-            var path = LogFile;
-            lock (Gate)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                using var lease = AcquireAppendLock(path);
-                if (lease == null) return;
-
-                var info = new FileInfo(path);
-                if (info.Exists && info.Length > MaxLogBytes)
-                    File.Move(path, path + ".old", overwrite: true);
-
-                var options = new FileStreamOptions
-                {
-                    Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.ReadWrite | FileShare.Delete
-                };
-                if (!OperatingSystem.IsWindows())
-                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                using var stream = new FileStream(path, options);
-                if (!OperatingSystem.IsWindows())
-                    File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                stream.Write(Encoding.UTF8.GetBytes(line));
-                if (durable) stream.Flush(flushToDisk: true);
-            }
+            var line = FormatLine(level, title, details);
+            lock (Gate) AppendLocked(line, durable, force: false);
         }
         catch
         {
@@ -120,13 +121,115 @@ public static class AppLog
         }
     }
 
+    private static string FormatLine(string level, string title, string? details) =>
+        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {level} {Redaction.Scrub(title)}:\n{Redaction.Scrub(details)}\n\n";
+
+    /// <summary>Appends the line, and with it whatever an earlier contended write left in the queue. Holds Gate.</summary>
+    private static void AppendLocked(string? line, bool durable, bool force)
+    {
+        if (!force && Environment.TickCount64 < Interlocked.Read(ref _retryAfter))
+        {
+            Defer(line);
+            return;
+        }
+
+        var path = LogFile;
+        try
+        {
+            if (!_directoryReady)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                _directoryReady = true;
+            }
+
+            using var lease = AcquireAppendLock(path);
+            if (lease == null)
+            {
+                Interlocked.Exchange(ref _retryAfter, Environment.TickCount64 + BackoffMs);
+                Defer(line);
+                return;
+            }
+
+            var text = new StringBuilder();
+            if (_dropped > 0)
+            {
+                text.Append(FormatLine("WARN", "Log lines were dropped",
+                    $"{_dropped} lines could not be written while another process held the log lock and the queue was full"));
+            }
+            foreach (var queued in _pending) text.Append(queued);
+            if (line != null) text.Append(line);
+            if (text.Length == 0) return;
+
+            AppendToFile(path, Encoding.UTF8.GetBytes(text.ToString()), durable);
+            _pending.Clear();
+            _dropped = 0;
+            Interlocked.Exchange(ref _retryAfter, 0);
+        }
+        catch
+        {
+            _directoryReady = false;
+            throw;
+        }
+    }
+
+    private static void Defer(string? line)
+    {
+        if (line == null) return;
+        if (_pending.Count >= MaxPendingLines)
+        {
+            _pending.Dequeue();
+            _dropped++;
+        }
+        _pending.Enqueue(line);
+    }
+
+    private static void AppendToFile(string path, byte[] bytes, bool durable)
+    {
+        var stream = OpenForAppend(path);
+        try
+        {
+            // The open stream knows the real size, including what the other process appended; no separate stat.
+            if (stream.Length > MaxLogBytes)
+            {
+                stream.Dispose();
+                File.Move(path, path + ".old", overwrite: true);
+                stream = OpenForAppend(path);
+            }
+
+            if (stream.Length == 0 && !OperatingSystem.IsWindows())
+            {
+                // Only for a file that was just created; the create mode above already asks for the same.
+                try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+                catch { /* A file system without modes (FAT, some mounts) must not cost the line. */ }
+            }
+
+            stream.Write(bytes);
+            if (durable) stream.Flush(flushToDisk: true);
+        }
+        finally
+        {
+            stream.Dispose();
+        }
+    }
+
+    private static FileStream OpenForAppend(string path)
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.Append, Access = FileAccess.Write, Share = FileShare.ReadWrite | FileShare.Delete
+        };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
+    }
+
     private static FileStream? AcquireAppendLock(string path)
     {
         // Keep the sidecar at a stable path across rotations. Closing its handle also releases the lock on a crash.
-        for (int attempt = 0; attempt < 50; attempt++)
+        for (int attempt = 0; attempt < LockAttempts; attempt++)
         {
             try { return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException) { Thread.Sleep(5); }
+            catch (IOException) { Thread.Sleep(LockRetryMs); }
         }
         return null;
     }

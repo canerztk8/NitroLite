@@ -407,6 +407,11 @@ public partial class App : Application, IDisposable
         {
             AppLog.Warn("The fans could not be handed back to automatic mode", $"{reason}: {ex.Message}");
         }
+        finally
+        {
+            // The process is going down: lines deferred while another process held the log lock would die with it.
+            AppLog.Flush();
+        }
     }
 
     private void OnUiException(object? sender, DispatcherUnhandledExceptionEventArgs e)

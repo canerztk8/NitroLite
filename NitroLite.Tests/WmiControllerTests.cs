@@ -1008,6 +1008,29 @@ public class WmiControllerTests
     }
 
     [Fact]
+    public async Task Hybrid_Capabilities_WaitForTheModelProfileBeforeShowingFanControl()
+    {
+        // The first scan can run before the machine identity is read; fan control must not appear for a model whose
+        // profile switches it off, and the wait is the same single one the writes use.
+        var ready = new TaskCompletionSource();
+        var fansOff = false;
+        using var hybrid = new HybridHardwareController(new RecordingController("AASSvc") { CanControlFans = true },
+            wmiFactory: () => null, serviceHealthy: () => Task.FromResult(true))
+        {
+            ProfileDisablesFans = () => fansOff,
+            ModelProfileReady = () => ready.Task,
+            IsElevated = () => true
+        };
+
+        var scan = hybrid.GetCapabilitiesAsync();
+        Assert.False(scan.IsCompleted);
+        fansOff = true;
+        ready.SetResult();
+
+        Assert.False((await scan).FanControl);
+    }
+
+    [Fact]
     public async Task Hybrid_ModelProfileReady_IsAwaitedOnlyOnce()
     {
         // The wait is for the first decision only; a model without the flag must not pay it on every call.
@@ -1153,6 +1176,7 @@ public class WmiControllerTests
     /// </summary>
     private sealed class RecordingController : IHardwareController
     {
+        public bool CanControlFans { get; init; }
         public RecordingController(string name) => BackendName = name;
 
         public string BackendName { get; }
@@ -1173,7 +1197,7 @@ public class WmiControllerTests
         public Task<bool> EnsureConnectedAsync() => Task.FromResult(true);
 
         public Task<HardwareCapabilities> GetCapabilitiesAsync() =>
-            Task.FromResult(new HardwareCapabilities { Backend = BackendName, ServiceAvailable = true, OperatingModeControl = CanSwitchModes });
+            Task.FromResult(new HardwareCapabilities { Backend = BackendName, ServiceAvailable = true, OperatingModeControl = CanSwitchModes, FanControl = CanControlFans });
 
         public Task<MonitorData?> GetMonitorDataAsync() => Task.FromResult(MonitorSample);
 

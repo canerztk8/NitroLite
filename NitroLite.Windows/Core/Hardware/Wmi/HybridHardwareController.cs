@@ -293,6 +293,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </remarks>
     public async Task<HardwareCapabilities> GetCapabilitiesAsync()
     {
+        // The profile decides whether fans are shown, so the first scan waits for it (once, like the writes do).
+        await WaitForModelProfileOnceAsync().ConfigureAwait(false);
         var backend = await ResolveAsync().ConfigureAwait(false);
         var capabilities = await backend.GetCapabilitiesAsync().ConfigureAwait(false);
 

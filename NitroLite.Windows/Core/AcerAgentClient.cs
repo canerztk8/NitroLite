@@ -72,6 +72,14 @@ public class AcerAgentClient : IDisposable
     private IReadOnlyList<AgentFan>? _connectionFans;
 
     /// <summary>
+    /// True once the list read failed on this connection. A write then does not ask again (the fan loop would pay a
+    /// request timeout every step); the next connection, or an explicit <see cref="GetFanListAsync"/>, tries again.
+    /// </summary>
+    private bool _fanListUnavailable;
+    private int _loggedCustomWithoutList;
+    private int _loggedUnrecognizedFan;
+
+    /// <summary>
     /// True once the fallback has been described in the log. The greeting is answered differently by different AASSvc
     /// builds, so one line saying which one this is worth a place in the log of the machine it happens on — once, not
     /// on every reconnect.
@@ -166,6 +174,7 @@ public class AcerAgentClient : IDisposable
         _client = null;
         _prefetchedMonitorResponse = null;
         _connectionFans = null;
+        _fanListUnavailable = false;
         // Dispose() may already have released the buffer; clearing it then would throw.
         try { _pending.SetLength(0); } catch (ObjectDisposedException) { }
     }
@@ -1046,6 +1055,7 @@ public class AcerAgentClient : IDisposable
         var response = await SendFunctionAsync(PacketInitialization, "SUPPORT_FAN_CONTROL").ConfigureAwait(false);
         _connectionFans = GetSuccessData(response) is JsonArray array && array.All(item => item is JsonObject)
             ? ParseFanList(array) : null;
+        _fanListUnavailable = _connectionFans == null;
         return _connectionFans;
     }
 
@@ -1091,13 +1101,15 @@ public class AcerAgentClient : IDisposable
         foreach (var fan in fans)
         {
             var name = fan.SpeedGroup.ToUpperInvariant();
-            if (mode == FanMode.Custom && name is not ("CPU" or "GPU")) return null;
+            // A fan this app has no speed for (SYS...) stays on the firmware's own behaviour: fan_custom_auto is a
+            // per-fan field in NitroSense's data (the service sends its "auto" fans in a separate packet).
+            bool recognized = name is "CPU" or "GPU";
             var percent = name == "GPU" ? gpuPercent : cpuPercent;
-            if (mode == FanMode.Custom && fan.HasRange)
+            if (mode == FanMode.Custom && recognized && fan.HasRange)
                 percent = Math.Clamp(percent, fan.MinSpeed, fan.MaxSpeed);
             entries.Add(new
             {
-                fan_custom_auto = mode == FanMode.Custom ? 0 : 1,
+                fan_custom_auto = mode == FanMode.Custom && recognized ? 0 : 1,
                 fan_custom_speed = Math.Clamp(percent, floor, 100),
                 fan_index = fan.Index,
                 fan_name = fan.Name
@@ -1166,9 +1178,40 @@ public class AcerAgentClient : IDisposable
         try
         {
             if (!await EnsureConnectedInternalAsync()) return false;
-            var fans = _connectionFans ?? await ReadFanListLockedAsync().ConfigureAwait(false);
-            if (fans == null) return false;
-            var parameter = BuildFanControlParameter(mode, cpuPercent, gpuPercent, fans);
+            IReadOnlyList<AgentFan>? fans = _connectionFans;
+            if (fans == null && !_fanListUnavailable)
+            {
+                // A failed read must not stop Auto: that write is the way back to the firmware's control.
+                try { fans = await ReadFanListLockedAsync().ConfigureAwait(false); }
+                catch { _fanListUnavailable = true; fans = null; }
+            }
+
+            object? parameter;
+            if (HasAddressableFans(fans))
+            {
+                parameter = BuildFanControlParameter(mode, cpuPercent, gpuPercent, fans!);
+                if (mode == FanMode.Custom && fans!.Any(f => f.SpeedGroup.ToUpperInvariant() is not ("CPU" or "GPU")) &&
+                    Interlocked.Exchange(ref _loggedUnrecognizedFan, 1) == 0)
+                {
+                    AppLog.Info("A fan other than CPU/GPU is left on automatic",
+                        "Custom speeds are written for CPU and GPU only; any other fan in the list gets fan_custom_auto=1");
+                }
+            }
+            else if (mode == FanMode.Auto || (fans == null && mode != FanMode.Custom))
+            {
+                // No usable list: the fixed CPU/GPU index-0 packet. Auto and Max ignore the speeds, so nothing is
+                // guessed, and Auto (the way back to the firmware) is never held up by a list that is missing.
+                parameter = BuildFanControlParameter(mode, cpuPercent, gpuPercent);
+            }
+            else
+            {
+                parameter = null;
+                if (fans == null && Interlocked.Exchange(ref _loggedCustomWithoutList, 1) == 0)
+                {
+                    AppLog.Warn("Custom fan speeds were refused",
+                        "the service did not send its fan list (SUPPORT_FAN_CONTROL), so no addressable fan is known; Auto and Max still go out");
+                }
+            }
             if (parameter == null) return false;
             var resp = await SendFunctionAsync(PacketSetDeviceData, "FAN_CONTROL", parameter);
             return IsSuccessResult(resp);
