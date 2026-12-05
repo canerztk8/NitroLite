@@ -10,6 +10,25 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-05
+
+> The AN16-61 mode change below has not been tried on that laptop yet. If modes behave differently after
+> updating, please open an issue with the hardware report and the log.
+
+**Windows**
+- Nitro 16 AN16-61 with BIOS 1.53 (issue #3): operating modes are now sent the way NitroSense sends them on this
+  model, as one frame to the ENE KB5130 keyboard controller, because the firmware ignores the usual WMI mode
+  write. All five modes are offered, Quiet included. The firmware cannot report the mode back, so NitroLite says
+  "sent" rather than "applied", shows no card as active until a mode was sent, puts your chosen mode back once
+  per Windows session, and logs the GPU power limit after a change (Turbo should read 115 W) as evidence.
+  `--mode` prints "sent, not confirmed by the firmware".
+
+**Fixes**
+- ATK mouse lighting: an event handle could leak when setting up the report failed.
+- Nitro key: raw-input reports shorter than a keyboard record are ignored instead of being read past their end.
+- Acer service client: awaits no longer resume on the UI thread.
+- Hardware diagnostic upload: HTTP redirects are no longer followed.
+
 ## [1.4.0] - 2026-12-04
 
 > None of these changes has been tried on the affected laptops yet. If a fan or mode control behaves differently

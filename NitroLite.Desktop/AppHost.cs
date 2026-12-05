@@ -996,7 +996,8 @@ public sealed class AppHost : IDisposable
             // The keyboard-controller route has no mode read-back: with nothing sent yet the mode is unknown, and school
             // mode must not turn that into "Balanced" and send it on the way out.
             CurrentOperatingModeUnknown = () =>
-                hardware.GetCapabilitiesAsync().GetAwaiter().GetResult().OperatingModeFromLastWrite &&
+                hardware is HybridHardwareController { } sentOnly &&
+                sentOnly.ModeIsSentOnlyAsync().GetAwaiter().GetResult() &&
                 hardware.GetOperatingModeAsync().GetAwaiter().GetResult() == null,
             GetCurrentFanMode = () => hardware.GetFanModeAsync().GetAwaiter().GetResult() ?? FanMode.Auto,
             TurnLightingOffAsync = async () =>

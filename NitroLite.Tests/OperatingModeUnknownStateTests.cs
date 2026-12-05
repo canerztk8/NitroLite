@@ -32,14 +32,15 @@ public sealed class OperatingModeUnknownStateTests
         }
     };
 
-    private static async Task<MainViewModel> StartAsync(AppSettings settings, Phase3Fakes.StubHardware hardware)
+    private static async Task<MainViewModel> StartAsync(AppSettings settings, Phase3Fakes.StubHardware hardware,
+        Func<(bool OnAc, int? BatteryPercent)>? power = null)
     {
         var vm = new MainViewModel(
             settings,
             hardware,
             platform: null,
             Path.Combine(Path.GetTempPath(), "nitrolite-unknown-mode-" + Guid.NewGuid().ToString("N") + ".json"),
-            powerState: () => (true, 80),
+            powerState: power ?? (() => (true, 80)),
             dialogs: new Phase3Fakes.FakeDialogs(),
             batteryHealth: new Phase3Fakes.FakeBattery(),
             storageHealth: new Phase3Fakes.FakeStorage(),
@@ -85,9 +86,35 @@ public sealed class OperatingModeUnknownStateTests
     }
 
     [Fact]
-    public void TheSentLabel_IsInEveryLanguageCatalogue()
+    public async Task OnTheFrameRoute_RetryingTheDesktopRestoreSaysSent_NotApplied()
     {
-        const string key = "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)";
+        var hardware = Hardware(fromLastWrite: true);
+        using var vm = await StartAsync(new AppSettings { RestoreModeAtStartup = false }, hardware);
+        await vm.ApplyModeFromTrayAsync(OperatingMode.Quiet);
+
+        await vm.RetryDesktopRestoreAsync();
+
+        Assert.Equal(vm.Labels.DesktopRestoreSent, vm.Status);
+        Assert.NotEqual(vm.Labels.DesktopRestoreDone, vm.Status);
+    }
+
+    [Fact]
+    public async Task OffTheFrameRoute_RetryingTheDesktopRestoreStillSaysApplied()
+    {
+        var hardware = Hardware(fromLastWrite: false);
+        using var vm = await StartAsync(new AppSettings { RestoreModeAtStartup = false }, hardware);
+
+        await vm.RetryDesktopRestoreAsync();
+
+        Assert.Equal(vm.Labels.DesktopRestoreDone, vm.Status);
+    }
+
+    [Theory]
+    [InlineData("Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)")]
+    [InlineData("Oyun profili gönderildi: {0}")]
+    [InlineData("Masaüstü ayarları yeniden gönderildi.")]
+    public void TheSentLabel_IsInEveryLanguageCatalogue(string key)
+    {
         var folder = Path.Combine(AppContext.BaseDirectory, "Lang");
         var files = Directory.Exists(folder)
             ? Directory.GetFiles(folder, "*.json")
@@ -128,6 +155,22 @@ public sealed class OperatingModeUnknownStateTests
 
         Assert.Equal(OperatingMode.Quiet, vm.SelectedMode?.Mode);
         Assert.Single(vm.Modes, card => card.IsSelected);
+    }
+
+    [Fact]
+    public async Task ARefusedClick_WithTheModeUnknown_LeavesNoCardSelected_AndSendsNothing()
+    {
+        var hardware = Hardware(fromLastWrite: true);
+        using var vm = await StartAsync(new AppSettings { RestoreModeAtStartup = false }, hardware, () => (true, 30));
+        Assert.Null(vm.SelectedMode);
+
+        vm.SelectedMode = vm.Modes.First(m => m.Mode == OperatingMode.Turbo);
+        await Phase3Fakes.WaitUntilAsync(() => vm.Status == ModePolicy.HighPowerBlockedMessage);
+        await Phase3Fakes.WaitUntilAsync(() => vm.SelectedMode == null);
+
+        Assert.Null(vm.SelectedMode);
+        Assert.All(vm.Modes, card => Assert.False(card.IsSelected));
+        Assert.Equal(0, ModeWrites(hardware));
     }
 
     [Fact]

@@ -277,18 +277,23 @@ public class AtkMouseService
             return null;
         }
 
-        // The device's own input report length, not the outgoing packet length: a longer report made ReadFile
-        // fail with ERROR_INVALID_PARAMETER and the mouse looked unresponsive.
-        int inputLength = GetInputReportLength(handle);
-        if (inputLength <= 0) inputLength = packet.Length;
-
-        byte[] rxBuf = new byte[inputLength];
-        GCHandle rxBufHandle = GCHandle.Alloc(rxBuf, GCHandleType.Pinned);
+        // Everything that can throw runs inside the try, so the event is closed on every path out of here.
+        byte[] rxBuf = Array.Empty<byte>();
+        int inputLength = 0;
+        GCHandle rxBufHandle = default;
         NativeOverlapped ov = new NativeOverlapped { EventHandle = hEvent };
         bool ioPending = false;
 
         try
         {
+            // The device's own input report length, not the outgoing packet length: a longer report made ReadFile
+            // fail with ERROR_INVALID_PARAMETER and the mouse looked unresponsive.
+            inputLength = GetInputReportLength(handle);
+            if (inputLength <= 0) inputLength = packet.Length;
+
+            rxBuf = new byte[inputLength];
+            rxBufHandle = GCHandle.Alloc(rxBuf, GCHandleType.Pinned);
+
             HidD_FlushQueue(handle);
 
             uint readBytes = 0;

@@ -663,6 +663,8 @@
   "Uygula": "Anwenden",
   "Uygulandı": "Angewendet",
   "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)": "Gesendet: Betriebsmodus (auf diesem Modell kann die Firmware ihn nicht bestätigen)",
+  "Oyun profili gönderildi: {0}": "Spielprofil gesendet: {0}",
+  "Masaüstü ayarları yeniden gönderildi.": "Die Desktop-Einstellungen wurden erneut gesendet.",
   "Uygulandı (yalnızca adaptör): okul modu açıkken pildeki CPU Boost değeri değiştirilmez.": "Übernommen (nur Netzbetrieb): Der CPU-Boost-Wert im Akkubetrieb wird bei aktivem Schulmodus nicht geändert.",
   "Uyku süresi": "Standby-Timeout",
   "VRAM": "VRAM",

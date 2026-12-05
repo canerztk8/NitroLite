@@ -663,6 +663,8 @@
   "Uygula": "Apply",
   "Uygulandı": "Applied",
   "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)": "Sent: Operating mode (the firmware cannot confirm it on this model)",
+  "Oyun profili gönderildi: {0}": "Game profile sent: {0}",
+  "Masaüstü ayarları yeniden gönderildi.": "The desktop settings were sent again.",
   "Uygulandı (yalnızca adaptör): okul modu açıkken pildeki CPU Boost değeri değiştirilmez.": "Applied (adapter only): the battery CPU Boost value is not changed while school mode is on.",
   "Uyku süresi": "Sleep timeout",
   "VRAM": "VRAM",

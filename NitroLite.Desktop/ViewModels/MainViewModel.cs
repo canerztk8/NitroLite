@@ -6778,7 +6778,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _pendingDesktopRestore = !ok;
         Raise(nameof(HasPendingDesktopRestore));
 
-        Status = ok ? Labels.DesktopRestoreDone : Labels.DesktopRestoreFailed;
+        Status = !ok ? Labels.DesktopRestoreFailed
+            : _capabilities.OperatingModeFromLastWrite ? Labels.DesktopRestoreSent
+            : Labels.DesktopRestoreDone;
     }
 
     // ---------------------------------------------------------------- rail width
@@ -10070,7 +10072,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // game's profile. The log names the setting; the status line says it was partial.
             _gameStatus = result.Applied is { IsPartial: true }
                 ? GamePartiallyApplied(started.DisplayName)
-                : Labels.GameStarted(started.DisplayName);
+                : _capabilities.OperatingModeFromLastWrite
+                    ? Labels.GameSent(started.DisplayName)
+                    : Labels.GameStarted(started.DisplayName);
             _activeGameName = started.DisplayName;
             Raise(nameof(SystemGameText));
             Raise(nameof(ShowSystemGameRow));

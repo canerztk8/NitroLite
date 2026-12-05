@@ -335,6 +335,7 @@ public sealed class OperatingModeViaKeyboardControllerTests
         Assert.True(caps.OperatingModeControl);
         Assert.False(caps.UsesWindowsPowerMode);
         Assert.True(caps.OperatingModeFromLastWrite);
+        Assert.True(await hybrid.ModeIsSentOnlyAsync());
         Assert.Equal(
             new[] { OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo, OperatingMode.Eco },
             caps.SupportedOperatingModes);
@@ -358,6 +359,7 @@ public sealed class OperatingModeViaKeyboardControllerTests
         Assert.Contains("mode:Turbo", agent.Writes);
         Assert.Empty(writer.Modes);
         Assert.False((await hybrid.GetCapabilitiesAsync()).OperatingModeFromLastWrite);
+        Assert.False(await hybrid.ModeIsSentOnlyAsync());
     }
 
     [Fact]

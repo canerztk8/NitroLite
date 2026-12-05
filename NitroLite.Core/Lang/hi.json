@@ -663,6 +663,8 @@
   "Uygula": "लागू करें",
   "Uygulandı": "लागू किया गया",
   "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)": "भेजा गया: ऑपरेटिंग मोड (इस मॉडल पर फ़र्मवेयर इसकी पुष्टि नहीं कर सकता)",
+  "Oyun profili gönderildi: {0}": "गेम प्रोफ़ाइल भेजा गया: {0}",
+  "Masaüstü ayarları yeniden gönderildi.": "डेस्कटॉप सेटिंग्स फिर से भेजी गईं।",
   "Uygulandı (yalnızca adaptör): okul modu açıkken pildeki CPU Boost değeri değiştirilmez.": "लागू (केवल एडेप्टर): स्कूल मोड चालू रहते बैटरी का CPU Boost मान नहीं बदला जाता।",
   "Uyku süresi": "स्लीप समय",
   "VRAM": "VRAM",

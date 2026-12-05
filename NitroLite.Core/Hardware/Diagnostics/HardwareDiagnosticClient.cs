@@ -204,7 +204,17 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
         using var response = await _http
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
             .ConfigureAwait(false);
+
+        // A redirect is not followed: the report goes to the one address above and to nowhere a reply points at. It
+        // counts as a failed send and is the one outcome worth a log line, because it means the endpoint has moved.
+        if (IsRedirect(response.StatusCode))
+        {
+            AppLog.Warn("The diagnostic report was answered with a redirect and was not followed",
+                $"HTTP {(int)response.StatusCode}");
+        }
     }
+
+    internal static bool IsRedirect(System.Net.HttpStatusCode status) => (int)status is >= 300 and < 400;
 
     /// <summary>
     /// One text field, scrubbed and bounded. The scrub is the same one the public snapshot uses, so an identifier a
@@ -235,9 +245,12 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
         return cleaned;
     }
 
+    /// <summary>The handler for the shared client: redirects are never followed.</summary>
+    internal static HttpClientHandler CreateHandler() => new() { AllowAutoRedirect = false };
+
     private static HttpClient CreateHttpClient()
     {
-        var client = new HttpClient { Timeout = RequestTimeout };
+        var client = new HttpClient(CreateHandler()) { Timeout = RequestTimeout };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("NitroLite", null));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         return client;

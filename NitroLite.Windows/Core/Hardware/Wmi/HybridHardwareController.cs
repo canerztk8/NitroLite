@@ -510,6 +510,12 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     private int _lastKeyboardMode = -1;
 
+    /// <summary>
+    /// True when the operating mode goes out through the keyboard controller, so it cannot be read back. This is the
+    /// same decision <see cref="GetCapabilitiesAsync"/> reports as <c>OperatingModeFromLastWrite</c>, without the full scan.
+    /// </summary>
+    public Task<bool> ModeIsSentOnlyAsync() => ModeGoesThroughKeyboardControllerAsync();
+
     private async Task<bool> ModeGoesThroughKeyboardControllerAsync()
     {
         if (OperatingModeViaKeyboardController == null) return false;
