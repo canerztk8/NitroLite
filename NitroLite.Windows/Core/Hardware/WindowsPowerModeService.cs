@@ -40,6 +40,13 @@ public sealed class WindowsPowerModeService : IWindowsPowerMode
         }
     }
 
+    /// <summary>The effective overlay GUID as Windows reports it (the empty GUID is Balanced), or null. Read only; for the log.</summary>
+    public static Guid? ReadEffectiveOverlayGuid()
+    {
+        try { return PowerGetEffectiveOverlayScheme(out var overlay) == 0 ? overlay : null; }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return null; }
+    }
+
     public bool Write(WindowsPowerSlider slider)
     {
         var overlay = slider switch

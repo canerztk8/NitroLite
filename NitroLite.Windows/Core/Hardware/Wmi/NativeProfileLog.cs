@@ -66,6 +66,8 @@ internal static class NativeProfileLog
     {
         private readonly List<string> _steps = [];
 
+        internal string Route { get; } = route;
+
         internal bool Succeeded { get; set; }
 
         internal void Step(string text) => _steps.Add(text);
@@ -73,7 +75,7 @@ internal static class NativeProfileLog
         internal string Title => Succeeded ? "Operating mode set (Acer pipe)" : "Operating mode was not set (Acer pipe)";
 
         internal string Detail =>
-            $"target {target}; route {route}; pipe {PipeName}; " + string.Join("; ", _steps) +
+            $"target {target}; route {Route}; pipe {PipeName}; " + string.Join("; ", _steps) +
             (Succeeded ? "; result: mode read-back matched." : "; result: NOT applied.");
     }
 

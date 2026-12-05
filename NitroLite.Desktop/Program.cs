@@ -198,6 +198,15 @@ internal static class Program
             return 3;
         }
 
+        // The saved mode route lives in the settings file, which the open window rewrites from its own memory: clearing
+        // it here would be undone by the window's next save. Nothing is touched while another instance runs.
+        if (string.Equals(command, "retry-mode-route", StringComparison.OrdinalIgnoreCase) &&
+            SingleInstanceGuard.IsAnotherInstanceRunning())
+        {
+            Console.Error.WriteLine("Close NitroLite first, then run this again.");
+            return 1;
+        }
+
         // The settings file is last-writer-wins between a running window and this process, and the window owns the
         // hardware: the same notice the hardware one-shots print.
         if (SingleInstanceGuard.IsAnotherInstanceRunning())
@@ -212,7 +221,7 @@ internal static class Program
 
         try
         {
-            var services = AppHost.CreateServices();
+            var services = AppHost.CreateServices(oneShot: true);
             var steps = string.Equals(command, "uninstall-cleanup", StringComparison.OrdinalIgnoreCase)
                 ? BuildUninstallCleanupSteps(services)
                 : null;
@@ -325,7 +334,7 @@ internal static class Program
     {
         try
         {
-            var services = AppHost.CreateServices();
+            var services = AppHost.CreateServices(oneShot: true);
             var trust = SampleSensorsForReport(services.Hardware);
             var report = services.Platform?.BuildHardwareReport(
                 trust == null ? null : HardwareReportContext.ForSensors(trust));
@@ -412,7 +421,7 @@ internal static class Program
 
         try
         {
-            var services = AppHost.CreateServices();
+            var services = AppHost.CreateServices(oneShot: true);
             var hardware = services.Hardware;
             if (hardware == null)
             {

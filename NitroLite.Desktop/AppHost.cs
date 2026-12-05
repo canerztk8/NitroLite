@@ -359,7 +359,7 @@ public sealed class AppHost : IDisposable
     /// Builds the platform half only. Used by the window and by the one-shot commands, so a <c>--cli</c> run talks to
     /// exactly the backend the window would.
     /// </summary>
-    public static PlatformServices CreateServices()
+    public static PlatformServices CreateServices(bool oneShot = false)
     {
 #if WINDOWS
         // An update that was interrupted leaves the install folder with a missing file and its only good copy under
@@ -422,7 +422,7 @@ public sealed class AppHost : IDisposable
             try
             {
                 (hardware, platform, rescan, autoStart, gameProfiles, schoolMode, refreshRate, powerState, probeTask) =
-                    CreateWindows(settings);
+                    CreateWindows(settings, oneShot);
 
                 // Not the object school mode writes through: CreateWindowsSchoolMode builds its own, on purpose. Each one
                 // owns its own hung-powercfg slot and is disposed by its own owner (this host and SchoolModeService),
@@ -628,7 +628,7 @@ public sealed class AppHost : IDisposable
         SchoolModeService SchoolMode,
         RefreshRateAutomation RefreshRate,
         Func<(bool OnAc, int? BatteryPercent)> PowerState,
-        Task ProbeTask) CreateWindows(AppSettings settings)
+        Task ProbeTask) CreateWindows(AppSettings settings, bool oneShot = false)
     {
         // The SMBIOS identity is four WMI queries with no timeout, and this runs on the UI thread before the window or
         // the tray exist. It is read on the pool and waited for with a bound; the value captured here only names the
@@ -916,10 +916,49 @@ public sealed class AppHost : IDisposable
                 var sample = hybridForLimit == null ? null : await hybridForLimit.GetTelemetryAsync().ConfigureAwait(false);
                 return sample == null || sample.GpuTemperature <= 0;
             },
-            ProfileDisablesFans = () => UnsupportedMethodGate.DisablesFans(ControlProfile())
+            ProfileDisablesFans = () => UnsupportedMethodGate.DisablesFans(ControlProfile()),
+            // The measured mode route for a keyboard-controller model: saved under "model|BIOS", used only while the
+            // profile flag is on (every path that reads it sits behind the flag).
+            // Null in a one-shot command: the discovery runs only in the window process, which owns the settings file.
+            ModeRouteStore = oneShot ? null : new NitroLite.Core.Hardware.Wmi.SettingsModeRouteStore(settings,
+                () => SettingsSaveRoute.Request()),
+            ModeRouteKey = () =>
+            {
+                var current = CurrentIdentity();
+                return NitroLite.Core.Hardware.Wmi.ModeRoutes.Key(current.ModelCode, current.BiosVersion);
+            },
+            PipeModeWriter = HybridHardwareController.WriteModeThroughAcerPipeAsync
         };
 
         hybridForLimit = hybrid;
+
+        // The outside-change observer: only for a model whose mode goes through the keyboard controller, only once the
+        // profile gate is known to be open, and only reads (NVML on the charger with an awake dGPU, never otherwise).
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (oneShot) return;
+                await ModelProfileReady().ConfigureAwait(false);
+                if (!KeyboardControllerModeGate()) return;
+
+                var observer = new ExternalModeObserver(
+                    readLimit: HardwareMonitorService.TryReadGpuPowerLimitWatts,
+                    onBattery: () => !WindowsPowerStatus.Read().OnAc,
+                    dgpuAsleep: () => hybrid.DgpuAsleepFromLastSample(TimeSpan.FromSeconds(20)),
+                    lastNitroLiteWriteUtc: () => hybrid.LastModeWriteUtc,
+                    snapshot: () => ModeChangeSnapshot.CaptureAsync(() =>
+                        hybrid.DirectWmi is { IsAvailable: true } direct
+                            ? direct.GetOperatingModeAsync()
+                            : Task.FromResult<OperatingMode?>(null)));
+                hybrid.ModeObserver = observer;
+                observer.Start();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The external mode observer could not be started", ex.Message);
+            }
+        });
 
         // The Task Scheduler entry starts this process already elevated. Use that token to bring the direct-WMI
         // backend up immediately when the Acer service is not answering, or when the model's profile needs WMI for

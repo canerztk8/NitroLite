@@ -1312,6 +1312,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _startupRestoreSupported = startupRestoreSupported ?? OperatingSystem.IsWindows;
         _nitroSenseAppProbe = nitroSenseRunning ?? IsNitroSenseProcessRunning;
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+
+        // Background components (the mode route discovery) ask for a save through here: it is refused while saves are
+        // blocked after a backup restore, and runs on this window's own context so the settings object is never
+        // serialised from a pool thread while the UI edits it.
+        var saveContext = SynchronizationContext.Current;
+        SettingsSaveRoute.Register(() =>
+        {
+            if (_settingsSavesBlocked) return false;
+            if (saveContext == null) return SaveSettings();
+            saveContext.Post(_ => SaveSettings(), null);
+            return true;
+        });
         _platformSetup = platformSetup;
         _verification = verification ?? SessionVerification.Shared;
         _hardware = hardware;
@@ -11613,6 +11625,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+
+        // The settings-save route must not keep pointing at a view model that is gone.
+        SettingsSaveRoute.Register(null);
 
         // A game detected a moment before the window went away must not go on to write its mode, boost and fan into
         // a machine nobody is watching any more: the crash record that would undo them is no longer written either.

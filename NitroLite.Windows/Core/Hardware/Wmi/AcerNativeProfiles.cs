@@ -84,11 +84,23 @@ internal static class AcerNativeProfiles
         return Finish(trace, false);
     }
 
+    internal const string OpModeRoute = "OPMODE route";
+
+    private static readonly NativeProfileLog.RepeatGate RouteFailures = new();
+
     private static bool Finish(NativeProfileLog.SetTrace trace, bool ok)
     {
         trace.Succeeded = ok;
         if (ok) AppLog.Info(trace.Title, trace.Detail);
+        else if (trace.Route == OpModeRoute)
+        {
+            // The mode route sends this on every mode write; a pipe that is not there fails the same way each time.
+            // The first failure is a warning, the repeats are not, and a success makes the next failure news again.
+            if (RouteFailures.ShouldLog("not applied")) AppLog.Warn(trace.Title, trace.Detail + " Warned once until the pipe works again.");
+            else AppLog.Info(trace.Title, trace.Detail);
+        }
         else AppLog.Warn(trace.Title, trace.Detail);
+        if (ok && trace.Route == OpModeRoute) RouteFailures.ShouldLog(null);
         return ok;
     }
 }
