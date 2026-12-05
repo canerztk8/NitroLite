@@ -128,6 +128,52 @@ public static class EneKb5130Protocol
         return true;
     }
 
+    /// <summary>
+    /// The mode byte of the NitroSense "OPMODE" frame. It is the same <c>0x06</c> the lighting path refuses on purpose
+    /// (<see cref="TryMapMode"/> never produces it): on the AN16-61 it is not a lighting effect but the operating mode.
+    /// </summary>
+    private const byte OperatingModeFrameMode = 0x06;
+
+    // The only operating-mode frames this build can send, byte for byte, from the reverse-engineering report
+    // (docs/NitroSense-REA-12-AN16-61-opmode-cercevesi.md). The colour bytes are Acer's own colour strings
+    // (#00AEC7 and so on) taken in order and unchanged. A mode that is not in this table has no frame: nothing here
+    // computes a colour or a mode byte.
+    private static readonly (OperatingMode Mode, byte R, byte G, byte B)[] OperatingModeFrames =
+    {
+        (OperatingMode.Quiet, 0xFF, 0xFF, 0xFF),
+        (OperatingMode.Default, 0x00, 0xAE, 0xC7),
+        (OperatingMode.Extreme, 0x2E, 0x09, 0xC7),
+        (OperatingMode.Turbo, 0xC7, 0x00, 0xFF),
+        (OperatingMode.Eco, 0x10, 0xDC, 0x00)
+    };
+
+    /// <summary>
+    /// The operating modes that have a frame, in the order the app lists them. Quiet, Balanced, Performance, Turbo, Eco.
+    /// </summary>
+    public static IReadOnlyList<OperatingMode> OperatingModes { get; } =
+        OperatingModeFrames.Select(f => f.Mode).ToArray();
+
+    /// <summary>
+    /// Builds the NitroSense operating-mode frame, <c>A4 21 06 00 00 02 R G B 0F 00</c>, for one of the five modes in the
+    /// table. Any other value returns false with an empty report. The caller gets a fresh array every time.
+    /// </summary>
+    public static bool TryBuildOperatingModeFrame(OperatingMode mode, out byte[] report)
+    {
+        foreach (var entry in OperatingModeFrames)
+        {
+            if (entry.Mode != mode) continue;
+
+            report = new byte[]
+            {
+                ReportId, Command, OperatingModeFrameMode, 0x00, 0x00, 0x02, entry.R, entry.G, entry.B, AllZonesMask, 0x00
+            };
+            return true;
+        }
+
+        report = Array.Empty<byte>();
+        return false;
+    }
+
     private static byte[] Build(
         byte mode, byte brightness, byte speed, byte direction, int packedColor, byte mask) =>
         new[]

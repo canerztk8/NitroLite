@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using NitroLite.Core;
 using NitroLite.Core.Hardware.Lighting;
 
 namespace NitroLite.Windows.Core.Hardware.Lighting;
@@ -78,7 +79,7 @@ public static class HidLightingDevices
     }
 
     /// <summary>Wraps the probed writer so a failed or throwing write invalidates the cache.</summary>
-    private sealed class InvalidatingWriter : IHidLightingWriter
+    private sealed class InvalidatingWriter : IHidLightingWriter, IHidOperatingModeWriter
     {
         private readonly IHidLightingWriter _inner;
         private bool _disposed;
@@ -106,6 +107,41 @@ public static class HidLightingDevices
             try
             {
                 ok = _inner.TryWrite(frame, out error);
+            }
+            catch
+            {
+                Invalidate(this);
+                throw;
+            }
+
+            if (!ok && _inner.CanWrite) Invalidate(this);
+            return ok;
+        }
+
+        /// <summary>
+        /// The operating-mode frame, when the wrapped controller has one. A frame that is refused before the device is
+        /// touched (no frame for that mode, or a controller that only knows lighting) leaves the cache alone, exactly like
+        /// an effect the protocol cannot express.
+        /// </summary>
+        public bool TryWriteOperatingMode(OperatingMode mode, out string? error)
+        {
+            if (_inner is not IHidOperatingModeWriter modeWriter ||
+                !string.Equals(_inner.Protocol, "ene-kb5130", StringComparison.Ordinal))
+            {
+                error = "this controller has no operating-mode frame";
+                return false;
+            }
+
+            if (!EneKb5130Protocol.TryBuildOperatingModeFrame(mode, out _))
+            {
+                error = $"the ENE KB5130 has no operating-mode frame for {mode}";
+                return false;
+            }
+
+            bool ok;
+            try
+            {
+                ok = modeWriter.TryWriteOperatingMode(mode, out error);
             }
             catch
             {

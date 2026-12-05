@@ -23,6 +23,12 @@ public sealed record HardwareCapabilities
     public bool OperatingModeControl { get; init; }
     public bool UsesWindowsPowerMode { get; init; }
 
+    /// <summary>
+    /// True when the operating mode is sent to the keyboard controller and the firmware cannot be asked which mode it is
+    /// in: the mode the app shows is the last frame it sent, not a firmware read. Callers must say "sent", not "verified".
+    /// </summary>
+    public bool OperatingModeFromLastWrite { get; init; }
+
     /// <summary>A GPU mode switch exists and reports a capability value.</summary>
     public bool MuxSwitch { get; init; }
 

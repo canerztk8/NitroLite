@@ -74,6 +74,12 @@ public sealed class SchoolModeBackup
     /// </summary>
     public bool ModeRestored { get; set; }
 
+    /// <summary>
+    /// True when the mode could not be read when school mode was switched on, so <see cref="Mode"/> is only a placeholder
+    /// and nothing is written for it on the way out. False in every record written before the field existed.
+    /// </summary>
+    public bool ModeUnknown { get; set; }
+
     /// <inheritdoc cref="ModeRestored"/>
     public bool FanRestored { get; set; }
 
@@ -226,6 +232,14 @@ public sealed class SchoolModeService : IDisposable
     public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
 
     public Func<OperatingMode>? GetCurrentOperatingMode { get; set; }
+
+    /// <summary>
+    /// True when the machine's operating mode cannot be read at all (the keyboard-controller route: the firmware has no
+    /// read-back and nothing has been sent yet). Then there is no "before" to put back, so switching school mode off
+    /// sends no mode instead of assuming Balanced and sending that. Null for every other platform, which keeps the old
+    /// "unreadable means Default" rule.
+    /// </summary>
+    public Func<bool>? CurrentOperatingModeUnknown { get; set; }
     public Func<FanMode>? GetCurrentFanMode { get; set; }
 
     /// <summary>
@@ -335,6 +349,9 @@ public sealed class SchoolModeService : IDisposable
             Mode = kept != null && !kept.ModeRestored
                 ? kept.Mode
                 : baselineMode ?? GetCurrentOperatingMode?.Invoke() ?? OperatingMode.Default,
+            ModeUnknown = kept != null && !kept.ModeRestored
+                ? kept.ModeUnknown
+                : baselineMode == null && CurrentOperatingModeUnknown?.Invoke() == true,
             Fan = kept != null && !kept.FanRestored
                 ? kept.Fan
                 : baselineFan ?? GetCurrentFanMode?.Invoke() ?? FanMode.Auto,
@@ -518,6 +535,13 @@ public sealed class SchoolModeService : IDisposable
                 backup.DcBoost = null;
             }
             else outcome.Failed.Add(Loc.T("CPU Boost (pil)"));
+        }
+
+        if (!backup.ModeRestored && backup.ModeUnknown)
+        {
+            // Nothing to put back: the mode was never known. Writing the placeholder would send a mode nobody asked for.
+            AppLog.Info("School mode: the operating mode was not known, so none was restored");
+            backup.ModeRestored = true;
         }
 
         if (!backup.ModeRestored)

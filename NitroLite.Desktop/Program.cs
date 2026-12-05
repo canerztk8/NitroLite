@@ -451,6 +451,13 @@ internal static class Program
 #endif
                 bool reached = operation.GetAwaiter().GetResult();
                 if (!reached) Console.Error.WriteLine($"Operating mode {mode} could not be confirmed.");
+#if WINDOWS
+                // The keyboard-controller route cannot read the firmware mode: success means the frame went out, no more.
+                // The exit code stays 0 (the write itself worked); the sentence keeps a script from reading it as verified.
+                else if (hardware is HybridHardwareController sentOnly &&
+                         sentOnly.GetCapabilitiesAsync().GetAwaiter().GetResult().OperatingModeFromLastWrite)
+                    Console.WriteLine($"Operating mode {mode}: sent, not confirmed by the firmware.");
+#endif
                 ok &= reached;
             }
 

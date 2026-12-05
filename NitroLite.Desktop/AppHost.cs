@@ -838,6 +838,20 @@ public sealed class AppHost : IDisposable
             }
         }
 
+        var keyboardModeGate = new object();
+        bool? keyboardControllerMode = null;
+        bool KeyboardControllerModeGate()
+        {
+            lock (keyboardModeGate)
+            {
+                if (keyboardControllerMode is bool known) return known;
+
+                var answer = ProfileRoutes.TryReadOperatingModeViaKeyboardController(CurrentIdentity(), ProfileCatalog.Load);
+                keyboardControllerMode = answer;
+                return answer ?? false;
+            }
+        }
+
         // A one-shot --mode command and the launch-time start reach the hybrid on the pool, possibly before the
         // identity read above has finished. They wait for it here (bounded, never throwing) so the first decision is
         // made against the machine rather than against "no profile yet".
@@ -855,6 +869,7 @@ public sealed class AppHost : IDisposable
 
         // The service is the default path; direct WMI is the fallback the settings page can switch on, and it is the
         // only one that can raise an elevation prompt.
+        HybridHardwareController? hybridForLimit = null;
         var hybrid = new HybridHardwareController(
             agent,
             wmiFactory: () => wmi,
@@ -887,8 +902,24 @@ public sealed class AppHost : IDisposable
                 return ProfileRoutes.UsesAn1661NativeModes(CapabilityProbe.CacheKey(current));
             },
             ModesThroughWindows = () => UnsupportedMethodGate.ModesThroughWindows(ControlProfile()),
+            // From the shipped profile flag, limited to the tested BIOS: this model's firmware ignores the WMI mode
+            // command, so the mode goes to the keyboard controller as the NitroSense OPMODE frame. Read once the
+            // identity is known, and not remembered before that.
+            OperatingModeViaKeyboardController = KeyboardControllerModeGate,
+            // The power-limit log line after a mode frame: read later, on the pool, and never on battery or with the
+            // dGPU asleep (NVML would wake it). The asleep rule is the monitor's: a GPU temperature of 0 with no engine
+            // evidence of a busy adapter.
+            GpuPowerLimitWatts = HardwareMonitorService.TryReadGpuPowerLimitWatts,
+            OnBattery = () => !WindowsPowerStatus.Read().OnAc,
+            DgpuAsleep = async () =>
+            {
+                var sample = hybridForLimit == null ? null : await hybridForLimit.GetTelemetryAsync().ConfigureAwait(false);
+                return sample == null || sample.GpuTemperature <= 0;
+            },
             ProfileDisablesFans = () => UnsupportedMethodGate.DisablesFans(ControlProfile())
         };
+
+        hybridForLimit = hybrid;
 
         // The Task Scheduler entry starts this process already elevated. Use that token to bring the direct-WMI
         // backend up immediately when the Acer service is not answering, or when the model's profile needs WMI for
@@ -962,6 +993,11 @@ public sealed class AppHost : IDisposable
             new WindowsPowerSchemeAccess())
         {
             GetCurrentOperatingMode = () => hardware.GetOperatingModeAsync().GetAwaiter().GetResult() ?? OperatingMode.Default,
+            // The keyboard-controller route has no mode read-back: with nothing sent yet the mode is unknown, and school
+            // mode must not turn that into "Balanced" and send it on the way out.
+            CurrentOperatingModeUnknown = () =>
+                hardware.GetCapabilitiesAsync().GetAwaiter().GetResult().OperatingModeFromLastWrite &&
+                hardware.GetOperatingModeAsync().GetAwaiter().GetResult() == null,
             GetCurrentFanMode = () => hardware.GetFanModeAsync().GetAwaiter().GetResult() ?? FanMode.Auto,
             TurnLightingOffAsync = async () =>
             {

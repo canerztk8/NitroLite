@@ -5,6 +5,11 @@
       "modesAndTelemetryOverWmi": true,
       "biosVersion": "1.09",
       "note": "Issue 17 (BIOS 1.09, board RX_SKF, predatorservice 1.2.108.3, AMD Ryzen 5 240 with GeForce RTX 5050): AASSvc answers the connection check but returns 5 (not supported) for SUPPORT_OPERATING_MODE_CAPABILITY and gives no fan RPM or GPU temperature, while SUPPORT_FAN_CONTROL works. The owner confirmed on hardware that the direct WMI helper switches Quiet and Balanced with firmware read-back and reads both fans and both temperatures, so modes and telemetry go over WMI once it is connected and fan settings stay on the service. This route is limited to the tested BIOS 1.09."
+    },
+    "nitro-16-an16-61": {
+      "operatingModeViaKeyboardController": true,
+      "operatingModeBiosVersion": "1.53",
+      "note": "AN16-61, BIOS 1.53: the firmware ignores SetGamingMiscSetting(0x0B), so the operating mode (Quiet, Default, Extreme, Turbo, Eco) is sent the way NitroSense sends it, as one 11-byte OPMODE feature report to the ENE KB5130 keyboard controller (HID 0CF2:5130). Frame and evidence: docs/NitroSense-REA-12-AN16-61-opmode-cercevesi.md. The firmware mode cannot be read back; limited to the BIOS the frames were recovered on."
     }
   }
 }

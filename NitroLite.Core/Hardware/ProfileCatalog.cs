@@ -294,7 +294,18 @@ public sealed class ProfileCatalog
             for (int i = 0; i < profiles.Count; i++)
             {
                 if (flags.TryGetValue(profiles[i].Id, out var shipped))
-                    profiles[i] = profiles[i] with { ModesAndTelemetryOverWmi = true, WmiRouteBiosVersion = shipped };
+                {
+                    if (shipped.ModesOverWmi)
+                        profiles[i] = profiles[i] with { ModesAndTelemetryOverWmi = true, WmiRouteBiosVersion = shipped.WmiBios };
+                    if (shipped.OperatingModeBios != null)
+                    {
+                        profiles[i] = profiles[i] with
+                        {
+                            OperatingModeViaKeyboardController = true,
+                            OperatingModeBiosVersion = shipped.OperatingModeBios
+                        };
+                    }
+                }
             }
         }
 
@@ -305,9 +316,11 @@ public sealed class ProfileCatalog
     /// The profile ids this build flags as <c>modesAndTelemetryOverWmi</c>, from the embedded flag file only. A
     /// malformed file costs the flags, never the table.
     /// </summary>
-    private static Dictionary<string, string?> ReadShippedFlags(List<string> rejections)
+    private readonly record struct ShippedFlags(bool ModesOverWmi, string? WmiBios, string? OperatingModeBios);
+
+    private static Dictionary<string, ShippedFlags> ReadShippedFlags(List<string> rejections)
     {
-        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var result = new Dictionary<string, ShippedFlags>(StringComparer.Ordinal);
         var json = ReadEmbeddedFlagsJson();
         if (string.IsNullOrWhiteSpace(json)) return result;
 
@@ -323,15 +336,34 @@ public sealed class ProfileCatalog
 
             foreach (var (id, node) in profiles)
             {
-                if (node is JsonObject flags && ReadBool(flags, "modesAndTelemetryOverWmi") == true)
+                if (node is not JsonObject flags) continue;
+
+                bool overWmi = ReadBool(flags, "modesAndTelemetryOverWmi") == true;
+                string? wmiBios = null;
+                if (overWmi)
                 {
                     if (flags.ContainsKey("biosVersion") && string.IsNullOrWhiteSpace(ReadString(flags, "biosVersion")))
                     {
                         rejections.Add($"profile-flags.json: {id}: invalid biosVersion");
-                        continue;
+                        overWmi = false;
                     }
-                    result[id] = flags.ContainsKey("biosVersion") ? ReadString(flags, "biosVersion") : null;
+                    else wmiBios = flags.ContainsKey("biosVersion") ? ReadString(flags, "biosVersion") : null;
                 }
+
+                // The keyboard-controller mode route is tied to one tested BIOS: a flag without a BIOS is refused
+                // rather than applied to every firmware.
+                string? modeBios = null;
+                if (ReadBool(flags, "operatingModeViaKeyboardController") == true)
+                {
+                    modeBios = ReadString(flags, "operatingModeBiosVersion");
+                    if (string.IsNullOrWhiteSpace(modeBios))
+                    {
+                        rejections.Add($"profile-flags.json: {id}: operatingModeViaKeyboardController needs operatingModeBiosVersion");
+                        modeBios = null;
+                    }
+                }
+
+                if (overWmi || modeBios != null) result[id] = new ShippedFlags(overWmi, wmiBios, modeBios);
             }
         }
         catch (JsonException ex)

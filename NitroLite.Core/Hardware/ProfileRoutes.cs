@@ -14,6 +14,29 @@ public static class ProfileRoutes
     }
 
     /// <summary>
+    /// Whether the matched profile sends the operating mode through the keyboard controller (the NitroSense OPMODE HID
+    /// frame): the profile declares it AND the machine's BIOS is exactly the one the frames were recovered on. Null while
+    /// the machine is not identified yet (the caller must not remember that answer); false when the table cannot be read.
+    /// </summary>
+    public static bool? TryReadOperatingModeViaKeyboardController(DeviceIdentity identity, Func<ProfileCatalog> loadCatalog)
+    {
+        if (identity.IsEmpty) return null;
+
+        try
+        {
+            var profile = loadCatalog().Match(identity);
+            return profile.OperatingModeViaKeyboardController &&
+                !string.IsNullOrWhiteSpace(profile.OperatingModeBiosVersion) &&
+                string.Equals(profile.OperatingModeBiosVersion, identity.BiosVersion?.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The profile table could not be read for the keyboard-controller mode route", ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Whether the matched profile sends operating modes and telemetry over the direct-WMI helper. Null while the
     /// machine is not identified yet (the caller must not remember that answer); false when the table cannot be read.
     /// </summary>

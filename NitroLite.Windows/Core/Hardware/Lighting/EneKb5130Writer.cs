@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using NitroLite.Core;
 using NitroLite.Core.Hardware.Lighting;
 
 namespace NitroLite.Windows.Core.Hardware.Lighting;
@@ -20,8 +21,9 @@ namespace NitroLite.Windows.Core.Hardware.Lighting;
 /// keyboard keeps its last colour.
 /// </para>
 /// </remarks>
-internal sealed class EneKb5130Writer : IHidLightingWriter
+internal sealed class EneKb5130Writer : IHidLightingWriter, IHidOperatingModeWriter
 {
+    private readonly object _writeGate = new();
     private readonly SafeFileHandle _handle;
     private readonly int _featureReportLength;
     private bool _disposed;
@@ -64,18 +66,56 @@ internal sealed class EneKb5130Writer : IHidLightingWriter
         if (!EneKb5130Protocol.TryBuild(frame, out var reports, out error))
             return false;
 
-        foreach (var report in reports)
+        // One report at a time on this handle: a four-zone colour and an operating-mode frame must not interleave.
+        lock (_writeGate)
         {
-            var buffer = new byte[_featureReportLength];
-            report.CopyTo(buffer, 0);
-            if (!HidD_SetFeature(_handle, buffer, (uint)buffer.Length))
+            foreach (var report in reports)
             {
-                error = $"HidD_SetFeature failed (win32 {Marshal.GetLastWin32Error()})";
-                return false;
+                if (!SendLocked(report, out error)) return false;
             }
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Sends the NitroSense operating-mode frame for <paramref name="mode"/>: one report, no retry here. Shares the write
+    /// lock with <see cref="TryWrite"/>.
+    /// </summary>
+    public bool TryWriteOperatingMode(OperatingMode mode, out string? error)
+    {
+        error = null;
+
+        if (_disposed)
+        {
+            error = "the controller was closed";
+            return false;
+        }
+
+        if (_featureReportLength < EneKb5130Protocol.ReportLength)
+        {
+            error = Refusal;
+            return false;
+        }
+
+        if (!EneKb5130Protocol.TryBuildOperatingModeFrame(mode, out var report))
+        {
+            error = $"the ENE KB5130 has no operating-mode frame for {mode}";
+            return false;
+        }
+
+        lock (_writeGate) return SendLocked(report, out error);
+    }
+
+    private bool SendLocked(byte[] report, out string? error)
+    {
+        error = null;
+        var buffer = new byte[_featureReportLength];
+        report.CopyTo(buffer, 0);
+        if (HidD_SetFeature(_handle, buffer, (uint)buffer.Length)) return true;
+
+        error = $"HidD_SetFeature failed (win32 {Marshal.GetLastWin32Error()})";
+        return false;
     }
 
     public void Dispose()
