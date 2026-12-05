@@ -181,10 +181,10 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<bool> EnsureConnectedAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            return await EnsureConnectedInternalAsync();
+            return await EnsureConnectedInternalAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -581,8 +581,8 @@ public class AcerAgentClient : IDisposable
         try
         {
             using var ioCts = new CancellationTokenSource(BacklightTimeoutIoBudget);
-            await _stream.WriteAsync(BuildPacket(packetId, payload), ioCts.Token);
-            await _stream.FlushAsync(ioCts.Token);
+            await _stream.WriteAsync(BuildPacket(packetId, payload), ioCts.Token).ConfigureAwait(false);
+            await _stream.FlushAsync(ioCts.Token).ConfigureAwait(false);
             return true;
         }
         catch
@@ -611,8 +611,8 @@ public class AcerAgentClient : IDisposable
                 IsResponseFor(queued, string.Empty);
             }
 
-            await _stream.WriteAsync(packet, ioCts.Token);
-            await _stream.FlushAsync(ioCts.Token);
+            await _stream.WriteAsync(packet, ioCts.Token).ConfigureAwait(false);
+            await _stream.FlushAsync(ioCts.Token).ConfigureAwait(false);
 
             var buffer = new byte[8192];
             while (true)
@@ -626,7 +626,7 @@ public class AcerAgentClient : IDisposable
                     }
                 }
 
-                int read = await _stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ioCts.Token);
+                int read = await _stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ioCts.Token).ConfigureAwait(false);
                 if (read <= 0)
                 {
                     // The connection was alive, so the next request should try to reconnect immediately.
@@ -711,10 +711,10 @@ public class AcerAgentClient : IDisposable
     /// </summary>
     public virtual async Task<IReadOnlyList<(string Function, string? Answer)>?> QueryCapabilityAnswersAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
             var answers = new List<(string, string?)>();
             bool connected = true;
@@ -737,7 +737,7 @@ public class AcerAgentClient : IDisposable
                 // A question that dropped the connection must not stop the rest: reconnect for the next one, unless
                 // this was the last.
                 bool more = i < CapabilityQuestions.Count - 1;
-                if (more && _stream == null) connected = await EnsureConnectedInternalAsync();
+                if (more && _stream == null) connected = await EnsureConnectedInternalAsync().ConfigureAwait(false);
             }
 
             return answers;
@@ -764,10 +764,10 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<MonitorData?> GetMonitorDataAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
             // A connection made through the fallback already has this request's answer: that read is what proved
             // the service usable. Asking again would spend a round trip to learn what is already known.
@@ -845,12 +845,12 @@ public class AcerAgentClient : IDisposable
     /// <summary>Reads the operating mode. Returns null when the service is unreachable or rejects the query.</summary>
     public virtual async Task<OperatingMode?> TryGetOperatingModeAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "OPERATING_MODE");
+            var resp = await SendFunctionAsync(PacketGetUpdatedData, "OPERATING_MODE").ConfigureAwait(false);
             var modeVal = GetSuccessData(resp)?["mode"]?.GetValue<int>();
             if (modeVal.HasValue && Enum.IsDefined(typeof(OperatingMode), modeVal.Value))
             {
@@ -870,11 +870,11 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<bool> SetOperatingModeAsync(OperatingMode mode)
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return false;
-            var resp = await SendFunctionAsync(PacketSetDeviceData, "OPERATING_MODE", new { mode = (int)mode });
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
+            var resp = await SendFunctionAsync(PacketSetDeviceData, "OPERATING_MODE", new { mode = (int)mode }).ConfigureAwait(false);
             return IsSuccessResult(resp);
         }
         catch
@@ -889,12 +889,12 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<GpuOperatingMode?> GetGpuModeAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "GPU_MODE");
+            var resp = await SendFunctionAsync(PacketGetUpdatedData, "GPU_MODE").ConfigureAwait(false);
             var modeVal = GetSuccessData(resp)?["mode"]?.GetValue<int>();
             if (modeVal.HasValue && Enum.IsDefined(typeof(GpuOperatingMode), modeVal.Value))
             {
@@ -914,11 +914,11 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<bool> SetGpuModeAsync(GpuOperatingMode mode)
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return false;
-            var resp = await SendFunctionAsync(PacketSetDeviceData, "GPU_MODE", new { mode = (int)mode });
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
+            var resp = await SendFunctionAsync(PacketSetDeviceData, "GPU_MODE", new { mode = (int)mode }).ConfigureAwait(false);
             return IsSuccessResult(resp);
         }
         catch
@@ -933,12 +933,12 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<int?> GetGpuModeCapabilityAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
-            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_GPU_MODE_CAPABILITY");
+            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_GPU_MODE_CAPABILITY").ConfigureAwait(false);
             if (GetSuccessData(resp) is JsonArray capArr && capArr.Count > 0)
             {
                 return capArr[0]?.GetValue<int>();
@@ -962,12 +962,12 @@ public class AcerAgentClient : IDisposable
     /// </summary>
     public virtual async Task<KeyboardCapability?> GetKeyboardCapabilityAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
-            var resp = await SendFunctionAsync(PacketGetConnectedDevice, "GET_CONNECTED_DEVICE");
+            var resp = await SendFunctionAsync(PacketGetConnectedDevice, "GET_CONNECTED_DEVICE").ConfigureAwait(false);
             return KeyboardCapability.Parse(GetSuccessData(resp));
         }
         catch
@@ -987,12 +987,12 @@ public class AcerAgentClient : IDisposable
     /// </summary>
     public virtual async Task<IReadOnlyList<OperatingMode>?> GetOperatingModesAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
-            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_OPERATING_MODE_CAPABILITY");
+            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_OPERATING_MODE_CAPABILITY").ConfigureAwait(false);
             var data = GetSuccessData(resp);
             return data == null ? null : ParseOperatingModes(data);
         }
@@ -1033,10 +1033,10 @@ public class AcerAgentClient : IDisposable
     /// </summary>
     public virtual async Task<IReadOnlyList<AgentFan>?> GetFanListAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
             return await ReadFanListLockedAsync().ConfigureAwait(false);
         }
@@ -1125,11 +1125,11 @@ public class AcerAgentClient : IDisposable
     /// <summary>Reads the current fan mode (GET_UPDATED_DATA FAN_CONTROL → data.mode). Null if unknown.</summary>
     public virtual async Task<FanMode?> GetFanModeAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "FAN_CONTROL");
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
+            var resp = await SendFunctionAsync(PacketGetUpdatedData, "FAN_CONTROL").ConfigureAwait(false);
             var mode = GetSuccessData(resp)?["mode"]?.GetValue<int>();
             return mode.HasValue && Enum.IsDefined(typeof(FanMode), mode.Value) ? (FanMode)mode.Value : null;
         }
@@ -1174,10 +1174,10 @@ public class AcerAgentClient : IDisposable
             if (cpuPercent < 0) cpuPercent = saved.Cpu;
             if (gpuPercent < 0) gpuPercent = saved.Gpu;
         }
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return false;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
             IReadOnlyList<AgentFan>? fans = _connectionFans;
             if (fans == null && !_fanListUnavailable)
             {
@@ -1213,7 +1213,7 @@ public class AcerAgentClient : IDisposable
                 }
             }
             if (parameter == null) return false;
-            var resp = await SendFunctionAsync(PacketSetDeviceData, "FAN_CONTROL", parameter);
+            var resp = await SendFunctionAsync(PacketSetDeviceData, "FAN_CONTROL", parameter).ConfigureAwait(false);
             return IsSuccessResult(resp);
         }
         catch
@@ -1258,12 +1258,12 @@ public class AcerAgentClient : IDisposable
 
     public async Task<LightingConfig?> GetLightingConfigAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
 
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "LIGHTING");
+            var resp = await SendFunctionAsync(PacketGetUpdatedData, "LIGHTING").ConfigureAwait(false);
             var dataNode = GetSuccessData(resp);
             // Without the effect and brightness the reply describes nothing usable; do not invent a WAVE/cyan default.
             if (dataNode?["effect"] == null || dataNode["brightness"] == null) return null;
@@ -1308,10 +1308,10 @@ public class AcerAgentClient : IDisposable
 
     public async Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors)
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return false;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
 
             var requested = (effect ?? "STATIC").ToUpperInvariant();
             var isOff = requested == "OFF" || brightness <= 0;
@@ -1367,10 +1367,10 @@ public class AcerAgentClient : IDisposable
                 };
 
             // Global device (device = 0) is the master lighting target; device = 1 is the keyboard sub-device.
-            var respGlobal = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(0));
+            var respGlobal = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(0)).ConfigureAwait(false);
             bool globalSuccess = IsSuccessResult(respGlobal);
 
-            var respKb = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(1));
+            var respKb = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(1)).ConfigureAwait(false);
             bool kbSuccess = IsSuccessResult(respKb);
 
             // Both the global (0) and keyboard (1) targets are expected to accept the command; report a
@@ -1390,17 +1390,17 @@ public class AcerAgentClient : IDisposable
 
     public async Task<bool> TurnOffLightingAsync()
     {
-        return await SetLightingAsync("OFF", 0, 1, 1, "#000000", AllZonesOff);
+        return await SetLightingAsync("OFF", 0, 1, 1, "#000000", AllZonesOff).ConfigureAwait(false);
     }
 
     /// <summary>Reads the keyboard 30 s idle-off setting (GET_UPDATED_DATA BACKLIGHT_30S → data.status). Null if unknown.</summary>
     public virtual async Task<bool?> GetWinKeyEnabledAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
-            var response = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY");
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
+            var response = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY").ConfigureAwait(false);
             return GetSuccessData(response)?["status"]?.GetValue<int>() switch { 0 => false, 1 => true, _ => null };
         }
         catch { return null; }
@@ -1409,13 +1409,13 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<bool> SetWinKeyEnabledAsync(bool enabled)
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return false;
-            var response = await SendFunctionAsync(PacketSetDeviceData, "WIN_KEY", new { status = enabled ? 1 : 0 });
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
+            var response = await SendFunctionAsync(PacketSetDeviceData, "WIN_KEY", new { status = enabled ? 1 : 0 }).ConfigureAwait(false);
             if (!IsSuccessResult(response)) return false;
-            var observed = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY");
+            var observed = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY").ConfigureAwait(false);
             return GetSuccessData(observed)?["status"]?.GetValue<int>() == (enabled ? 1 : 0);
         }
         catch { return false; }
@@ -1424,12 +1424,12 @@ public class AcerAgentClient : IDisposable
 
     public virtual async Task<bool?> GetBacklightTimeoutAsync()
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return null;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
             var resp = await SendFunctionAsync(PacketGetUpdatedData, "BACKLIGHT_30S",
-                timeout: BacklightTimeoutIoBudget);
+                timeout: BacklightTimeoutIoBudget).ConfigureAwait(false);
             var status = GetSuccessData(resp)?["status"]?.GetValue<int>();
             return status.HasValue ? status.Value == 1 : null;
         }
@@ -1452,10 +1452,10 @@ public class AcerAgentClient : IDisposable
         bool knownSilent = _backlightWriteRefusedAt is { } refusedAt &&
                            _connectClock.Elapsed - refusedAt < BacklightWriteRetryAfter;
 
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!await EnsureConnectedInternalAsync()) return false;
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
 
             if (knownSilent)
             {
@@ -1467,7 +1467,7 @@ public class AcerAgentClient : IDisposable
             }
 
             var resp = await SendFunctionAsync(PacketSetDeviceData, "BACKLIGHT_30S",
-                new { status = enable30s ? 1 : 0 }, BacklightTimeoutIoBudget);
+                new { status = enable30s ? 1 : 0 }, BacklightTimeoutIoBudget).ConfigureAwait(false);
             if (IsSuccessResult(resp)) return true;
 
             _backlightWriteRefusedAt = _connectClock.Elapsed;

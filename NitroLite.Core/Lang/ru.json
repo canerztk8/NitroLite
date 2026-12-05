@@ -663,6 +663,8 @@
   "Uygula": "Применить",
   "Uygulandı": "Применено",
   "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)": "Отправлено: режим работы (на этой модели прошивка не может подтвердить)",
+  "Oyun profili gönderildi: {0}": "Игровой профиль отправлен: {0}",
+  "Masaüstü ayarları yeniden gönderildi.": "Настройки рабочего стола отправлены заново.",
   "Uygulandı (yalnızca adaptör): okul modu açıkken pildeki CPU Boost değeri değiştirilmez.": "Применено (только от сети): значение CPU Boost от батареи не меняется, пока включён школьный режим.",
   "Uyku süresi": "Тайм-аут сна",
   "VRAM": "VRAM",

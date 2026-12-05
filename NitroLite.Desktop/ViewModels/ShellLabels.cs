@@ -203,6 +203,9 @@ public sealed class ShellLabels
     /// <summary>"Oyun profili uygulandı: Counter-Strike 2".</summary>
     public string GameStarted(string name) => Loc.T($"Oyun profili uygulandı: {name}");
 
+    /// <summary>Same event on a machine whose mode cannot be read back: the profile was sent, not confirmed.</summary>
+    public string GameSent(string name) => Loc.T($"Oyun profili gönderildi: {name}");
+
     /// <summary>"Oyun kapandı; önceki ayarlara dönüldü: Counter-Strike 2".</summary>
     public string GameEnded(string name) => Loc.T($"Oyun kapandı; önceki ayarlara dönüldü: {name}");
 
@@ -309,6 +312,7 @@ public sealed class ShellLabels
     /// </summary>
     public string ModeSentUnverified => Loc.T("Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)");
     public string DesktopRestoreDone => Loc.T("Masaüstü ayarları yeniden uygulandı.");
+    public string DesktopRestoreSent => Loc.T("Masaüstü ayarları yeniden gönderildi.");
     public string DesktopRestoreFailed => Loc.T("Masaüstü ayarları hâlâ uygulanamıyor.");
     public string TrayRetryDesktop => Loc.T("Masaüstü ayarlarını yeniden dene");
 

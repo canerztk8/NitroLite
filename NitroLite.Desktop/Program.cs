@@ -454,9 +454,19 @@ internal static class Program
 #if WINDOWS
                 // The keyboard-controller route cannot read the firmware mode: success means the frame went out, no more.
                 // The exit code stays 0 (the write itself worked); the sentence keeps a script from reading it as verified.
-                else if (hardware is HybridHardwareController sentOnly &&
-                         sentOnly.GetCapabilitiesAsync().GetAwaiter().GetResult().OperatingModeFromLastWrite)
-                    Console.WriteLine($"Operating mode {mode}: sent, not confirmed by the firmware.");
+                else if (hardware is HybridHardwareController sentOnly)
+                {
+                    // Only a note: a failure of this check must not turn a successful write into a failing exit code.
+                    try
+                    {
+                        if (sentOnly.ModeIsSentOnlyAsync().GetAwaiter().GetResult())
+                            Console.WriteLine($"Operating mode {mode}: sent, not confirmed by the firmware.");
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.Warn("The mode route could not be checked after the write", ex.Message);
+                    }
+                }
 #endif
                 ok &= reached;
             }

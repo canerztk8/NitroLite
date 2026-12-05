@@ -722,6 +722,13 @@ public sealed class WindowsNitroKeyListener : INitroKeyListener
         uint VendorId = 0);
 
     /// <summary>
+    /// True when a raw-input buffer of <paramref name="size"/> bytes holds the header plus <paramref name="payloadBytes"/>
+    /// of record. The size is what the API reported, so it is checked before any structure is read from the buffer.
+    /// </summary>
+    internal static bool RawInputFits(uint size, uint headerSize, uint payloadBytes) =>
+        size >= headerSize && size - headerSize >= payloadBytes;
+
+    /// <summary>
     /// A hidden window whose only job is to receive <c>WM_INPUT</c>.
     /// </summary>
     /// <remarks>
@@ -950,11 +957,16 @@ public sealed class WindowsNitroKeyListener : INitroKeyListener
             {
                 if (GetRawInputData(rawInputHandle, RidInput, buffer, ref size, headerSize) != size) return;
 
+                if (!RawInputFits(size, headerSize, 0)) return;
+
                 var header = Marshal.PtrToStructure<RawInputHeader>(buffer);
                 int payload = (int)headerSize;
 
                 if (header.dwType == RimTypeKeyboard)
                 {
+                    // A short buffer must not be read as a keyboard record: the read would run past what was returned.
+                    if (!RawInputFits(size, headerSize, (uint)Marshal.SizeOf<RawKeyboard>())) return;
+
                     var keyboard = Marshal.PtrToStructure<RawKeyboard>(buffer + payload);
 
                     // Only the press, not the release: one press must be one event.
@@ -968,6 +980,7 @@ public sealed class WindowsNitroKeyListener : INitroKeyListener
                 if (header.dwType != RimTypeHid) return;
 
                 // RAWHID: dwSizeHid, dwCount, then dwSizeHid * dwCount bytes.
+                if (!RawInputFits(size, headerSize, 8)) return;
                 uint sizeHid = (uint)Marshal.ReadInt32(buffer, payload);
                 uint count = (uint)Marshal.ReadInt32(buffer, payload + 4);
                 if (sizeHid == 0 || sizeHid > 256 || count == 0 || count > 16) return;

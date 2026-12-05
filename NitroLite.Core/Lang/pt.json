@@ -663,6 +663,8 @@
   "Uygula": "Aplicar",
   "Uygulandı": "Aplicado",
   "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)": "Enviado: modo de operação (neste modelo o firmware não consegue confirmar)",
+  "Oyun profili gönderildi: {0}": "Perfil de jogo enviado: {0}",
+  "Masaüstü ayarları yeniden gönderildi.": "As configurações da área de trabalho foram enviadas novamente.",
   "Uygulandı (yalnızca adaptör): okul modu açıkken pildeki CPU Boost değeri değiştirilmez.": "Aplicado (somente adaptador): o valor de CPU Boost na bateria não é alterado enquanto o modo escolar está ativo.",
   "Uyku süresi": "Tempo para suspender",
   "VRAM": "VRAM",
