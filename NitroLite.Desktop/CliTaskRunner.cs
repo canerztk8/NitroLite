@@ -23,7 +23,7 @@ public static class CliTaskRunner
     public static readonly string[] Commands =
     [
         "fix-lighting", "fix-services", "restore-mux", "optimize", "restore-optimize", "uninstall-cleanup",
-        "undo-repair"
+        "undo-repair", "retry-mode-route"
     ];
 
     /// <summary>
@@ -211,6 +211,17 @@ public static class CliTaskRunner
                 AppLog.Error("CLI command failed", $"{command}: {ex}");
                 return 1;
             }
+        }
+
+        // Forgets the saved operating-mode route, so the next Turbo write on the charger measures the routes again. It
+        // touches no hardware; the entry point saves the settings afterwards.
+        if (command.Equals("retry-mode-route", StringComparison.OrdinalIgnoreCase))
+        {
+            int cleared = settings.ModeRoutes?.Count ?? 0;
+            settings.ModeRoutes = new Dictionary<string, string>();
+            AppLog.Info("The saved mode route was cleared", $"{cleared} entr{(cleared == 1 ? "y" : "ies")}; the next Turbo write on the charger discovers it again.");
+            output?.WriteLine("The saved mode route was cleared; the next Turbo write on the charger measures it again.");
+            return 0;
         }
 
         // undo-repair is run by the entry point, which can see the platform's repair tools; this runner cannot.

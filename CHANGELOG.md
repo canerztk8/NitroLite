@@ -10,6 +10,23 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-05
+
+> Not tried on the AN16-61 yet. On that laptop, please pick Turbo once in NitroLite with the charger plugged in,
+> then switch to Turbo and back in NitroSense, and attach the log.
+
+**Windows**
+- Nitro 16 AN16-61 with BIOS 1.53 (issue #3): v1.4.1's keyboard-controller frame pulses the keyboard like NitroSense
+  but does not raise the GPU power limit. NitroLite now measures instead of guessing: the first time you pick Turbo
+  or Performance on AC with the NVIDIA GPU awake, it tries the frame plus Acer's service, then adds the matching
+  Windows power mode, reading the GPU power limit after each step (two readings must agree). The route that raises
+  the limit is remembered and used from then on; if none does, the Windows power mode is put back and the frame
+  stays. `NitroLite.exe --cli retry-mode-route` (with NitroLite closed) forgets the result.
+- On the same model, when the GPU power limit changes without NitroLite (NitroSense or the mode key), the log records
+  what changed at that moment: Windows power mode and plan, the firmware's mode value, Acer's service settings
+  (values with secret-looking names are withheld) and NitroSense's chosen mode. At most one full entry a minute and
+  ten a session. Nothing is written to the hardware for this.
+
 ## [1.4.1] - 2026-12-05
 
 > The AN16-61 mode change below has not been tried on that laptop yet. If modes behave differently after

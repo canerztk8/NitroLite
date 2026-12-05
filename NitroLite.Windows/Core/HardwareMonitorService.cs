@@ -64,6 +64,14 @@ public class HardwareMonitorService : IDisposable
     /// </summary>
     public static double? TryReadGpuPowerLimitWatts()
     {
+        // One read at a time: the mode route discovery and the external-change observer both come here.
+        lock (PowerLimitGate) return ReadGpuPowerLimitWatts();
+    }
+
+    private static readonly object PowerLimitGate = new();
+
+    private static double? ReadGpuPowerLimitWatts()
+    {
         bool initialized = false;
         try
         {

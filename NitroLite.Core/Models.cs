@@ -702,6 +702,15 @@ public class AppSettings
     public HardwareCapabilityCache? HardwareCapabilityCache { get; set; }
 
     /// <summary>
+    /// The operating-mode route that was measured to move the GPU power limit, keyed by "model|BIOS" (for example
+    /// <c>AN16-61|1.53</c>). The value is <c>frame+pipe</c>, <c>frame+pipe+windows</c> or <c>none</c> (no route raised
+    /// the limit; discovery is not repeated until <c>--cli retry-mode-route</c> clears it). Only a model whose profile
+    /// sends the mode through the keyboard controller ever gets an entry.
+    /// </summary>
+    [JsonPropertyName("mode_routes")]
+    public Dictionary<string, string> ModeRoutes { get; set; } = new();
+
+    /// <summary>
     /// How many consecutive sessions a direct-WMI capability has failed its read-back, keyed by capability name.
     /// <para>
     /// A single failed session is usually the EC being busy during sleep or a resume, so it must not kill a working

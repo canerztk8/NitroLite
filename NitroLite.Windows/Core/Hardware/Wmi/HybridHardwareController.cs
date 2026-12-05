@@ -401,6 +401,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         var direct = ConnectedModeAndTelemetryWmi;
         var primary = direct ?? (_wmi is { IsAvailable: true } && !await _serviceHealthy().ConfigureAwait(false) ? _wmi : _agent);
         var data = await ReadMonitorDataAsync(primary, fallbackToAgent: direct != null).ConfigureAwait(false);
+        RememberTelemetry(data);
         if (data != null || _legacyTelemetry == null) return data;
         var now = Environment.TickCount64;
         var next = Interlocked.Read(ref _nextLegacyPoll);
@@ -453,7 +454,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // Decided before any backend is resolved: on this model nothing but the keyboard controller is asked for the mode
         // (no WMI 0x0B, no Acer agent, no Windows power mode), and no helper has to be started for it.
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
-            return SetModeThroughKeyboardController(mode);
+            return await SetModeThroughKeyboardControllerAsync(mode).ConfigureAwait(false);
 
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true)
@@ -550,11 +551,128 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
     }
 
+    // ---------------------------------------------------------------- operating-mode route (keyboard-controller models)
+
+    /// <summary>Where the discovered route is kept. Null in every test that does not set it: no discovery then.</summary>
+    public IModeRouteStore? ModeRouteStore { get; set; }
+
+    /// <summary>"model|BIOS" for the saved route, or null while the identity is not known. Never a model name in code.</summary>
+    public Func<string?>? ModeRouteKey { get; set; }
+
     /// <summary>
-    /// Sends the one NitroSense OPMODE frame for <paramref name="mode"/>. At most one frame per request and no retry.
-    /// The firmware mode cannot be read, so success here means "sent", and the log says what the GPU power limit did.
+    /// Sends the Acer hardware-service pipe request (0x15) for a mode, true when it was applied. Null in every test that
+    /// does not set it, which keeps the pipe off and the mode going out as the frame alone.
     /// </summary>
-    private bool SetModeThroughKeyboardController(OperatingMode mode)
+    public Func<OperatingMode, Task<bool>>? PipeModeWriter { get; set; }
+
+    /// <summary>The Acer pipe, for the host to hand to <see cref="PipeModeWriter"/>. The only caller is the composition root.</summary>
+    public static Task<bool> WriteModeThroughAcerPipeAsync(OperatingMode mode) =>
+        AcerNativeProfiles.SetAsync(mode, AcerNativeProfiles.OpModeRoute);
+
+    /// <summary>The wait after each route before the GPU limit is read. The firmware needs a moment to apply a mode.</summary>
+    public TimeSpan RouteDiscoverySettleDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>A route counts as proven when the enforced limit rose by at least this many watts.</summary>
+    public const double RouteRaiseWatts = 10;
+
+    /// <summary>
+    /// Discovery runs only while the limit is at most this many watts: the Turbo limit measured with NitroSense is 115 W,
+    /// so a limit above this leaves less than <see cref="RouteRaiseWatts"/> of headroom to observe.
+    /// </summary>
+    public const double RouteDiscoveryCeilingWatts = 105;
+
+    /// <summary>Watches for a mode change made outside NitroLite. Owned here so closing the controller stops it.</summary>
+    public IDisposable? ModeObserver { get; set; }
+
+    /// <summary>
+    /// When this process last wrote an operating mode (UTC), or now while a write is still running. The observer stays
+    /// quiet for a few seconds after it, so NitroLite's own change is never reported as an outside one.
+    /// </summary>
+    public DateTime LastModeWriteUtc => Volatile.Read(ref _modeWriting) != 0
+        ? DateTime.UtcNow
+        : new DateTime(Interlocked.Read(ref _lastModeWriteTicks), DateTimeKind.Utc);
+
+    /// <summary>True once a route is saved as having raised the GPU limit for this model and BIOS.</summary>
+    public bool ModeRouteProven => CurrentRoute() is ModeRoute.FramePipe or ModeRoute.FramePipeWindows;
+
+    /// <summary>The last GPU power limit this controller read after a mode write, in watts. Null when none was read.</summary>
+    public double? LastGpuPowerLimitWatts { get { lock (_limitGate) return _lastGpuLimit; } }
+
+    private readonly object _limitGate = new();
+    private double? _lastGpuLimit;
+
+    private void RememberLimit(double? watts) { lock (_limitGate) _lastGpuLimit = watts; }
+    private long _lastModeWriteTicks;
+    private int _modeWriting;
+    private readonly SemaphoreSlim _modeGate = new(1, 1);
+
+    // The newest telemetry sample, so a watcher can ask "is the dGPU awake" without a second hardware poll.
+    private long _telemetryTicks;
+    private double _telemetryGpuTemperature;
+    private double _telemetryGpuUsage;
+
+    private void RememberTelemetry(MonitorData? data)
+    {
+        if (data == null) return;
+        Volatile.Write(ref _telemetryGpuTemperature, data.GpuTemperature);
+        Volatile.Write(ref _telemetryGpuUsage, data.GpuUsage);
+        Interlocked.Exchange(ref _telemetryTicks, Environment.TickCount64);
+    }
+
+    /// <summary>
+    /// True when the dGPU is not known to be awake: the newest telemetry sample is older than <paramref name="maxAge"/>,
+    /// or it reports a GPU temperature of 0 (the monitor's own rule). Uses the sample the telemetry loop already took,
+    /// so the observer adds no hardware poll, and errs on the side of not touching NVML.
+    /// </summary>
+    public bool DgpuAsleepFromLastSample(TimeSpan maxAge)
+    {
+        var ticks = Interlocked.Read(ref _telemetryTicks);
+        if (ticks == 0 || Environment.TickCount64 - ticks > maxAge.TotalMilliseconds) return true;
+        return Volatile.Read(ref _telemetryGpuTemperature) <= 0;
+    }
+
+    private ModeRoute CurrentRoute()
+    {
+        var key = SafeRouteKey();
+        return key == null || ModeRouteStore == null ? ModeRoute.Undecided : ModeRoutes.Parse(SafeStoreGet(key));
+    }
+
+    private string? SafeRouteKey()
+    {
+        try { return ModeRouteKey?.Invoke(); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The mode route key could not be read", ex.Message);
+            return null;
+        }
+    }
+
+    private string? SafeStoreGet(string key)
+    {
+        try { return ModeRouteStore?.Get(key); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The saved mode route could not be read", ex.Message);
+            return null;
+        }
+    }
+
+    private void SaveRoute(string key, ModeRoute route)
+    {
+        try { ModeRouteStore?.Set(key, ModeRoutes.ToText(route)); }
+        catch (Exception ex) { AppLog.Warn("The mode route could not be saved", ex.Message); }
+    }
+
+    private static string Watts(double? watts) => watts.HasValue
+        ? watts.Value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " W"
+        : "unknown";
+
+    /// <summary>
+    /// Sends the NitroSense OPMODE frame for <paramref name="mode"/> (one frame, no retry), then whichever route this
+    /// model and BIOS were measured to need. The firmware mode cannot be read, so success means "the frame was sent".
+    /// The pipe request and the Windows power mode are best effort and never change the answer.
+    /// </summary>
+    private async Task<bool> SetModeThroughKeyboardControllerAsync(OperatingMode mode)
     {
         if (!EneKb5130Protocol.TryBuildOperatingModeFrame(mode, out _))
         {
@@ -567,6 +685,42 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         {
             AppLog.Warn("OPMODE frame not sent", $"{mode}: no writable ENE keyboard controller was found.");
             return false;
+        }
+
+        // One mode write at a time: a discovery takes seconds, and a second write in the middle of it would make the
+        // measurement meaningless.
+        await _modeGate.WaitAsync().ConfigureAwait(false);
+        Volatile.Write(ref _modeWriting, 1);
+        try
+        {
+            return await WriteModeAsync(mode, writer).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _lastModeWriteTicks, DateTime.UtcNow.Ticks);
+            Volatile.Write(ref _modeWriting, 0);
+            _modeGate.Release();
+        }
+    }
+
+    private async Task<bool> WriteModeAsync(OperatingMode mode, IHidOperatingModeWriter writer)
+    {
+        var key = SafeRouteKey();
+        var route = key == null || ModeRouteStore == null ? ModeRoute.Undecided : ModeRoutes.Parse(SafeStoreGet(key));
+
+        // The "before" reading has to come before the frame, so it is only taken when a discovery will actually run.
+        double? before = null;
+        string? skipped = null;
+        bool discover = key != null && route == ModeRoute.Undecided && ModeRouteStore != null
+            && PipeModeWriter != null && GpuPowerLimitWatts != null && mode is (OperatingMode.Turbo or OperatingMode.Extreme);
+        if (discover)
+        {
+            (before, skipped) = await ReadDiscoveryBaselineAsync().ConfigureAwait(false);
+            if (before == null)
+            {
+                discover = false;
+                AppLog.Info("Mode route discovery skipped", $"{mode}: {skipped}; the mode goes out as OPMODE frame + Acer pipe.");
+            }
         }
 
         bool sent;
@@ -589,12 +743,224 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         Volatile.Write(ref _lastKeyboardMode, (int)mode);
 
+        try
+        {
+            if (discover)
+            {
+                await DiscoverRouteAsync(key!, mode, before!.Value).ConfigureAwait(false);
+                PendingPowerLimitReport = Task.CompletedTask;
+                return true;
+            }
+
+            await SendPipeAsync(mode).ConfigureAwait(false);
+            if (route == ModeRoute.FramePipeWindows) WriteWindowsOverlay(mode);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The mode route step failed", $"{mode}: {ex.Message}");
+        }
+
         // The frame is out; the power-limit line is written later on the pool and the caller never waits for NVML.
-        PendingPowerLimitReport = Task.Run(() => ReportPowerLimitAsync(mode));
+        var proven = route is ModeRoute.FramePipe or ModeRoute.FramePipeWindows;
+        PendingPowerLimitReport = Task.Run(() => ReportPowerLimitAsync(mode, proven));
         return true;
     }
 
-    private async Task ReportPowerLimitAsync(OperatingMode mode)
+    private async Task<bool> SendPipeAsync(OperatingMode mode)
+    {
+        if (PipeModeWriter == null) return false;
+        try { return await PipeModeWriter(mode).ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The Acer pipe mode request failed", $"{mode}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Writes the Windows power mode that matches <paramref name="mode"/> for a model whose route needs it.</summary>
+    private void WriteWindowsOverlay(OperatingMode mode)
+    {
+        if (WindowsPowerMode == null) return;
+        var target = WindowsPowerModeMapping.For(mode);
+        try
+        {
+            if (WindowsPowerMode.Read() == target) return;
+            if (!WindowsPowerMode.Write(target))
+                AppLog.Warn("Windows power mode not changed", $"{mode}: asked for {target} as part of the proven mode route.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Windows power mode not changed", $"{mode}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The limit before the frame, or the reason there is none: on battery, the dGPU asleep or unknown, no reading, or a
+    /// limit too high to see a rise. NVML is asked only when the first three checks pass, so it never wakes a sleeping GPU.
+    /// </summary>
+    private async Task<(double? Before, string? Reason)> ReadDiscoveryBaselineAsync()
+    {
+        var gate = await DiscoveryAllowedAsync().ConfigureAwait(false);
+        if (gate != null) return (null, gate);
+
+        var before = await Task.Run(ReadPowerLimit).ConfigureAwait(false);
+        if (before == null) return (null, "the GPU power limit could not be read");
+        if (before.Value > RouteDiscoveryCeilingWatts)
+            return (null, $"the GPU power limit is already {Watts(before)}, too high to see a rise");
+        return (before, null);
+    }
+
+    /// <summary>Null when the machine is on the charger with an awake dGPU; otherwise the reason it is not.</summary>
+    private async Task<string?> DiscoveryAllowedAsync()
+    {
+        if (OnBattery == null || OnBattery() != false) return "not known to be on the charger";
+        if (DgpuAsleep == null) return "the dGPU state is not known";
+        try
+        {
+            if (await DgpuAsleep().ConfigureAwait(false)) return "the dGPU is asleep";
+        }
+        catch (Exception ex)
+        {
+            return $"the dGPU state could not be read ({ex.Message})";
+        }
+
+        return null;
+    }
+
+    /// <summary>The wait between the two readings that must both show the rise (or both not show it).</summary>
+    public TimeSpan RouteConfirmDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    private enum Verdict { Raised, NotRaised, Inconclusive }
+
+    /// <summary>
+    /// The one discovery: route 1, and when it did not raise the limit, route 2. At most two routes, no loop. The frame is
+    /// already out. Every step is logged with the limit before and after. A route counts only when two readings about a
+    /// second apart agree. Nothing is saved unless the answer is certain: "none" needs both routes really applied and
+    /// both measured as not raising the limit; anything else (the pipe refused, the overlay refused, the charger
+    /// pulled, readings that disagree) is inconclusive, saves nothing, and the next Turbo write tries again.
+    /// </summary>
+    private async Task DiscoverRouteAsync(string key, OperatingMode mode, double before)
+    {
+        AppLog.Info("Mode route discovery started", $"{key}: mode {mode}, GPU power limit before: {Watts(before)}{GpuUsageNote()}");
+
+        // Route 1: the frame (already sent) plus the Acer pipe.
+        var pipeOk = await SendPipeAsync(mode).ConfigureAwait(false);
+        var m1 = await MeasureAsync(before).ConfigureAwait(false);
+        AppLog.Info("Mode route step", $"route 1 (OPMODE frame + Acer pipe 0x15, pipe {(pipeOk ? "applied" : "not applied")}): {Watts(before)} -> {Watts(m1.Watts)}{(m1.Reason == null ? "" : $" ({m1.Reason})")}{GpuUsageNote()}");
+        if (m1.Verdict == Verdict.Inconclusive) { Inconclusive(m1.Reason); return; }
+        RememberLimit(m1.Watts);
+
+        if (m1.Verdict == Verdict.Raised)
+        {
+            SaveRoute(key, ModeRoute.FramePipe);
+            AppLog.Info("Mode route proven", $"{key}: OPMODE frame + Acer pipe raised the GPU power limit {Watts(before)} -> {Watts(m1.Watts)}");
+            return;
+        }
+
+        // Route 1 measured as not raising it, but "none" is only an answer when it was really applied.
+        if (!pipeOk) { Inconclusive("the Acer pipe request was not applied, so route 1 was not really tried"); return; }
+        if (WindowsPowerMode == null) { Inconclusive("the Windows power mode is not available, so route 2 cannot be tried"); return; }
+
+        // Route 2: add the Windows power mode that matches the mode. Whatever happens, it is put back unless proven.
+        var previous = WindowsPowerMode.Read();
+        var target = WindowsPowerModeMapping.For(mode);
+        bool wrote = false;
+        bool proven = false;
+        try
+        {
+            try { wrote = WindowsPowerMode.Write(target); }
+            catch (Exception ex) { AppLog.Warn("Windows power mode not changed", ex.Message); }
+
+            if (!wrote) { Inconclusive($"Windows refused the power mode {target}, so route 2 was not really tried"); return; }
+
+            var m2 = await MeasureAsync(before).ConfigureAwait(false);
+            AppLog.Info("Mode route step", $"route 2 (route 1 + Windows power mode {target}, was {previous?.ToString() ?? "unreadable"}): {Watts(before)} -> {Watts(m2.Watts)}{(m2.Reason == null ? "" : $" ({m2.Reason})")}{GpuUsageNote()}");
+
+            if (m2.Verdict == Verdict.Raised)
+            {
+                proven = true;
+                RememberLimit(m2.Watts);
+                SaveRoute(key, ModeRoute.FramePipeWindows);
+                AppLog.Info("Mode route proven", $"{key}: OPMODE frame + Acer pipe + Windows power mode {target} raised the GPU power limit {Watts(before)} -> {Watts(m2.Watts)}");
+                return;
+            }
+
+            if (m2.Verdict == Verdict.Inconclusive) { Inconclusive(m2.Reason); return; }
+
+            RememberLimit(m2.Watts);
+            SaveRoute(key, ModeRoute.NoneRaised);
+            AppLog.Warn("No route raised the GPU limit", $"{key}: {Watts(before)} -> {Watts(m1.Watts)} (route 1), {Watts(m2.Watts)} (route 2). The Windows power mode is put back; the mode keeps going out as OPMODE frame + Acer pipe and discovery is not repeated (--cli retry-mode-route clears this).");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Mode route discovery failed", ex.Message);
+        }
+        finally
+        {
+            if (wrote && !proven) RestoreWindowsPowerMode(previous, target);
+        }
+    }
+
+    private void RestoreWindowsPowerMode(WindowsPowerSlider? previous, WindowsPowerSlider target)
+    {
+        if (WindowsPowerMode == null) return;
+        var back = previous ?? WindowsPowerSlider.Balanced;
+        if (previous == null)
+            AppLog.Warn("Windows power mode was unreadable before the discovery", "it is put back to Balanced");
+        if (back == target) return;
+        try
+        {
+            if (!WindowsPowerMode.Write(back))
+                AppLog.Warn("Windows power mode not restored", $"it should be {back} again and is still {target}.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Windows power mode not restored", ex.Message);
+        }
+    }
+
+    private static void Inconclusive(string? reason) =>
+        AppLog.Info("Mode route discovery inconclusive", $"{reason ?? "no reading"}; nothing was saved, the next Turbo write tries again.");
+
+    /// <summary>
+    /// Waits for the firmware, then reads the limit twice about a second apart, re-checking the charger and the dGPU
+    /// before each read. Raised only when both readings are at least <see cref="RouteRaiseWatts"/> above
+    /// <paramref name="before"/>; not raised only when both are below; anything else is inconclusive.
+    /// </summary>
+    private async Task<(Verdict Verdict, double? Watts, string? Reason)> MeasureAsync(double before)
+    {
+        if (RouteDiscoverySettleDelay > TimeSpan.Zero) await Task.Delay(RouteDiscoverySettleDelay).ConfigureAwait(false);
+        var first = await ReadOnceAsync().ConfigureAwait(false);
+        if (first.Watts == null) return (Verdict.Inconclusive, null, first.Reason);
+
+        if (RouteConfirmDelay > TimeSpan.Zero) await Task.Delay(RouteConfirmDelay).ConfigureAwait(false);
+        var second = await ReadOnceAsync().ConfigureAwait(false);
+        if (second.Watts == null) return (Verdict.Inconclusive, first.Watts, second.Reason);
+
+        bool a = first.Watts.Value >= before + RouteRaiseWatts;
+        bool b = second.Watts.Value >= before + RouteRaiseWatts;
+        if (a && b) return (Verdict.Raised, second.Watts, null);
+        if (!a && !b) return (Verdict.NotRaised, second.Watts, null);
+        return (Verdict.Inconclusive, second.Watts, $"the two readings disagree ({Watts(first.Watts)}, {Watts(second.Watts)})");
+    }
+
+    private async Task<(double? Watts, string? Reason)> ReadOnceAsync()
+    {
+        var gate = await DiscoveryAllowedAsync().ConfigureAwait(false);
+        if (gate != null) return (null, gate);
+        var watts = await Task.Run(ReadPowerLimit).ConfigureAwait(false);
+        return watts == null ? (null, "the GPU power limit could not be read") : (watts, null);
+    }
+
+    /// <summary>The GPU usage from the newest telemetry sample (no NVML call), for the log; empty when there is none.</summary>
+    private string GpuUsageNote()
+    {
+        var ticks = Interlocked.Read(ref _telemetryTicks);
+        if (ticks == 0 || Environment.TickCount64 - ticks > 20000) return "";
+        return $"; GPU usage {Volatile.Read(ref _telemetryGpuUsage).ToString("0", System.Globalization.CultureInfo.InvariantCulture)}% (last telemetry)";
+    }
+
+    private async Task ReportPowerLimitAsync(OperatingMode mode, bool routeProven)
     {
         try
         {
@@ -611,14 +977,16 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 else
                 {
                     var watts = ReadPowerLimit();
+                    if (watts.HasValue) RememberLimit(watts);
                     after = watts.HasValue
                         ? $"{watts.Value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} W"
                         : "unknown";
                 }
             }
 
-            AppLog.Info("OPMODE frame sent",
-                $"mode {mode}, GPU power limit after: {after} (sent, not confirmed by the firmware)");
+            AppLog.Info("OPMODE frame sent", routeProven
+                ? $"mode {mode}, GPU power limit after: {after} (route proven on this model)"
+                : $"mode {mode}, GPU power limit after: {after} (sent, not confirmed by the firmware)");
         }
         catch (Exception ex)
         {
@@ -1135,6 +1503,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     {
         if (_disposed) return;
         _disposed = true;
+        try { ModeObserver?.Dispose(); } catch (Exception ex) { AppLog.Warn("The mode observer could not be stopped", ex.Message); }
         _wmi?.Dispose();
         _agent.Dispose();
     }
