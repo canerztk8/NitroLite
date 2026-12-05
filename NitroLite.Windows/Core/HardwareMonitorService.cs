@@ -53,6 +53,39 @@ public class HardwareMonitorService : IDisposable
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int NvmlDeviceGetPowerUsage(IntPtr device, out uint powerMilliwatts);
 
+    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetEnforcedPowerLimit")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int NvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint limitMilliwatts);
+
+    /// <summary>
+    /// The discrete GPU's enforced power limit in watts, read in its own short NVML session (NVML counts init calls, so
+    /// this does not disturb the monitor's session). Null when NVML or the GPU does not answer. It exists for one log
+    /// line after an operating-mode change; it is a read only and never decides anything. Not called from tests.
+    /// </summary>
+    public static double? TryReadGpuPowerLimitWatts()
+    {
+        bool initialized = false;
+        try
+        {
+            if (NvmlInit() != 0) return null;
+            initialized = true;
+            if (NvmlDeviceGetHandleByIndex(0, out var device) != 0) return null;
+            if (NvmlDeviceGetEnforcedPowerLimit(device, out uint milliwatts) != 0 || milliwatts == 0) return null;
+            return Math.Round(milliwatts / 1000.0, 1);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (initialized)
+            {
+                try { _ = NvmlShutdown(); } catch { }
+            }
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct NvmlUtilization
     {

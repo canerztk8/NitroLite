@@ -116,6 +116,16 @@ public sealed record ModelProfile
     public string? WmiRouteBiosVersion { get; init; }
 
     /// <summary>
+    /// True when this model's operating mode is carried by the keyboard controller (the NitroSense "OPMODE" HID frame)
+    /// because the firmware ignores <c>SetGamingMiscSetting(0x0B)</c>. Shipped-only: it comes from the embedded
+    /// <c>profile-flags.json</c>, never from the downloaded table, and is limited to <see cref="OperatingModeBiosVersion"/>.
+    /// </summary>
+    public bool OperatingModeViaKeyboardController { get; init; }
+
+    /// <summary>The one BIOS the <see cref="OperatingModeViaKeyboardController"/> route was reverse engineered on.</summary>
+    public string? OperatingModeBiosVersion { get; init; }
+
+    /// <summary>
     /// True when this model's firmware drives the operating mode through EC MMIO rather than through
     /// <c>SetGamingMiscSetting(0x0B)</c>. Writing the WMI selector on such a machine is accepted and then ignored, so
     /// the mode write reports not-supported instead of claiming a change that never happened. The Windows power plan

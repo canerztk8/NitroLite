@@ -316,7 +316,20 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             }
         }
 
-        if (UseAcerNativeProfiles?.Invoke() == true)
+        if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
+        {
+            // The firmware ignores the mode command here, so the keyboard controller is the only mode path. It is offered
+            // while a writable controller is there, and the modes are the five that have a frame.
+            capabilities = capabilities with
+            {
+                UsesWindowsPowerMode = false,
+                OperatingModeControl = FindModeWriter() != null,
+                OperatingModeFromLastWrite = true,
+                SupportedOperatingModes = EneKb5130Protocol.OperatingModes,
+                SupportedModeMask = null
+            };
+        }
+        else if (UseAcerNativeProfiles?.Invoke() == true)
         {
             var current = await ReadNativeModeAsync(backend).ConfigureAwait(false);
             capabilities = capabilities with
@@ -405,6 +418,13 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     public async Task<OperatingMode?> GetOperatingModeAsync()
     {
+        // Not a firmware read: this controller cannot be asked. The last frame sent in this process is all there is.
+        if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
+        {
+            var last = Volatile.Read(ref _lastKeyboardMode);
+            return last < 0 ? null : (OperatingMode)last;
+        }
+
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true) return await ReadNativeModeAsync(backend).ConfigureAwait(false);
         if (UseWindowsModes) return WindowsPowerModeMapping.ToMode(WindowsPowerMode!.Read(), _lastWindowsMode);
@@ -416,6 +436,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     // can report that state even when the setter reports a refusal (issue 17).
     public async Task<bool> SetCommandModeAsync(OperatingMode mode)
     {
+        if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
+            return await SetOperatingModeAsync(mode).ConfigureAwait(false);
+
         var direct = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false);
         if (direct == null || UseWindowsModes || UseAcerNativeProfiles?.Invoke() == true)
             return await SetOperatingModeAsync(mode).ConfigureAwait(false);
@@ -427,6 +450,11 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     public async Task<bool> SetOperatingModeAsync(OperatingMode mode)
     {
+        // Decided before any backend is resolved: on this model nothing but the keyboard controller is asked for the mode
+        // (no WMI 0x0B, no Acer agent, no Windows power mode), and no helper has to be started for it.
+        if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
+            return SetModeThroughKeyboardController(mode);
+
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true)
         {
@@ -453,6 +481,143 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (UseWindowsModes) return SetWindowsPowerMode(mode);
 
         return await backend.SetOperatingModeAsync(mode).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// True when the matched profile (and BIOS) sends the operating mode through the keyboard controller. From the
+    /// profile, never from a model name in code. Waits once for the machine identity, like the other mode routes.
+    /// </summary>
+    public Func<bool>? OperatingModeViaKeyboardController { get; init; }
+
+    /// <summary>
+    /// Reads the discrete GPU's enforced power limit in watts, or null when it cannot be read. Used only to write one log
+    /// line after a mode frame; never gates anything, and is never called before the frame or on the caller's thread. Null
+    /// in every test that does not set it.
+    /// </summary>
+    public Func<double?>? GpuPowerLimitWatts { get; set; }
+
+    /// <summary>True when the machine runs on battery. The power limit is then not read at all: NVML could wake a sleeping dGPU.</summary>
+    public Func<bool>? OnBattery { get; set; }
+
+    /// <summary>True when the dGPU should be taken as asleep (the monitor's own rule). The power limit is then not read.</summary>
+    public Func<Task<bool>>? DgpuAsleep { get; set; }
+
+    /// <summary>How long after the frame the power limit is read again. The firmware needs a moment to apply a mode.</summary>
+    public TimeSpan PowerLimitSettleDelay { get; init; } = TimeSpan.FromSeconds(1.5);
+
+    /// <summary>The log line about the last mode frame's power-limit change, so a test can wait for it.</summary>
+    public Task PendingPowerLimitReport { get; private set; } = Task.CompletedTask;
+
+    private int _lastKeyboardMode = -1;
+
+    private async Task<bool> ModeGoesThroughKeyboardControllerAsync()
+    {
+        if (OperatingModeViaKeyboardController == null) return false;
+        await WaitForModelProfileOnceAsync().ConfigureAwait(false);
+        return OperatingModeViaKeyboardController() == true;
+    }
+
+    /// <summary>The writable controller that also carries the mode frame, or null.</summary>
+    private IHidOperatingModeWriter? FindModeWriter()
+    {
+        try
+        {
+            // Only the ENE KB5130 has an operating-mode frame: a writer for any other protocol is never handed one.
+            return _hidLighting?.Invoke() is { CanWrite: true, Protocol: "ene-kb5130" } writer
+                ? writer as IHidOperatingModeWriter
+                : null;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The keyboard controller could not be probed for the operating mode", ex.Message);
+            return null;
+        }
+    }
+
+    private double? ReadPowerLimit()
+    {
+        try { return GpuPowerLimitWatts?.Invoke(); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The GPU power limit could not be read", ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Sends the one NitroSense OPMODE frame for <paramref name="mode"/>. At most one frame per request and no retry.
+    /// The firmware mode cannot be read, so success here means "sent", and the log says what the GPU power limit did.
+    /// </summary>
+    private bool SetModeThroughKeyboardController(OperatingMode mode)
+    {
+        if (!EneKb5130Protocol.TryBuildOperatingModeFrame(mode, out _))
+        {
+            AppLog.Warn("OPMODE frame not sent", $"{mode} has no operating-mode frame on this keyboard controller.");
+            return false;
+        }
+
+        var writer = FindModeWriter();
+        if (writer == null)
+        {
+            AppLog.Warn("OPMODE frame not sent", $"{mode}: no writable ENE keyboard controller was found.");
+            return false;
+        }
+
+        bool sent;
+        string? error;
+        try
+        {
+            sent = writer.TryWriteOperatingMode(mode, out error);
+        }
+        catch (Exception ex)
+        {
+            sent = false;
+            error = $"{ex.GetType().Name}: {ex.Message}";
+        }
+
+        if (!sent)
+        {
+            AppLog.Warn("OPMODE frame not sent", $"{mode}: {error ?? "the controller did not take the report"}");
+            return false;
+        }
+
+        Volatile.Write(ref _lastKeyboardMode, (int)mode);
+
+        // The frame is out; the power-limit line is written later on the pool and the caller never waits for NVML.
+        PendingPowerLimitReport = Task.Run(() => ReportPowerLimitAsync(mode));
+        return true;
+    }
+
+    private async Task ReportPowerLimitAsync(OperatingMode mode)
+    {
+        try
+        {
+            string after;
+            if (GpuPowerLimitWatts == null) after = "not readable";
+            else if (OnBattery?.Invoke() == true) after = "skipped: on battery";
+            else
+            {
+                if (PowerLimitSettleDelay > TimeSpan.Zero) await Task.Delay(PowerLimitSettleDelay).ConfigureAwait(false);
+
+                // Re-checked after the wait: the charger may have been pulled, and the dGPU is asked only if it is awake.
+                if (OnBattery?.Invoke() == true) after = "skipped: on battery";
+                else if (DgpuAsleep != null && await DgpuAsleep().ConfigureAwait(false)) after = "skipped: dGPU asleep";
+                else
+                {
+                    var watts = ReadPowerLimit();
+                    after = watts.HasValue
+                        ? $"{watts.Value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} W"
+                        : "unknown";
+                }
+            }
+
+            AppLog.Info("OPMODE frame sent",
+                $"mode {mode}, GPU power limit after: {after} (sent, not confirmed by the firmware)");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The GPU power limit report failed", ex.Message);
+        }
     }
 
     /// <summary>Writes the Windows power mode and confirms it by reading it back, like every other mode write.</summary>

@@ -2908,6 +2908,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>The card that was selected before the last change of <see cref="SelectedMode"/>; see ApplyModeAsync.</summary>
     private ModeChoice? _modeBeforeSelection;
 
+    /// <summary>
+    /// The mode the machine is known to be in on the keyboard-controller route, where the firmware cannot be read: the last
+    /// frame this process sent. Null means unknown, and then no card is active.
+    /// </summary>
+    private OperatingMode? _knownMode;
+
     /// <summary>Paints the accent on exactly one card. Called whenever the selection moves, including from a game.</summary>
     private void SyncModeSelection()
     {
@@ -8791,7 +8797,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             if (mode is OperatingMode current)
+            {
+                _knownMode = current;
                 SelectedMode = CardForRunningMode(current) ?? SelectedMode;
+            }
 
             if (fanMode is FanMode fan)
                 SelectedFanMode = FanModes.FirstOrDefault(f => f.Mode == fan) ?? SelectedFanMode;
@@ -9105,10 +9114,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             bool ok = await _hardware.SetOperatingModeAsync(target).ConfigureAwait(true);
             if (ok && remember) _settings.LastOperatingMode = target;
             return ok;
-        }, Labels.OperatingMode).ConfigureAwait(true);
+        }, Labels.OperatingMode,
+            // On the keyboard-controller route the firmware mode cannot be read, so the success line says "sent".
+            _capabilities.OperatingModeFromLastWrite ? Labels.ModeSentUnverified : null).ConfigureAwait(true);
 
         // A mode the user set wins over a kept crash record's old one.
         if (applied) ForgetKeptRecoveryPart(mode: true);
+        if (applied && _capabilities.OperatingModeFromLastWrite) _knownMode = target;
 
         if (!applied) await ShowObservedModeAsync().ConfigureAwait(true);
     }
@@ -9123,7 +9135,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            if (await _hardware.GetOperatingModeAsync().ConfigureAwait(true) is not OperatingMode observed) return;
+            if (await _hardware.GetOperatingModeAsync().ConfigureAwait(true) is not OperatingMode observed)
+            {
+                // Keyboard-controller route with nothing sent yet: the mode is unknown, so a refused click must not leave
+                // its card marked as the active one.
+                if (_capabilities.OperatingModeFromLastWrite && SelectedMode != null) SyncControls(() => SelectedMode = null);
+                return;
+            }
+
             if (observed == SelectedMode?.Mode) return;
 
             var observedCard = CardForRunningMode(observed);
@@ -10478,6 +10497,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Re-checked after the read: anything that wrote or started meanwhile owns the answer.
             if (_disposed || !ReferenceEquals(before, SelectedMode) || _writeGate.CurrentCount == 0) return;
             if (GameActive || _gameProfiles?.ActiveProfile != null) return;
+            _knownMode = observed;
             if (observed == SelectedMode?.Mode) return;
 
             var card = CardForRunningMode(observed);
@@ -10618,21 +10638,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             if (!IsModeSupported(chosen)) return;
 
-            if (await hardware.GetOperatingModeAsync().ConfigureAwait(true) is not OperatingMode observed) return;
+            // On the keyboard-controller route the firmware mode cannot be read and nothing has been sent yet at start-up,
+            // so a null answer means "unknown", not "cannot be restored": the chosen mode is sent, once per session (the
+            // session-once rule above already ran). Everywhere else a null read still stops the restore.
+            OperatingMode? observed = await hardware.GetOperatingModeAsync().ConfigureAwait(true);
+            if (observed == null && !_capabilities.OperatingModeFromLastWrite) return;
             if (observed == chosen || _disposed) return;
+            string observedText = observed?.ToString() ?? "unknown";
 
             // An adapter state that is not known is not "on the charger": no high-power mode is written on a guess.
             if (!IsModeAllowed(chosen) || (OnAcPower == null && ModePolicy.IsHighPowerMode(chosen)))
             {
                 AppLog.Info("The chosen operating mode was not restored at startup: the battery rule forbids it",
-                    $"{chosen} · firmware started in {observed} · adapter={OnAcPower?.ToString() ?? "-"} · battery={BatteryPercent?.ToString(CultureInfo.InvariantCulture) ?? "-"}%");
+                    $"{chosen} · firmware started in {observedText} · adapter={OnAcPower?.ToString() ?? "-"} · battery={BatteryPercent?.ToString(CultureInfo.InvariantCulture) ?? "-"}%");
                 return;
             }
 
             if (_nitroSenseAppProbe())
             {
                 AppLog.Info("The chosen operating mode was not restored at startup: NitroSense is running",
-                    $"{chosen} · firmware started in {observed}");
+                    $"{chosen} · firmware started in {observedText}");
                 return;
             }
 
@@ -10646,13 +10671,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             if (ok)
             {
-                AppLog.Info("The chosen operating mode was restored at startup", $"{chosen} (firmware started in {observed})");
+                _knownMode = chosen;
+                AppLog.Info("The chosen operating mode was restored at startup", $"{chosen} (firmware started in {observedText})");
                 var card = CardForRunningMode(chosen);
                 if (card != null) SyncControls(() => SelectedMode = card);
             }
             else
             {
-                AppLog.Warn("The chosen operating mode could not be restored at startup", $"{chosen} (firmware started in {observed})");
+                AppLog.Warn("The chosen operating mode could not be restored at startup", $"{chosen} (firmware started in {observedText})");
             }
         }
         catch (Exception ex)
@@ -11009,7 +11035,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// returned as well, because a caller that has state to update — the pending MUX mode, for one — must not do it
     /// for a write that never landed.
     /// </summary>
-    private async Task<bool> RunWriteAsync(Func<Task<bool>> write, string what)
+    private async Task<bool> RunWriteAsync(Func<Task<bool>> write, string what, string? successStatus = null)
     {
         // A copy in a second user session leaves the hardware to the first one (HardwareWritesAllowed).
         if (WritesRefusedForSecondSession()) return false;
@@ -11018,7 +11044,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             bool ok = await write().ConfigureAwait(true);
-            Status = ok ? $"{Labels.Applied}: {what}" : $"{Labels.WriteFailed}: {what}";
+            Status = ok ? successStatus ?? $"{Labels.Applied}: {what}" : $"{Labels.WriteFailed}: {what}";
 
             // A refusal for lack of permission is what the Linux card explains; it used to wait for a rescan to appear.
             if (!ok) RefreshPermissionHint();
@@ -11222,7 +11248,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // write guard on: assigning it outside the guard wrote the mode to the embedded controller every time the
         // list was rebuilt, and on the launch path the first card in the list (Quiet) was written before the read
         // that knows the real mode had even answered. A real choice comes from the card's own click.
-        SyncControls(() => SelectedMode = Modes.FirstOrDefault(m => m.Mode == previous) ?? Modes.FirstOrDefault());
+        //
+        // Keyboard-controller route (OperatingModeFromLastWrite): the firmware mode cannot be read, so until a frame has
+        // been sent in this process no card is active. Falling back to the first card would badge Quiet as "active" and
+        // make a click on Quiet look like a no-op. The selection is whatever was already chosen or sent.
+        var wantedSelection = _capabilities.OperatingModeFromLastWrite ? _knownMode : previous;
+        var fallback = _capabilities.OperatingModeFromLastWrite ? null : Modes.FirstOrDefault();
+        SyncControls(() => SelectedMode = Modes.FirstOrDefault(m => m.Mode == wantedSelection) ?? fallback);
         SyncModeSelection();
 
         // The Game Profiles form offers the same modes. Its own selection is kept across a rescan.

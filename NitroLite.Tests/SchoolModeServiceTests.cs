@@ -807,4 +807,33 @@ public class SchoolModeServiceTests
         Assert.All(record.PowerSettings, saved => Assert.Equal(55u, saved.PreviousDc));
         Assert.Equal(SchoolModeService.PowerSettings.Count, record.PowerSettings.Count);
     }
+
+    [Fact]
+    public async Task DisableAsync_WithAnUnknownMode_SendsNoModeOnTheWayOut()
+    {
+        // The keyboard-controller route has no mode read-back: with nothing sent yet there is no "before" to put back, and
+        // guessing Balanced would send a mode nobody chose.
+        var h = new Harness().WithPreviousValues();
+        h.Service.CurrentOperatingModeUnknown = () => true;
+
+        await h.Service.EnableAsync();
+        Assert.Equal(new[] { OperatingMode.Eco }, h.Agent.Attempts);
+        Assert.True(h.ReadBackup()!.ModeUnknown);
+
+        var outcome = await h.Service.DisableAsync();
+
+        Assert.Equal(new[] { OperatingMode.Eco }, h.Agent.Attempts);
+        Assert.DoesNotContain(Loc.T("Çalışma modu"), outcome.Failed);
+    }
+
+    [Fact]
+    public async Task DisableAsync_WithAKnownMode_StillPutsItBack()
+    {
+        var h = new Harness().WithPreviousValues();
+
+        await h.Service.EnableAsync();
+        await h.Service.DisableAsync();
+
+        Assert.Equal(new[] { OperatingMode.Eco, OperatingMode.Extreme }, h.Agent.Attempts);
+    }
 }

@@ -303,6 +303,11 @@ public sealed class ShellLabels
     /// POST, and it is what made a staged switch look like one that had already happened.
     /// </summary>
     public string GpuModeStaged => Loc.T("GPU modu kaydedildi; yeniden başlatınca etkin olur.");
+    /// <summary>
+    /// The status line after an operating-mode frame sent to the keyboard controller. The firmware cannot be asked which
+    /// mode it is in on that route, so "Uygulandı" would claim a result nobody has seen.
+    /// </summary>
+    public string ModeSentUnverified => Loc.T("Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)");
     public string DesktopRestoreDone => Loc.T("Masaüstü ayarları yeniden uygulandı.");
     public string DesktopRestoreFailed => Loc.T("Masaüstü ayarları hâlâ uygulanamıyor.");
     public string TrayRetryDesktop => Loc.T("Masaüstü ayarlarını yeniden dene");

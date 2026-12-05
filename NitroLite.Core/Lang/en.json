@@ -662,6 +662,7 @@
   "Uyarı (Sürücü Kontrolü Gerekli)": "Warning (Drive Check Needed)",
   "Uygula": "Apply",
   "Uygulandı": "Applied",
+  "Gönderildi: İşletim modu (bu modelde firmware doğrulayamıyor)": "Sent: Operating mode (the firmware cannot confirm it on this model)",
   "Uygulandı (yalnızca adaptör): okul modu açıkken pildeki CPU Boost değeri değiştirilmez.": "Applied (adapter only): the battery CPU Boost value is not changed while school mode is on.",
   "Uyku süresi": "Sleep timeout",
   "VRAM": "VRAM",
