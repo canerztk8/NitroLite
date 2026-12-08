@@ -261,7 +261,7 @@ public class LanguageRestartAndSupportTests
             "kurtardıysa bir kahve güzel bir teşekkür olur; bir yıldız ya da hata bildirimi de en az onun kadar değerli."
         };
 
-        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru" })
+        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru", "zh" })
         {
             var catalogue = Loc.LoadCatalog(code);
             Assert.NotEmpty(catalogue);
@@ -292,7 +292,7 @@ public class LanguageRestartAndSupportTests
             "Yeniden başlatma için çalıştırılabilir dosya bulunamadı"
         };
 
-        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru" })
+        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru", "zh" })
         {
             var catalogue = Loc.LoadCatalog(code);
             foreach (var key in keys)
@@ -312,7 +312,7 @@ public class LanguageRestartAndSupportTests
             "Ko-fi'de destekle"
         };
 
-        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru" })
+        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru", "zh" })
         {
             var catalogue = Loc.LoadCatalog(code);
             foreach (var key in retired)

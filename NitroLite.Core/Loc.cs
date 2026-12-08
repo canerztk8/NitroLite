@@ -39,7 +39,8 @@ public static class Loc
         new LocLanguage("ru", "Русский", "ru-RU"),
         new LocLanguage("pt", "Português", "pt-BR"),
         new LocLanguage("hi", "हिन्दी", "hi-IN"),
-        new LocLanguage("id", "Bahasa Indonesia", "id-ID")
+        new LocLanguage("id", "Bahasa Indonesia", "id-ID"),
+        new LocLanguage("zh", "简体中文", "zh-CN")
     };
 
     private static readonly object Gate = new();
@@ -56,7 +57,10 @@ public static class Loc
     public static bool IsSupported(string? code) =>
         !string.IsNullOrWhiteSpace(code) && Languages.Any(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The supported language matching the Windows display language, or English.</summary>
+    /// <summary>
+    /// The supported language matching the Windows display language, or English. The match is on the two-letter
+    /// code, so every Chinese display language (zh-CN, zh-TW, zh-HK) starts in the Simplified Chinese catalogue.
+    /// </summary>
     public static string DetectSystemLanguage(CultureInfo? uiCulture = null)
     {
         var two = (uiCulture ?? CultureInfo.CurrentUICulture).TwoLetterISOLanguageName;

@@ -16,9 +16,10 @@ License 1.1, which travels with the package:
 | Space Grotesk | [floriankarsten/space-grotesk](https://github.com/floriankarsten/space-grotesk) |
 | Chakra Petch | [m4rc1e/Chakra-Petch](https://github.com/m4rc1e/Chakra-Petch) |
 
-Each was subset to the character ranges the eight catalogues can put on screen, and each was instanced at three
-weights because Avalonia 11 exposes no variation axis. None of the eight carries a Reserved Font Name, so the subset
-keeps the family name. The per-face copyright line and the exact change made are in `third-party/<face>/NOTICE.md`,
+Each was subset to the character ranges the eight languages written in Latin, Cyrillic or Devanagari can put on
+screen, and each was instanced at three weights because Avalonia 11 exposes no variation axis. None of the eight
+carries a Reserved Font Name, so the subset keeps the family name. The per-face copyright line and the exact change
+made are in `third-party/<face>/NOTICE.md`,
 and the combined notice is in `THIRD-PARTY-NOTICES.md`.
 
 The package also contains [WinMemoryCleaner](https://github.com/IgorMundstein/WinMemoryCleaner) 3.0.8, which is

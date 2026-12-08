@@ -10,7 +10,7 @@ namespace NitroLite.Tests;
 /// </summary>
 public class FanCurvePresetsTests
 {
-    private static readonly string[] TranslatedLanguages = { "en", "de", "es", "ru", "pt", "hi", "id" };
+    private static readonly string[] TranslatedLanguages = { "en", "de", "es", "ru", "pt", "hi", "id", "zh" };
 
     [Fact]
     public void ThereIsAtLeastOnePresetAndTheIdsAreUnique()

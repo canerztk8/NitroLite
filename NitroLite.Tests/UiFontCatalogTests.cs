@@ -8,12 +8,12 @@ using Xunit;
 namespace NitroLite.Tests;
 
 /// <summary>
-/// The typeface picker: eleven faces, every one of them able to draw all eight UI languages.
+/// The typeface picker: thirteen faces, every one of them able to draw all nine UI languages.
 /// </summary>
 /// <remarks>
-/// The risk this guards is not cosmetic. A face that carries only Latin leaves a Hindi user with empty boxes, and a
-/// face that is not installed leaves the window in whatever the platform falls back to. Both are checked here rather
-/// than by opening the app in eight languages.
+/// The risk this guards is not cosmetic. A face that carries only Latin leaves a Hindi or a Chinese user with empty
+/// boxes, and a face that is not installed leaves the window in whatever the platform falls back to. Both are checked
+/// here rather than by opening the app in nine languages.
 /// </remarks>
 public class UiFontCatalogTests
 {
@@ -114,6 +114,8 @@ public class UiFontCatalogTests
         Assert.Contains("Quicksand", family.FamilyNames);
         Assert.Contains("Nirmala UI", family.FamilyNames);
         Assert.Contains("Noto Sans Devanagari", family.FamilyNames);
+        Assert.Contains("Microsoft YaHei", family.FamilyNames);
+        Assert.Contains("Noto Sans CJK SC", family.FamilyNames);
         Assert.Contains("sans-serif", family.FamilyNames);
     }
 
@@ -129,6 +131,48 @@ public class UiFontCatalogTests
                 face.Stack.Contains("sans-serif", System.StringComparison.Ordinal)
                 || face.Stack.Contains("serif", System.StringComparison.Ordinal),
                 $"{face.DisplayName} has no generic family: {face.Stack}");
+        }
+    }
+
+    [Fact]
+    public void EveryFaceCarriesACJKFallback()
+    {
+        // Simplified Chinese has no glyphs in any Latin or Devanagari face, so every stack has to name a CJK face that
+        // ships with Windows and one that does not, in case the first is missing on a stripped-down install. The
+        // families are compared whole, because "Microsoft YaHei" is also the start of "Microsoft YaHei UI".
+        foreach (var face in UiFontCatalog.All)
+        {
+            var families = face.Stack.Split(',').Select(f => f.Trim()).ToArray();
+            Assert.Contains("Microsoft YaHei", families);
+            Assert.Contains("Noto Sans CJK SC", families);
+        }
+    }
+
+    [Fact]
+    public void EveryMonospaceStackCarriesTheCJKFallback()
+    {
+        // The recorded figures are drawn in the mono stacks of the window styles and of the OSD, and translated words
+        // share those lines: the OSD's memory and fan line, the battery's power flow, the "now" label under a chart.
+        // These stacks are written out in the markup rather than taken from the catalogue, so they are read as text.
+        string[] files =
+        {
+            Path.Combine(RepoRoot(), "NitroLite.Desktop", "App.axaml"),
+            Path.Combine(RepoRoot(), "NitroLite.Desktop", "Views", "OsdOverlayWindow.axaml")
+        };
+
+        foreach (var file in files)
+        {
+            var stacks = System.Text.RegularExpressions.Regex.Matches(
+                File.ReadAllText(file), "Cascadia Mono[^\"]*");
+            Assert.NotEmpty(stacks);
+
+            foreach (System.Text.RegularExpressions.Match stack in stacks)
+            {
+                var families = stack.Value.Split(',').Select(f => f.Trim()).ToArray();
+                Assert.Contains("Microsoft YaHei", families);
+                Assert.Contains("Noto Sans CJK SC", families);
+                Assert.Equal("monospace", families[^1]);
+            }
         }
     }
 

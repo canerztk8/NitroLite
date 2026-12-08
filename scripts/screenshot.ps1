@@ -33,7 +33,7 @@
     cleanwhite, forest, neonstreet, highcontrast, vicesunset or cyberchrome.
 
 .PARAMETER Language
-    Language code: en, tr, de, es, ru, pt, hi, id.
+    Language code: en, tr, de, es, ru, pt, hi, id, zh.
 
 .PARAMETER Out
     Output folder. One image per page, named <language>-<theme>-<page>.<ext>. Captures left there by

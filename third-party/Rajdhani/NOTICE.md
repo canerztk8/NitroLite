@@ -16,9 +16,10 @@ that has installed nothing.
 ## What was changed
 
 The upstream files are already static, so no instance was generated. The glyphs were subset to the ranges the
-eight catalogue languages can put on screen — Latin, Latin Extended, Cyrillic, Devanagari, punctuation, currency,
-arrows, mathematical operators and geometric shapes — which is what keeps the download small. No outline was
-redrawn and no glyph was altered. The licence carries no Reserved Font Name, so the subset keeps the family name.
+eight languages written in Latin, Cyrillic or Devanagari can put on screen — Latin, Latin Extended, Cyrillic,
+Devanagari, punctuation, currency, arrows, mathematical operators and geometric shapes — which is what keeps the
+download small. No outline was redrawn and no glyph was altered. The licence carries no Reserved Font Name, so
+the subset keeps the family name.
 
 ## Why the two licences do not conflict
 

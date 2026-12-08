@@ -21,7 +21,7 @@ vendor: NitroLite
 homepage: https://github.com/canerztk8/NitroLite
 license: MIT
 
-# The program is self-contained except for what every desktop already has: ICU (culture-aware formatting in eight
+# The program is self-contained except for what every desktop already has: ICU (culture-aware formatting in nine
 # languages), fontconfig and the X11 client libraries the window draws through. Declared so a minimal install pulls
 # them in instead of failing at start-up; the container test in CI proves the list is complete.
 overrides:

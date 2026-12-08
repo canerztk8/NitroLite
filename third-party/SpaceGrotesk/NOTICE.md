@@ -18,9 +18,10 @@ window is drawn in the same face on Windows, on Linux and on a machine that has 
 The upstream file is a variable font. Avalonia 11 exposes no variation axis and would draw every weight at the
 file's default instance, so the three static instances the type scale uses were generated from it with
 `fontTools.varLib.instancer` at weights 400, 600 and 700. The glyphs were then subset to the ranges the eight
-catalogue languages can put on screen — Latin, Latin Extended, Cyrillic, Devanagari, punctuation, currency,
-arrows, mathematical operators and geometric shapes — which is what keeps the download small. No outline was
-redrawn and no glyph was altered. The licence carries no Reserved Font Name, so the subset keeps the family name.
+languages written in Latin, Cyrillic or Devanagari can put on screen — Latin, Latin Extended, Cyrillic,
+Devanagari, punctuation, currency, arrows, mathematical operators and geometric shapes — which is what keeps the
+download small. No outline was redrawn and no glyph was altered. The licence carries no Reserved Font Name, so
+the subset keeps the family name.
 
 ## Why the two licences do not conflict
 

@@ -177,7 +177,7 @@ Two families, a strict division of labour: **recorded figures** in Cascadia Mono
 
 Quicksand is a geometric sans with rounded terminals — warmer than a system dialog, and distinct enough that the window is recognisable at a glance. Three static weights travel with it: Regular for body text, SemiBold for titles and labels, Bold for the OSD. Static instances rather than the variable file, because Avalonia 11 exposes no variation axis and would draw every weight at the file's default instance.
 
-**Quicksand carries no Cyrillic and no Devanagari.** Turkish, German, Spanish, Portuguese, Indonesian and English are fully covered; Russian and Hindi fall through to `Nirmala UI, Noto Sans Devanagari, sans-serif` at the end of the stack, which is the face those two languages were drawn in before the bundled face existed. Nothing renders as empty boxes — those two languages simply keep the face they had. The settings page still offers five system faces as an escape hatch.
+**Quicksand carries no Cyrillic, no Devanagari and no CJK ideographs.** Turkish, German, Spanish, Portuguese, Indonesian and English are fully covered; Russian and Hindi fall through to `Nirmala UI, Noto Sans Devanagari` at the end of the stack, which is the face those two languages were drawn in before the bundled face existed, and Simplified Chinese to `Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, …`. Microsoft YaHei is named ahead of the other CJK faces so Chinese is drawn with its own glyph forms, not with the Japanese ones a system fallback may pick when the Windows display language is not Chinese. Nothing renders as empty boxes. The settings page still offers five system faces as an escape hatch.
 
 | Role | Size | Weight | Family | Use |
 |---|---|---|---|---|
