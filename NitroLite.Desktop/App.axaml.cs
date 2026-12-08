@@ -19,7 +19,7 @@ public partial class App : Application, IDisposable
     private INitroKeyListener? _nitroKey;
     private NitroKeyActivationGate? _nitroGate;
     private INitroSenseWatcher? _nitroSense;
-    private bool _exiting;
+    private AppLifecycle? _lifecycle;
 
     /// <summary>
     /// The single-instance guard the entry point acquired. Held here so a second launch can be turned into "show the
@@ -45,18 +45,6 @@ public partial class App : Application, IDisposable
     /// short enough that a press does not leave a worker running.
     /// </summary>
     private static readonly TimeSpan NitroSenseSuppressionWindow = TimeSpan.FromSeconds(4);
-
-    /// <summary>
-    /// How long a shutdown path waits for the fans to be handed back. Bounded because the alternative is a machine
-    /// that will not finish shutting down: the handback is worth a few seconds, not an indefinite wait.
-    /// </summary>
-    /// <remarks>
-    /// Strictly larger than the sum of the hand-back's own two bounds — the curve loop's step in flight and the write
-    /// gate — which are one second each. It used to equal the gate wait alone, so a contended gate consumed the whole
-    /// budget and the Auto write was never reached: the machine exited with the EC still holding a fixed speed, which
-    /// is the one failure these handlers exist to prevent.
-    /// </remarks>
-    private static readonly TimeSpan ShutdownHandbackTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>When each recent UI exception arrived, oldest first. Only entries inside the window are kept.</summary>
     private readonly Queue<DateTime> _recentUiExceptions = new();
@@ -93,7 +81,20 @@ public partial class App : Application, IDisposable
             // through a static, and half the shell — the tray menu, the window title, the OSD — is built once. The
             // shell restarts itself instead, and the replacement is started here rather than in the view model so the
             // view model stays free of process handling and a test can assert the request without spawning one.
-            _host.ViewModel.RestartRequest = () => RestartAsync(desktop);
+            //
+            // Every path that can end the process — the tray menu, that restart, a session ending, a crash, the
+            // process being torn down, and on Linux a termination signal — hands the fans back through the lifecycle.
+            // It is created before anything that can fail below it, so no start-up failure leaves the fans unowned.
+            var lifecycle = _lifecycle = new AppLifecycle(
+                _host.ViewModel.RestoreFansToAutoBlocking,
+                () => _host.ViewModel.CleanExitAsync(),
+                () => Dispatcher.UIThread.Post(() =>
+                {
+                    if (_window != null) _window.AllowClose = true;
+                    DisposeHost();
+                    desktop.Shutdown();
+                }));
+            _host.ViewModel.RestartRequest = () => lifecycle.RestartAsync(StartReplacement);
 
             // A copy started in a second user session (fast user switching) shares the fans and the EC with the copy in
             // the first session, which owns the machine-wide slot. This one shows the machine but does not write to it.
@@ -173,7 +174,7 @@ public partial class App : Application, IDisposable
             // the app sits in the tray. Only the clean exit below shuts it down.
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
-            _tray = new TrayIconHost(_host.ViewModel, ShowWindow, () => _ = ExitAsync(desktop));
+            _tray = new TrayIconHost(_host.ViewModel, ShowWindow, () => _ = _lifecycle?.ExitAsync());
 
             // Avalonia keeps the tray icons in an attached collection on the Application, not in a property of its
             // own, so the icon is registered through TrayIcon.SetIcons rather than added to a list here.
@@ -195,12 +196,6 @@ public partial class App : Application, IDisposable
             // The lifetime's own exit event, for a shutdown that never went through the tray menu or a session end.
             // DisposeHost is idempotent, so the paths that already disposed the host are not affected.
             desktop.Exit += (_, _) => DisposeHost();
-
-            // The two paths that never reach the clean exit: a crash, and a process that is being torn down. Both get
-            // a best-effort handback, because a machine left with a fixed fan speed is the one failure worth
-            // surviving a crash.
-            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
-            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
 
             // One bad control must not take the window down with it. The exception is logged and the app keeps
             // running; a run of them means something is throwing on every pass and the process gives up instead of
@@ -268,30 +263,23 @@ public partial class App : Application, IDisposable
         });
 
     /// <summary>
-    /// Starts a replacement copy and then exits through the clean path, so the fans are handed back exactly once.
+    /// Starts the replacement copy for a restart. It is given <see cref="Program.RestartArgument"/> so it waits for
+    /// the single-instance slot instead of treating the wait as a duplicate launch.
     /// </summary>
+    /// <returns>
+    /// False when the replacement is not running — a folder that has been deleted, a policy that refuses the launch.
+    /// The app then stays open and says so, because exiting would leave the user with nothing.
+    /// </returns>
     /// <remarks>
-    /// <para>
-    /// The order is the whole trick. The replacement is started first because a process cannot start its successor
-    /// after it has gone; it is given <see cref="Program.RestartArgument"/> so it waits for the single-instance slot
-    /// instead of treating the wait as a duplicate launch. If the start fails — a folder that has been deleted, a
-    /// policy that refuses the launch — the app stays open and says so, because exiting would leave the user with
-    /// nothing.
-    /// </para>
-    /// <para>
-    /// The exit is the same <see cref="ExitAsync"/> the tray menu uses, so the fan handback, the tray icon and the
-    /// host disposal all run once and in the order they already run in.
-    /// </para>
+    /// Called before the exit and never after it: a process cannot start its successor once it has gone.
     /// </remarks>
-    private async Task RestartAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    private static bool StartReplacement()
     {
-        if (_exiting) return;
-
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe))
         {
             AppLog.Warn("No executable was found to restart");
-            return;
+            return false;
         }
 
         try
@@ -305,50 +293,15 @@ public partial class App : Application, IDisposable
             if (started == null)
             {
                 AppLog.Warn("The restart could not be started");
-                return;
+                return false;
             }
+
+            return true;
         }
         catch (Exception ex)
         {
             AppLog.Warn("The restart could not be started", ex.Message);
-            return;
-        }
-
-        await ExitAsync(desktop).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The only path that ends the process. The fans are handed back to the firmware first: a machine left with a
-    /// fixed fan speed written by a program that is no longer running is the one failure a tray menu can cause.
-    /// </summary>
-    /// <remarks>
-    /// The handback is awaited without capturing the UI thread, and the window and the lifetime are touched back on
-    /// it. Awaiting with the context captured would deadlock the moment this is called from the UI thread, because
-    /// the continuation would be queued behind the very frame that is waiting for it.
-    /// </remarks>
-    private async Task ExitAsync(IClassicDesktopStyleApplicationLifetime desktop)
-    {
-        if (_exiting) return;
-        _exiting = true;
-
-        try
-        {
-            if (_host != null) await _host.ViewModel.CleanExitAsync().ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Error during clean exit", ex.Message);
-        }
-        finally
-        {
-            // Posted rather than awaited: the window and the lifetime are UI-thread objects, and a post cannot
-            // deadlock the thread that is shutting them down.
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_window != null) _window.AllowClose = true;
-                DisposeHost();
-                desktop.Shutdown();
-            });
+            return false;
         }
     }
 
@@ -363,55 +316,8 @@ public partial class App : Application, IDisposable
     /// </remarks>
     private void OnShutdownRequested()
     {
-        try
-        {
-            _host?.ViewModel.RestoreFansToAutoBlocking(ShutdownHandbackTimeout);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Fans could not be restored at session end", ex.Message);
-        }
-        finally
-        {
-            DisposeHost();
-        }
-    }
-
-    /// <summary>
-    /// The process is being torn down. There is no time for a clean exit, so the fans get one best-effort handback.
-    /// </summary>
-    private void OnProcessExit(object? sender, EventArgs e) => HandBackFansBestEffort("process exit");
-
-    /// <summary>
-    /// An exception escaped every handler and the process is about to die with the fans at whatever speed the last
-    /// write left them at.
-    /// </summary>
-    private void OnUnhandledException(object? sender, UnhandledExceptionEventArgs e)
-    {
-        AppLog.Error("Unhandled exception", (e.ExceptionObject as Exception)?.ToString() ?? "unknown");
-        HandBackFansBestEffort("unhandled exception");
-    }
-
-    /// <summary>
-    /// One bounded attempt to put the fans back under firmware control, for the paths that cannot await. Never
-    /// throws: it runs while the process is already failing, and a second failure there helps nobody.
-    /// </summary>
-    private void HandBackFansBestEffort(string reason)
-    {
-        try
-        {
-            if (_host?.ViewModel.RestoreFansToAutoBlocking(ShutdownHandbackTimeout) == true) return;
-            AppLog.Warn("The fans could not be handed back to automatic mode", reason);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The fans could not be handed back to automatic mode", $"{reason}: {ex.Message}");
-        }
-        finally
-        {
-            // The process is going down: lines deferred while another process held the log lock would die with it.
-            AppLog.Flush();
-        }
+        _lifecycle?.HandBackFansBestEffort("session end");
+        DisposeHost();
     }
 
     private void OnUiException(object? sender, DispatcherUnhandledExceptionEventArgs e)
@@ -523,8 +429,8 @@ public partial class App : Application, IDisposable
 #endif
 
     /// <summary>
-    /// The framework's own teardown hook. <see cref="ExitAsync"/> and the session-ending handler both dispose the
-    /// host already; this covers a lifetime that is shut down without going through either of them.
+    /// The framework's own teardown hook. <see cref="AppLifecycle.ExitAsync"/> and the session-ending handler both
+    /// dispose the host already; this covers a lifetime that is shut down without going through either of them.
     /// </summary>
     public void Dispose()
     {
@@ -536,10 +442,10 @@ public partial class App : Application, IDisposable
 
     private void DisposeHost()
     {
-        // Unsubscribed first: the process-exit and crash handlers reach the view model, and a handler that ran after
-        // the host was disposed would write to a disposed gate.
-        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
-        AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+        // Disposed first: the process-exit, crash and signal handlers reach the view model, and a handler that ran
+        // after the host was disposed would write to a disposed gate.
+        _lifecycle?.Dispose();
+        _lifecycle = null;
 
         // A process-wide static event, so it pins this App for the life of the process unless it is removed. Left
         // armed after the host is gone, it would also swallow a UI exception raised during shutdown and count it

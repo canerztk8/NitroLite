@@ -765,6 +765,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim _writeGate = new(1, 1);
 
     /// <summary>
+    /// The note that the fans are at a fixed speed this session wrote, for a run that dies before it can hand them
+    /// back (<see cref="FixedFanSpeedMarker"/>). Null when the caller did not wire one.
+    /// </summary>
+    private readonly FixedFanSpeedMarker? _fanSpeedMarker;
+
+    /// <summary>
     /// How long the shutdown path waits for the write gate before giving up. A step stuck in a WMI call must not hold
     /// the exit open: the machine is going down either way, and a bounded failure is reported instead of a hang.
     /// </summary>
@@ -1306,7 +1312,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IPlatformSetup? platformSetup = null,
         Func<bool>? nitroSenseRunning = null,
         Func<DateTime?>? sessionLogonUtc = null,
-        Func<bool>? startupRestoreSupported = null)
+        Func<bool>? startupRestoreSupported = null,
+        FixedFanSpeedMarker? fanSpeedMarker = null)
     {
         _sessionLogonUtc = sessionLogonUtc ?? DefaultSessionLogonUtc;
         _startupRestoreSupported = startupRestoreSupported ?? OperatingSystem.IsWindows;
@@ -1370,6 +1377,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _nitroSense = nitroSense;
         _urlOpener = urlOpener;
         _probeTask = probeTask;
+        _fanSpeedMarker = fanSpeedMarker;
 
         // The watchdog is a dependency rather than a field initialiser so a test can shorten its ten-second sustain
         // window. Production always gets the default one.
@@ -3057,7 +3065,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (cpuPercent, gpuPercent) = EffectiveCustomPercents();
 
         bool ok = await RunWriteAsync(
-            () => _hardware.SetFanModeAsync(FanMode.Custom, cpuPercent, gpuPercent),
+            () => WriteFanModeAsync(FanMode.Custom, cpuPercent, gpuPercent),
             Labels.FanMode).ConfigureAwait(true);
 
         // The loop must not immediately rewrite what this call just wrote, and a refused write must not be recorded
@@ -6891,13 +6899,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // tries it once (as the code before the round-1 change did), the session retries it, and every mode, fan or
         // boost the user sets strikes that part off (ForgetKeptRecoveryPart), so it can never replay over a newer choice.
 
-        // A retry runs while the window is live, so it takes the write gate like every other write and steps aside
-        // when one is in flight: a click that is mid-write must not be overwritten by the record's old mode.
-        bool gated = false;
+        // Both paths write under the gate, like every other write, so a click that is mid-write is never overwritten by
+        // the record's old mode. A retry steps aside when one is in flight: the record is tried again later anyway.
+        // The start-up path waits instead. The tray takes clicks from the moment it exists, and this write used to run
+        // outside the gate: a mode clicked there while the record was being written landed first, and the record then
+        // put its old mode over it.
         if (retry)
         {
             if (!_writeGate.Wait(0)) return;
-            gated = true;
+        }
+        else
+        {
+            await _writeGate.WaitAsync().ConfigureAwait(true);
         }
 
         bool modeOwed = recovery.RestoreMode;
@@ -6927,7 +6940,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             _gameRecoveryBusy = false;
-            if (gated) _writeGate.Release();
+            _writeGate.Release();
         }
     }
 
@@ -7066,9 +7079,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var savedFan = recovery.SavedFan;
             if (await TryRecoverHardwareAsync("fan mode", FanControlAvailable && !FanWritesBlocked,
-                    hardware => savedFan == FanMode.Custom
-                        ? hardware.SetFanModeAsync(FanMode.Custom, _settings.CustomFanCpuPercent, _settings.CustomFanGpuPercent)
-                        : hardware.SetFanModeAsync(savedFan)).ConfigureAwait(true))
+                    _ => savedFan == FanMode.Custom
+                        ? WriteFanModeAsync(FanMode.Custom, _settings.CustomFanCpuPercent, _settings.CustomFanGpuPercent)
+                        : WriteFanModeAsync(savedFan)).ConfigureAwait(true))
             {
                 recovery.RestoreFan = false;
             }
@@ -7916,6 +7929,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _capabilities = GateByProfile(await _hardware.GetCapabilitiesAsync().ConfigureAwait(true));
             _capabilitiesRead = true;
 
+            // Before anything else reads or writes the fans: a note left by a run that died with them at a fixed
+            // speed has to be acted on while the card still says nothing, or the card would be filled from the speed
+            // that was left in the machine and the loop would carry on from it.
+            await ReleaseFixedFanSpeedAtStartupAsync().ConfigureAwait(true);
+
             gameSessionRecovered = true;
 
             // Taken before the recovery runs: it clears the flag when it succeeds, and a record that owed the mode has
@@ -8522,7 +8540,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             try
             {
                 if (_disposed || _handingBackFans || FanWritesBlocked) return;
-                ok = await _hardware!.SetFanModeAsync(FanMode.Auto).ConfigureAwait(false);
+                ok = await WriteFanModeAsync(FanMode.Auto).ConfigureAwait(false);
             }
             finally
             {
@@ -8742,6 +8760,84 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _warnedTemperatureUnconfirmed;
 
     /// <summary>
+    /// Hands the fans back once at start-up when a previous run left them at a fixed speed and died before it could
+    /// undo that: a crash, a kill, a power cut, a signal the runtime does not turn into a process exit. The note that
+    /// says so (<see cref="FixedFanSpeedMarker"/>) is the only evidence, which is why the card and the settings are
+    /// not asked.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Written before the card is read from the hardware, so the card shows what the machine holds afterwards: Auto,
+    /// and the loop stays off until the user picks a speed again. The crash record of a game session is replayed
+    /// after this, so a pre-game Custom the user had chosen is put back by it, with the loop running.
+    /// </para>
+    /// <para>
+    /// The note is kept when the write does not land: the fans may still be at the fixed speed, and the next start
+    /// has to try again. A copy in a second user session never wrote the fans and leaves the note to the copy that
+    /// owns them; a model whose profile lists the fan methods as unsupported has the firmware's own control already.
+    /// </para>
+    /// </remarks>
+    private async Task ReleaseFixedFanSpeedAtStartupAsync()
+    {
+        var marker = _fanSpeedMarker;
+        if (marker == null || !marker.IsSet) return;
+        if (!_hardwareWritesAllowed || FanWritesBlocked || _hardware is not { IsAvailable: true }) return;
+
+        try
+        {
+            await _writeGate.WaitAsync().ConfigureAwait(true);
+            try
+            {
+                if (await WriteFanModeAsync(FanMode.Auto).ConfigureAwait(false))
+                {
+                    AppLog.Info("The fans were handed back at start-up",
+                        "the previous run ended with them at a fixed speed");
+                }
+                else
+                {
+                    AppLog.Warn("The fans could not be set to automatic at start-up",
+                        "the previous run ended with them at a fixed speed and the hardware write was refused; it is tried again at the next start");
+                }
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The fans could not be set to automatic at start-up", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The one way the view model writes a fan mode. The caller holds <see cref="_writeGate"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The note that says "the fans are at a speed NitroLite chose" (<see cref="FixedFanSpeedMarker"/>) is kept in
+    /// step with what was written. It is set before a fixed speed goes out, so a process that dies mid-write still
+    /// leaves it, and it is cleared only once the firmware has confirmed a mode of its own: Auto, or Max, which is
+    /// the firmware's full speed and needs no program either. A refused write leaves it where it is, because the
+    /// fans may still be at the last fixed speed that did land.
+    /// </para>
+    /// <para>
+    /// Nothing here resumes on the UI thread, so the write is awaited without its context: the fan loop calls this
+    /// from its own thread, and a shutdown that blocks the UI thread on the hand-back must not leave this holding the
+    /// gate for a continuation queued behind that very wait.
+    /// </para>
+    /// </remarks>
+    private async Task<bool> WriteFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+    {
+        if (mode == FanMode.Custom) _fanSpeedMarker?.Set();
+
+        bool ok = await _hardware!.SetFanModeAsync(mode, cpuPercent, gpuPercent).ConfigureAwait(false);
+
+        if (ok && mode != FanMode.Custom) _fanSpeedMarker?.Clear();
+        return ok;
+    }
+
+    /// <summary>
     /// Writes a fixed speed to each fan and records it only when the firmware accepted it. The commit is a
     /// callback rather than a value because the two callers track different state.
     /// </summary>
@@ -8760,7 +8856,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // started under a user step (FanStepStillWanted).
             if (!stillWanted()) return;
 
-            bool ok = await _hardware!.SetFanModeAsync(FanMode.Custom, cpuPercent, gpuPercent).ConfigureAwait(false);
+            bool ok = await WriteFanModeAsync(FanMode.Custom, cpuPercent, gpuPercent).ConfigureAwait(false);
             if (ok)
             {
                 Volatile.Write(ref _fanWriteRefusals, 0);
@@ -9190,7 +9286,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     return Task.FromResult(true);
                 }
 
-                return _hardware.SetFanModeAsync(choice.Mode, cpu, gpu);
+                return WriteFanModeAsync(choice.Mode, cpu, gpu);
             },
             Labels.FanMode).ConfigureAwait(true);
 
@@ -9249,7 +9345,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var now = DateTime.UtcNow;
         bool ok = await RunWriteAsync(
-            () => hardware.SetFanModeAsync(FanMode.Custom, cpu, gpu),
+            () => WriteFanModeAsync(FanMode.Custom, cpu, gpu),
             Labels.FanCurve).ConfigureAwait(true);
 
         // Committed only when the firmware accepted it, so the loop does not immediately write the same speed again
@@ -10244,7 +10340,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // Something newer owns the fans: the exit hand-back, or a selection that moved on (a new game).
                 if (_disposed || _handingBackFans || FanWritesBlocked || SelectedFanMode?.Mode != fan) return;
 
-                if (!await hardware.SetFanModeAsync(fan, cpuPercent, gpuPercent).ConfigureAwait(false))
+                if (!await WriteFanModeAsync(fan, cpuPercent, gpuPercent).ConfigureAwait(false))
                     AppLog.Warn("The fan mode could not be written again after the game", fan.ToString());
             }
             finally
@@ -10904,7 +11000,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             try
             {
-                ok = await _hardware.SetFanModeAsync(FanMode.Auto).ConfigureAwait(false);
+                ok = await WriteFanModeAsync(FanMode.Auto).ConfigureAwait(false);
             }
             finally
             {

@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Wmi;
+using NitroLite.Desktop;
 using NitroLite.Windows;
 using Xunit;
 
@@ -14,7 +16,8 @@ namespace NitroLite.Tests;
 /// <summary>
 /// Thermal-safety audit items: fan read-back covers both fans (HW-16), a -1 custom speed means the saved speed
 /// (HW-19), a downloaded profile can never claim verified sensors (SEC-07), the agent payload keeps its 30 % floor
-/// (TEST-05) and the shutdown handback hooks stay wired (TEST-02). No hardware is touched: the worker is a fake.
+/// (TEST-05) and the shell's exit paths hand the fans back (TEST-15). No hardware is touched: the worker and the
+/// host are fakes.
 /// </summary>
 public class ThermalSafetyAuditTests
 {
@@ -336,23 +339,79 @@ public class ThermalSafetyAuditTests
         }
     }
 
-    // ---------------------------------------------------------------- TEST-02
+    // ---------------------------------------------------------------- TEST-15
 
     [Fact]
-    public void Desktop_HandsFansBackOnShutdownProcessExitAndUnhandledException()
+    public void Desktop_ProcessExit_CrashAndSessionEnd_EachHandTheFansBackWithinABound()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "NitroLite.sln"))) dir = dir.Parent;
-        Assert.NotNull(dir);
-        var source = File.ReadAllText(Path.Combine(dir!.FullName, "NitroLite.Desktop", "App.axaml.cs"));
+        var handBacks = new List<TimeSpan>();
+        using var lifecycle = new AppLifecycle(
+            timeout => { handBacks.Add(timeout); return true; },
+            () => Task.CompletedTask,
+            () => { });
 
-        Assert.Contains("desktop.ShutdownRequested += (_, _) => OnShutdownRequested();", source);
-        Assert.Contains("AppDomain.CurrentDomain.ProcessExit += OnProcessExit;", source);
-        Assert.Contains("AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;", source);
+        lifecycle.OnProcessExit(null, EventArgs.Empty);
+        lifecycle.OnUnhandledException(null, new UnhandledExceptionEventArgs(new InvalidOperationException("boom"), isTerminating: true));
+        lifecycle.HandBackFansBestEffort("session end");
 
-        // ...and each handler really reaches the handback.
-        Assert.Matches(new Regex(@"void OnShutdownRequested\(\)\s*\{\s*try\s*\{\s*_host\?\.ViewModel\.RestoreFansToAutoBlocking"), source);
-        Assert.Contains("OnProcessExit(object? sender, EventArgs e) => HandBackFansBestEffort(", source);
-        Assert.Matches(new Regex(@"void OnUnhandledException\([^)]*\)\s*\{[^}]*HandBackFansBestEffort"), source);
+        Assert.Equal(3, handBacks.Count);
+        // Bounded: a machine that will not finish shutting down is worse than a handback that had to give up.
+        Assert.All(handBacks, timeout => Assert.InRange(timeout, TimeSpan.Zero, TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public void Desktop_ATerminationSignalHandsTheFansBack()
+    {
+        var handBacks = 0;
+        using var lifecycle = new AppLifecycle(_ => { handBacks++; return true; }, () => Task.CompletedTask, () => { });
+
+        // The runtime does not run ProcessExit for a signal: the handback has to happen inside the handler, before
+        // it returns and the process ends.
+        lifecycle.OnTerminationSignal(new PosixSignalContext(PosixSignal.SIGTERM));
+        lifecycle.OnTerminationSignal(new PosixSignalContext(PosixSignal.SIGINT));
+
+        Assert.Equal(2, handBacks);
+    }
+
+    [Fact]
+    public void Desktop_AHandBackThatFailsOnTheWayOutDoesNotEscape()
+    {
+        using var refused = new AppLifecycle(_ => false, () => Task.CompletedTask, () => { });
+        using var throwing = new AppLifecycle(_ => throw new InvalidOperationException("gate disposed"), () => Task.CompletedTask, () => { });
+
+        // The process is already failing; a second failure thrown from here would only replace the first.
+        refused.OnProcessExit(null, EventArgs.Empty);
+        throwing.OnProcessExit(null, EventArgs.Empty);
+        throwing.OnUnhandledException(null, new UnhandledExceptionEventArgs(new InvalidOperationException("boom"), isTerminating: true));
+    }
+
+    [Fact]
+    public async Task Desktop_TheCleanExit_RunsBeforeTheProcessEnds_AndOnlyOnce()
+    {
+        var order = new List<string>();
+        using var lifecycle = new AppLifecycle(
+            _ => true,
+            () => { order.Add("clean exit"); return Task.CompletedTask; },
+            () => order.Add("process ended"));
+
+        await lifecycle.ExitAsync();
+        // The tray menu asking a second time finds the exit already on its way.
+        await lifecycle.ExitAsync();
+
+        Assert.Equal(new[] { "clean exit", "process ended" }, order);
+    }
+
+    [Fact]
+    public async Task Desktop_ACleanExitThatThrowsStillEndsTheProcess()
+    {
+        var ended = 0;
+        using var lifecycle = new AppLifecycle(
+            _ => true,
+            () => throw new InvalidOperationException("settings file locked"),
+            () => ended++);
+
+        await lifecycle.ExitAsync();
+
+        Assert.Equal(1, ended);
     }
 }

@@ -161,7 +161,8 @@ public sealed class AppHost : IDisposable
             services.NitroSense,
             urlOpener: OpenInDefaultBrowser,
             probeTask: services.ProbeTask,
-            platformSetup: platformSetup);
+            platformSetup: platformSetup,
+            fanSpeedMarker: new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(services.SettingsPath)));
 
 #if !WINDOWS
         // The Linux answers the platform-neutral interfaces do not carry, and the late capability change. The helper

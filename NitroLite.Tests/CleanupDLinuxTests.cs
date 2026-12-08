@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.OpenRgb;
@@ -664,12 +665,27 @@ public class CleanupDLinuxTests
     }
 
     [Fact]
-    public void HelperHost_HandlesSigtermAndSigint()
+    public void HelperHost_AStopSignal_IsCancelled_AndStopsTheServer()
     {
-        var source = File.ReadAllText(Path.Combine(RepoRoot(), "NitroLite.Linux", "LinuxHelperHost.cs"));
-        Assert.Contains("PosixSignalRegistration.Create(PosixSignal.SIGTERM", source);
-        Assert.Contains("PosixSignalRegistration.Create(PosixSignal.SIGINT", source);
-        Assert.Contains("server.RunAsync(stop.Token)", source);
+        using var stop = new CancellationTokenSource();
+        var signal = new PosixSignalContext(PosixSignal.SIGTERM);
+
+        LinuxHelperHost.StopOnSignal(signal, stop);
+
+        // Cancelled, or the runtime would end the process at once, before the server's finally has handed a manual
+        // fan back to the firmware.
+        Assert.True(signal.Cancel);
+        Assert.True(stop.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void HelperHost_AStopSignalAfterTheServerIsGone_ChangesNothing()
+    {
+        var stop = new CancellationTokenSource();
+        stop.Dispose();
+
+        // The helper is already on its way out; a signal arriving then must not throw from the handler.
+        LinuxHelperHost.StopOnSignal(new PosixSignalContext(PosixSignal.SIGINT), stop);
     }
 
     [Fact]

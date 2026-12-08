@@ -34,21 +34,8 @@ public static class LinuxHelperHost
         // runs; the next helper starts with no memory of who owned the fans, so a fan left manual would stay manual.
         // The handler cancels the server instead, and the process exits normally once the hand-back is done.
         using var stop = new CancellationTokenSource();
-        void Stop(PosixSignalContext context)
-        {
-            context.Cancel = true;
-            try
-            {
-                stop.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already on the way out.
-            }
-        }
-
-        using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
-        using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+        using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context => StopOnSignal(context, stop));
+        using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, context => StopOnSignal(context, stop));
 
         try
         {
@@ -77,6 +64,24 @@ public static class LinuxHelperHost
             Console.Error.WriteLine("nitrolite-helper: " + ex.Message);
             AppLog.Error("The NitroLite helper stopped", ex.ToString());
             return 1;
+        }
+    }
+
+    /// <summary>
+    /// What a stop signal does. The signal is cancelled — the default action would end the process before the server's
+    /// finally has handed a manual fan back — and the server is told to stop, so the process exits normally once the
+    /// hand-back is done.
+    /// </summary>
+    internal static void StopOnSignal(PosixSignalContext context, CancellationTokenSource stop)
+    {
+        context.Cancel = true;
+        try
+        {
+            stop.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already on the way out.
         }
     }
 

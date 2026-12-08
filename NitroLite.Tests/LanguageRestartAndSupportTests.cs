@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using NitroLite.Core;
+using NitroLite.Desktop;
 using NitroLite.Desktop.ViewModels;
 using Xunit;
 
@@ -133,15 +134,40 @@ public class LanguageRestartAndSupportTests
     }
 
     [Fact]
-    public void TheRestart_ReusesTheExitPathSoTheFansAreHandedBack()
+    public async Task TheRestart_ReusesTheExitPathSoTheFansAreHandedBack()
     {
-        var source = Read("NitroLite.Desktop", "App.axaml.cs");
+        var order = new List<string>();
+        using var lifecycle = new AppLifecycle(
+            _ => true,
+            // The clean exit is where the view model hands the fans back and saves what has to be saved.
+            () => { order.Add("clean exit"); return Task.CompletedTask; },
+            () => order.Add("shut down"));
 
-        // The new copy is started before the old one leaves — a process cannot start its successor afterwards — and
-        // the old one then leaves through the same ExitAsync the tray uses, so the fan handback runs exactly once.
-        Assert.Contains("Program.RestartArgument", source, StringComparison.Ordinal);
-        Assert.Contains("ExitAsync(desktop)", source, StringComparison.Ordinal);
-        Assert.Contains("RestartRequest", source, StringComparison.Ordinal);
+        await lifecycle.RestartAsync(() => { order.Add("replacement started"); return true; });
+        await lifecycle.RestartAsync(() => { order.Add("a second replacement"); return true; });
+
+        // The replacement is started before the old copy leaves — a process cannot start its successor afterwards —
+        // and the old copy then leaves through the tray's own exit: once, however many paths ask for it.
+        Assert.Equal(new[] { "replacement started", "clean exit", "shut down" }, order);
+    }
+
+    [Fact]
+    public async Task TheRestart_WhenTheReplacementCannotBeStarted_KeepsTheAppRunning()
+    {
+        var exits = 0;
+        using var lifecycle = new AppLifecycle(
+            _ => true,
+            () => { exits++; return Task.CompletedTask; },
+            () => exits++);
+
+        await lifecycle.RestartAsync(() => false);
+
+        // Exiting would leave the user with nothing: no old window and no new one.
+        Assert.Equal(0, exits);
+
+        // The app that stayed open can still be closed afterwards.
+        await lifecycle.ExitAsync();
+        Assert.Equal(2, exits);
     }
 
     // =============================================================================================================
