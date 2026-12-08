@@ -661,6 +661,7 @@ public class UpdateServiceTests : IDisposable
     [InlineData("pt", "O que aconteceu", "Notebook")]
     [InlineData("hi", "क्या हुआ", "लैपटॉप")]
     [InlineData("id", "Apa yang terjadi", "Laptop")]
+    [InlineData("zh", "发生了什么", "笔记本电脑")]
     public void BuildIssueBody_FollowsTheSelectedLanguage(string code, string happened, string laptop)
     {
         // The person filing the report is the one reading the prefilled page, so its labels follow their language.

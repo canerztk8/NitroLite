@@ -3,9 +3,9 @@ namespace NitroLite.Core;
 /// <summary>One selectable UI typeface.</summary>
 /// <remarks>
 /// <see cref="Stack"/> is a comma-separated family list, not a single name, and the tail of every stack is script
-/// coverage rather than a style choice: NitroLite ships in eight languages, and Hindi needs a Devanagari face while
-/// Russian needs Cyrillic. A stack that named only the Latin face would leave a Hindi user with empty boxes, so each
-/// one ends in the Devanagari fallbacks and a generic family.
+/// coverage rather than a style choice: NitroLite ships in nine languages, and Hindi needs a Devanagari face, Chinese
+/// a CJK face and Russian Cyrillic. A stack that named only the Latin face would leave a Hindi or Chinese reader with
+/// empty boxes, so each one ends in the script fallbacks and a generic family.
 /// </remarks>
 public sealed record UiFontChoice(string Id, string DisplayName, string Stack, string? Script = null)
 {
@@ -22,21 +22,21 @@ public sealed record UiFontChoice(string Id, string DisplayName, string Stack, s
 /// rounded terminals: warmer than a system dialog, and distinct enough that the window is recognisable at a glance.
 /// </para>
 /// <para>
-/// Seven more faces travel in the assembly beside it, all SIL OFL 1.1 and all subset to the ranges the eight
-/// catalogues can put on screen: <b>Exo 2</b> (technical geometric, Cyrillic), <b>Oxanium</b> (squared, the lightest
-/// file of the set), <b>Rubik</b> (rounded, Cyrillic), <b>JetBrains Mono</b> (monospace, Cyrillic),
-/// <b>Rajdhani</b> (condensed HUD, Devanagari), <b>Space Grotesk</b> (retro-futuristic grotesque) and
+/// Seven more faces travel in the assembly beside it, all SIL OFL 1.1 and all subset to the ranges the Latin,
+/// Cyrillic and Devanagari catalogues can put on screen: <b>Exo 2</b> (technical geometric, Cyrillic), <b>Oxanium</b>
+/// (squared, the lightest file of the set), <b>Rubik</b> (rounded, Cyrillic), <b>JetBrains Mono</b> (monospace,
+/// Cyrillic), <b>Rajdhani</b> (condensed HUD, Devanagari), <b>Space Grotesk</b> (retro-futuristic grotesque) and
 /// <b>Chakra Petch</b> (squared techno, cut corners). Each ships as three static instances — Regular, SemiBold,
 /// Bold — because Avalonia 11 exposes no variation axis and would otherwise draw every weight at the file's
 /// default.
 /// </para>
 /// <para>
 /// Quicksand carries Latin, Latin Extended and Vietnamese, which covers Turkish, German, Spanish, Portuguese and
-/// Indonesian. It carries no Cyrillic and no Devanagari, so Russian and Hindi fall through to the tail of the stack —
-/// the same system faces those two languages were drawn in before the bundled face existed. Nothing renders as empty
-/// boxes; those two languages simply keep the face they had. Exo 2, Rubik and JetBrains Mono do carry Cyrillic, so a
-/// Russian reader who picks one of them gets it in that face; Rajdhani carries Devanagari, so a Hindi reader does.
-/// Space Grotesk and Chakra Petch are Latin-only like Quicksand, so they fall through for the same two languages.
+/// Indonesian. It carries no Cyrillic, no Devanagari and no CJK ideographs, so Russian, Hindi and Chinese fall through
+/// to the tail of the stack, to a system face. Exo 2, Rubik and JetBrains Mono do carry Cyrillic, so a Russian reader
+/// who picks one of them gets it in that face; Rajdhani carries Devanagari, so a Hindi reader does. Space Grotesk and
+/// Chakra Petch are Latin-only like Quicksand, so they fall through for the same languages. No bundled face carries
+/// CJK ideographs, so Chinese is always drawn in the CJK face the stack names.
 /// </para>
 /// <para>
 /// The five system faces behind them are the escape hatch, not the design: Segoe UI (the Windows default), Arial (the
@@ -53,8 +53,20 @@ public static class UiFontCatalog
     /// <summary>The face a fresh install starts in: the one the design system was drawn against.</summary>
     public const string DefaultId = "quicksand";
 
-    /// <summary>The Devanagari and generic tail every stack ends in. Not a style choice; see the type remarks.</summary>
-    private const string ScriptTail = "Nirmala UI, Noto Sans Devanagari, sans-serif";
+    /// <summary>
+    /// The CJK faces every stack names. Microsoft YaHei is named ahead of the others so Simplified Chinese is drawn
+    /// with its own glyph forms, not with the Japanese forms a system fallback may choose for a reader whose Windows
+    /// language is not Chinese; the Noto and Source Han faces are the ones a Linux machine has. None of the bundled
+    /// faces carries a CJK ideograph.
+    /// </summary>
+    private const string CjkTail = "Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, ";
+
+    /// <summary>
+    /// The script-coverage and generic tail every sans stack ends in. Not a style choice; see the type remarks: Hindi
+    /// needs a Devanagari face and Chinese a CJK one, and none of the bundled faces carries either. The serif stack
+    /// names its own serif faces first and then the same CJK faces.
+    /// </summary>
+    private const string ScriptTail = $"Nirmala UI, Noto Sans Devanagari, {CjkTail}sans-serif";
 
     /// <summary>The folder the bundled faces were compiled into, as Avalonia resolves it.</summary>
     private const string BundledFolder = "avares://NitroLite.Desktop/Assets/Fonts";
@@ -103,7 +115,7 @@ public static class UiFontCatalog
             $"Tahoma, DejaVu Sans, Noto Sans, {ScriptTail}"),
 
         new UiFontChoice("georgia", "Georgia",
-            "Georgia, Noto Serif, DejaVu Serif, Nirmala UI, Noto Sans Devanagari, serif")
+            $"Georgia, Noto Serif, DejaVu Serif, Nirmala UI, Noto Sans Devanagari, Noto Serif CJK SC, Source Han Serif SC, {CjkTail}serif")
     };
 
     /// <summary>True when <paramref name="code"/> is the language the Devanagari face is offered to.</summary>

@@ -6,14 +6,14 @@ using Xunit;
 namespace NitroLite.Tests;
 
 /// <summary>
-/// Keeps the eight catalogues honest. English is the reference: every other language must carry every English
+/// Keeps the nine languages honest. English is the reference: every other language must carry every English
 /// key, with the same placeholders, and no empty value. A gap here would show up as a half-translated window.
 /// </summary>
 public class LocalizationCatalogTests
 {
     private static readonly Regex Placeholder = new(@"\{(\d+)(?:,(-?\d+))?(?::([^}]*))?\}", RegexOptions.Compiled);
 
-    private static readonly string[] TranslatedLanguages = { "de", "es", "ru", "pt", "hi", "id" };
+    private static readonly string[] TranslatedLanguages = { "de", "es", "ru", "pt", "hi", "id", "zh" };
 
     private static IReadOnlyDictionary<string, string> English => Loc.LoadCatalog("en");
 
@@ -31,7 +31,7 @@ public class LocalizationCatalogTests
     [Fact]
     public void EverySupportedLanguageIsListedOnce()
     {
-        Assert.Equal(8, Loc.Languages.Count);
+        Assert.Equal(9, Loc.Languages.Count);
         Assert.Equal(Loc.Languages.Count, Loc.Languages.Select(l => l.Code).Distinct().Count());
         Assert.Contains(Loc.Languages, l => l.Code == Loc.SourceLanguage);
         Assert.Contains(Loc.Languages, l => l.Code == Loc.DefaultLanguage);
@@ -50,6 +50,7 @@ public class LocalizationCatalogTests
     [InlineData("pt")]
     [InlineData("hi")]
     [InlineData("id")]
+    [InlineData("zh")]
     public void CatalogueCarriesEveryEnglishKey(string code)
     {
         var catalogue = Loc.LoadCatalog(code);
@@ -71,6 +72,7 @@ public class LocalizationCatalogTests
     [InlineData("pt")]
     [InlineData("hi")]
     [InlineData("id")]
+    [InlineData("zh")]
     public void CatalogueHasNoEmptyValue(string code)
     {
         var empty = Loc.LoadCatalog(code).Where(p => string.IsNullOrWhiteSpace(p.Value)).Select(p => p.Key).ToList();
@@ -85,6 +87,7 @@ public class LocalizationCatalogTests
     [InlineData("pt")]
     [InlineData("hi")]
     [InlineData("id")]
+    [InlineData("zh")]
     public void CatalogueKeepsEveryPlaceholder(string code)
     {
         var broken = new List<string>();
@@ -141,6 +144,26 @@ public class LocalizationCatalogTests
             Loc.SetLanguage("xx");
             Assert.Equal(Loc.DefaultLanguage, Loc.Language);
             Assert.Equal("Off", Loc.T("Kapalı"));
+        }
+        finally
+        {
+            Loc.SetLanguage(original);
+        }
+    }
+
+    [Fact]
+    public void ChineseNamesTheTurboModeInChinese()
+    {
+        // The other languages keep the word Turbo. In Chinese the owner asked for it to read as a word, like the modes
+        // beside it (issue #18). One key feeds the Modes page, the game profiles and the tray menu, and the same name
+        // is what the game profile service and the log print, so both lookups are pinned.
+        var original = Loc.Language;
+        try
+        {
+            Loc.SetLanguage("zh");
+
+            Assert.Equal("极速", Loc.T("Turbo"));
+            Assert.Equal("极速", ModePolicy.DisplayName(OperatingMode.Turbo));
         }
         finally
         {
@@ -252,6 +275,10 @@ public class LocalizationCatalogTests
     [InlineData("pt-BR", "pt")]
     [InlineData("hi-IN", "hi")]
     [InlineData("id-ID", "id")]
+    // The match is on the two-letter code: every Chinese display language starts in the Simplified Chinese catalogue.
+    [InlineData("zh-CN", "zh")]
+    [InlineData("zh-TW", "zh")]
+    [InlineData("zh-HK", "zh")]
     [InlineData("ja-JP", "en")]
     [InlineData("fr-FR", "en")]
     public void DetectSystemLanguagePicksASupportedLanguageOrEnglish(string culture, string expected)
@@ -352,6 +379,7 @@ public class LocalizationCatalogTests
     [InlineData("pt")]
     [InlineData("hi")]
     [InlineData("id")]
+    [InlineData("zh")]
     public void EveryCallSiteTemplateIsTranslatedInEveryCatalogue(string code)
     {
         var original = Loc.Language;
@@ -382,7 +410,7 @@ public class LocalizationCatalogTests
     {
         // The key used to stop at "{0}" with no closing parenthesis, so the call site's "...{0})." never matched it.
         const string truncated = "Care Center ayarı doğrulanamadı (okunan: {0}";
-        foreach (var code in new[] { "en", "de", "es", "ru", "pt", "hi", "id" })
+        foreach (var code in new[] { "en", "de", "es", "ru", "pt", "hi", "id", "zh" })
         {
             Assert.False(Loc.LoadCatalog(code).ContainsKey(truncated), $"{code} still carries the truncated key");
         }

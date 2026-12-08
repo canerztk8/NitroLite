@@ -35,7 +35,7 @@ NitroLite is a small, open-source replacement for NitroSense on Acer Nitro and P
 - **[Without Acer's software](https://github.com/canerztk8/NitroLite/wiki/Without-Acer-Software)**: the two ways
   NitroLite reaches the hardware, the elevation prompt, and how every write is checked.
 - **[Languages, themes and typefaces](https://github.com/canerztk8/NitroLite/wiki/Languages-Themes-and-Typefaces)**: the
-  eight languages, fourteen palettes and eight typefaces.
+  nine languages, fourteen palettes and eight typefaces.
 
 ## For contributors
 

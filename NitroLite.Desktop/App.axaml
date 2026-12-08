@@ -21,14 +21,16 @@
       The UI typeface. The settings page swaps this key through DesktopThemeManager.ApplyFont, and the Window style
       below reads it with DynamicResource, so a font change repaints every text in the tree without a restart. The
       value here is the default face; the tail of the list is script coverage, not a style choice — the app ships in
-      eight languages and Hindi needs a Devanagari face.
+      nine languages, and Hindi needs a Devanagari face and Chinese a CJK one.
 
       The first entry is not a name but an avares URI: Quicksand travels inside the assembly, so it is resolved from
       the folder it was compiled into rather than from the machine's font directory. That is what makes the window
       look the same on Windows, on Linux, and on a machine that has installed nothing. Quicksand has no Cyrillic, so
-      Russian falls through to the tail — the face it was drawn in before the bundled one existed.
+      Russian falls through to the tail — the face it was drawn in before the bundled one existed. The main window's
+      view model replaces this resource with its selected face from UiFontCatalog when it is built, so the default
+      here and UiFontCatalog's default face are kept identical.
     -->
-    <FontFamily x:Key="UiFontFamily">avares://NitroLite.Desktop/Assets/Fonts#Quicksand, Nirmala UI, Noto Sans Devanagari, sans-serif</FontFamily>
+    <FontFamily x:Key="UiFontFamily">avares://NitroLite.Desktop/Assets/Fonts#Quicksand, Nirmala UI, Noto Sans Devanagari, Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, sans-serif</FontFamily>
 
     <!-- A 3px ruled track, the filled part in ink, an 8x16 square ink thumb. -->
     <ControlTheme x:Key="NitroSlider" TargetType="Slider">
@@ -117,9 +119,10 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <!-- A recorded figure. -->
+    <!-- A recorded figure. The CJK faces at the end are for the translated words that share these lines, such as the
+         battery's power flow and the "now" label under a chart. -->
     <Style Selector="TextBlock.figure">
-      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" />
+      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, monospace" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -127,7 +130,7 @@
 
     <!-- The fan readouts: the same face, two steps up. -->
     <Style Selector="TextBlock.figurebig">
-      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" />
+      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, monospace" />
       <Setter Property="FontSize" Value="20" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -162,7 +165,7 @@
     </Style>
 
     <Style Selector="TextBlock.mono">
-      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" />
+      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, WenQuanYi Micro Hei, monospace" />
       <Setter Property="FontSize" Value="11.5" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
       <Setter Property="TextWrapping" Value="Wrap" />

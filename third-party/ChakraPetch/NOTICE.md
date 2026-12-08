@@ -16,10 +16,10 @@ window is drawn in the same face on Windows, on Linux and on a machine that has 
 ## What was changed
 
 The upstream family ships as static files, so no instancing was needed: the Regular, SemiBold and Bold files were
-taken as they are. The glyphs were subset to the ranges the eight catalogue languages can put on screen — Latin,
-Latin Extended, Cyrillic, Devanagari, punctuation, currency, arrows, mathematical operators and geometric shapes —
-which is what keeps the download small. No outline was redrawn and no glyph was altered. The licence carries no
-Reserved Font Name, so the subset keeps the family name.
+taken as they are. The glyphs were subset to the ranges the eight languages written in Latin, Cyrillic or
+Devanagari can put on screen — Latin, Latin Extended, Cyrillic, Devanagari, punctuation, currency, arrows,
+mathematical operators and geometric shapes — which is what keeps the download small. No outline was redrawn
+and no glyph was altered. The licence carries no Reserved Font Name, so the subset keeps the family name.
 
 ## Why the two licences do not conflict
 

@@ -16,16 +16,16 @@ namespace NitroLite.Tests;
 /// to a per-language test that only compared key sets.
 /// </para>
 /// <para>
-/// The Turkish-letter check is the one that catches it. Turkish has ğ, ı, ş and İ, and none of the seven other
+/// The Turkish-letter check is the one that catches it. Turkish has ğ, ı, ş and İ, and none of the eight other
 /// languages does, so a value in any of them that contains one of those letters is a value that was never translated.
 /// </para>
 /// </remarks>
 public class LocalizationCompletenessTests
 {
     /// <summary>Every language that ships a catalogue. Turkish is the source and has none.</summary>
-    private static readonly string[] Catalogues = { "en", "de", "es", "hi", "id", "pt", "ru" };
+    private static readonly string[] Catalogues = { "en", "de", "es", "hi", "id", "pt", "ru", "zh" };
 
-    /// <summary>Letters Turkish has and none of the seven catalogue languages does.</summary>
+    /// <summary>Letters Turkish has and none of the eight catalogue languages does.</summary>
     private static readonly char[] TurkishOnlyLetters = { 'ğ', 'ı', 'ş', 'Ğ', 'Ş', 'İ' };
 
     private static readonly Regex Placeholder = new(@"\{(\d+)(?:[,:][^}]*)?\}", RegexOptions.Compiled);

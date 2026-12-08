@@ -64,7 +64,7 @@ public static class ThemeCatalog
 
     /// <summary>
     /// The Turkish catalogue key that names <paramref name="theme"/> in the settings picker. The key is the source
-    /// text, so the seven catalogues translate it like any other label.
+    /// text, so the eight catalogues translate it like any other label.
     /// </summary>
     public static string DisplayNameKey(AppTheme theme) => theme switch
     {

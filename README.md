@@ -113,7 +113,7 @@ hardware report attached (no serial numbers or personal data), which is what mak
 - **[Report a bug](https://github.com/canerztk8/NitroLite/wiki/Reporting-a-Bug)**: the app can collect everything needed
   for you.
 - **[Languages](https://github.com/canerztk8/NitroLite/wiki/Languages-Themes-and-Typefaces)**: English, Türkçe, Deutsch,
-  Español, Русский, Português, हिन्दी and Bahasa Indonesia, plus fourteen themes. A wrong word?
+  Español, Русский, Português, हिन्दी, Bahasa Indonesia and 简体中文, plus fourteen themes. A wrong word?
   [Tell us](https://github.com/canerztk8/NitroLite/issues/new?title=Translation%20correction&labels=translation).
 
 ## Support

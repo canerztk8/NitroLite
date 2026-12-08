@@ -8,7 +8,7 @@ namespace NitroLite.Tests;
 /// <summary>
 /// Guards the one gap the catalogue tests cannot see: a Turkish key that the code asks for but no catalogue carries.
 /// Every other test compares the catalogues against each other, so a key that was never added to any of them passed
-/// silently and the string stayed Turkish in all seven languages.
+/// silently and the string stayed Turkish in all eight languages.
 /// </summary>
 public class LocalizationSourceCoverageTests
 {
@@ -159,7 +159,7 @@ public class LocalizationSourceCoverageTests
 
     /// <summary>
     /// The markup keeps the Turkish source text, which is also the catalogue key, so a string edited in the view
-    /// stops being translated without anything failing: the window still opens, in Turkish, in all seven languages.
+    /// stops being translated without anything failing: the window still opens, in Turkish, in all eight languages.
     /// The code-side scan above cannot see this, because the string never passes through <c>Loc.T</c>.
     /// </summary>
     [Fact]

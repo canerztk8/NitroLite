@@ -37,7 +37,7 @@ The same hardware control, delivered in a single process with no extra backgroun
 - System services, debloat and repair tools.
 - Constraint: lightweight. Idle CPU and RAM consumption must stay low; no continuous animation, heavy effects or large visual layers.
 - Constraint: no invented data. An unreadable value is shown as `--`, never guessed.
-- Languages: English, Turkish, German, Spanish, Russian, Portuguese, Hindi and Indonesian.
+- Languages: English, Turkish, German, Spanish, Russian, Portuguese, Hindi, Indonesian and Simplified Chinese.
 
 ## Brand Commitments
 
@@ -58,7 +58,7 @@ The same hardware control, delivered in a single process with no extra backgroun
 2. Honest telemetry: an unreadable value is not invented, it is shown as `--`.
 3. One window, one process: the user never has to open NitroSense.
 4. Feedback at the moment of action: every hardware command reports its outcome (accepted, refused, no answer, retrying).
-5. Eight interface languages, familiar Windows behaviour.
+5. Nine interface languages, familiar Windows behaviour.
 
 ## Accessibility & Inclusion
 

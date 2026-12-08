@@ -10,6 +10,20 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+**Languages**
+
+- **Simplified Chinese (简体中文) is the ninth language** (issue #18): the whole interface. Pick it in
+  **Settings → Language**. On first launch NitroLite follows a Windows display language set to Chinese, Traditional
+  included: there is no Traditional catalogue, so zh-TW and zh-HK open in Simplified Chinese. The translation was
+  written without a native speaker's review. If a word reads wrong, please
+  [open a translation issue](https://github.com/canerztk8/NitroLite/issues/new?title=Translation%20correction&labels=translation).
+- Chinese text is drawn in a Chinese font. None of the bundled typefaces carries Chinese ideographs, so every typeface,
+  and the face that draws the recorded figures and the OSD lines, now names Microsoft YaHei and the Noto Sans CJK faces
+  as fallbacks. Without them the glyphs came from whatever Windows picked for the display language, which could draw
+  them in Japanese forms.
+- In Chinese the Turbo mode is named 极速, so it reads like the other modes on the Modes page, in the game profiles and
+  in the tray menu. The other languages keep the word Turbo.
+
 ## [1.4.2] - 2026-12-05
 
 > Not tried on the AN16-61 yet. On that laptop, please pick Turbo once in NitroLite with the charger plugged in,

@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts\screenshot.ps1 -All -Theme dark
 ```
 
 Pages are addressed by `AutomationId` (`NavModes`, `NavMonitoring`, `NavLighting`, `NavBattery`,
-`NavTools`), not by their visible label, so the same command works in all eight languages. The two
+`NavTools`), not by their visible label, so the same command works in all nine languages. The two
 names the retired WPF build used — `NavRgb` and `NavDebloat` — are still accepted and map onto
 `NavLighting` and `NavTools`. `-Position bottom` pushes the window behind whatever you already have
 open. There is no fully invisible mode: the compositor stops rendering a window that is completely
