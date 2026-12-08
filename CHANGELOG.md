@@ -10,6 +10,11 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-08
+
+> Not tried on the ANV16-42 (issue #17) or the Nitro 5 AN515-58 (issue #19) yet. On the ANV16-42, please run
+> `NitroLite.exe --mode balanced` once from a normal terminal and attach the log from that session.
+
 **Languages**
 
 - **Simplified Chinese (简体中文) is the ninth language** (issue #18): the whole interface. Pick it in
