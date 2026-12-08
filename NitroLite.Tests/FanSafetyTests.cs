@@ -265,7 +265,19 @@ public class FanSafetyTests
 
         public List<(FanMode Mode, int Cpu, int Gpu)> FanWrites { get; } = new();
 
+        /// <summary>How many fan writes have been asked for, including one still in flight.</summary>
+        public int FanWritesStarted { get; private set; }
+
+        /// <summary>When set, the first fan write waits for this task before it lands.</summary>
+        public Task? FirstFanWriteWaitsFor { get; set; }
+
         public List<OperatingMode> ModeWrites { get; } = new();
+
+        /// <summary>How many operating-mode writes have been asked for, including one still in flight.</summary>
+        public int ModeWritesStarted { get; private set; }
+
+        /// <summary>When set, the first operating-mode write waits for this task before it lands.</summary>
+        public Task? FirstModeWriteWaitsFor { get; set; }
 
         public Task<bool> EnsureConnectedAsync() => Task.FromResult(true);
 
@@ -278,10 +290,11 @@ public class FanSafetyTests
                 ? throw new InvalidOperationException("the backend is not there yet")
                 : Task.FromResult<OperatingMode?>(OperatingMode.Default);
 
-        public Task<bool> SetOperatingModeAsync(OperatingMode mode)
+        public async Task<bool> SetOperatingModeAsync(OperatingMode mode)
         {
+            if (++ModeWritesStarted == 1 && FirstModeWriteWaitsFor != null) await FirstModeWriteWaitsFor;
             ModeWrites.Add(mode);
-            return Task.FromResult(true);
+            return true;
         }
 
         public Task<GpuOperatingMode?> GetGpuModeAsync() => Task.FromResult<GpuOperatingMode?>(null);
@@ -292,10 +305,11 @@ public class FanSafetyTests
 
         public Task<FanMode?> GetFanModeAsync() => Task.FromResult<FanMode?>(FanMode.Auto);
 
-        public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+        public async Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
         {
+            if (++FanWritesStarted == 1 && FirstFanWriteWaitsFor != null) await FirstFanWriteWaitsFor;
             FanWrites.Add((mode, cpuPercent, gpuPercent));
-            return Task.FromResult(AcceptsFanWrites);
+            return AcceptsFanWrites;
         }
 
         public Task<LightingConfig?> GetLightingConfigAsync() => Task.FromResult<LightingConfig?>(null);
@@ -327,11 +341,24 @@ public class FanSafetyTests
     private static string TempSettingsPath() =>
         Path.Combine(Path.GetTempPath(), "nitrolite-fansafety-" + Guid.NewGuid().ToString("N") + ".json");
 
+    /// <summary>
+    /// A settings path in a folder of its own. The fixed-speed note is written beside the settings file under one
+    /// fixed name, so two settings files in the same folder would share one note.
+    /// </summary>
+    private static string TempSettingsFolder()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "nitrolite-fansafety-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        return Path.Combine(folder, "settings.json");
+    }
+
     private static async Task<MainViewModel> ReadyAsync(
-        StubHardware hardware, AppSettings? settings = null, FanStallWatchdog? fanStall = null)
+        StubHardware hardware, AppSettings? settings = null, FanStallWatchdog? fanStall = null,
+        FixedFanSpeedMarker? fanSpeedMarker = null, string? settingsPath = null)
     {
         var vm = new MainViewModel(
-            settings ?? new AppSettings(), hardware, null, TempSettingsPath(), fanStall: fanStall);
+            settings ?? new AppSettings(), hardware, null, settingsPath ?? TempSettingsPath(),
+            fanStall: fanStall, fanSpeedMarker: fanSpeedMarker);
         await vm.InitializeAsync();
         return vm;
     }
@@ -596,6 +623,238 @@ public class FanSafetyTests
         var last = hardware.FanWrites[^1];
         Assert.Equal(FanMode.Auto, last.Mode);
         Assert.DoesNotContain(hardware.FanWrites.SkipWhile(w => w.Mode != FanMode.Auto), w => w.Mode == FanMode.Custom);
+    }
+
+    // ---------------------------------------------------------------- RACE-18 the start-up recovery and the write gate
+
+    [Fact]
+    public async Task ATrayModeClickedWhileTheCrashRecordIsStillBeingWritten_IsTheLastWordOnTheHardware()
+    {
+        // The crash record puts its old mode back while the window is already live, and the tray takes clicks from
+        // the moment it exists. The start-up write used to run outside the write gate, so a mode clicked in the tray
+        // landed first and the record then wrote its old mode over it: the status line said the click was applied
+        // while the machine sat in the record's mode.
+        var recordWrite = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hardware = new StubHardware { FirstModeWriteWaitsFor = recordWrite.Task };
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState
+            {
+                IsActive = true,
+                SavedMode = OperatingMode.Quiet,
+                RestoreMode = true,
+                RestoreFan = false
+            }
+        };
+        using var vm = new MainViewModel(
+            settings, hardware, null, TempSettingsPath(), powerState: () => (true, 80));
+
+        var startUp = vm.InitializeAsync();
+        await WaitUntilAsync(() => hardware.ModeWritesStarted == 1);
+
+        // The record's write is in flight when the tray is clicked.
+        var click = vm.ApplyModeFromTrayAsync(OperatingMode.Turbo);
+        recordWrite.SetResult(true);
+        await Task.WhenAll(startUp, click).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(new[] { OperatingMode.Quiet, OperatingMode.Turbo }, hardware.ModeWrites);
+        Assert.Equal(OperatingMode.Turbo, settings.LastOperatingMode);
+    }
+
+    // ---------------------------------------------------------------- HW-28 the note that the fans are at a speed of ours
+
+    [Fact]
+    public void TheNoteIsWrittenOnceWhileTheSpeedIsOurs_AndRemovedOnceTheFirmwareHasTheFans()
+    {
+        int writes = 0;
+        int removals = 0;
+        var marker = new FixedFanSpeedMarker(
+            Path.Combine(Path.GetTempPath(), "nitrolite-fansafety-note-" + Guid.NewGuid().ToString("N")),
+            (_, _) => writes++,
+            _ => removals++);
+
+        Assert.False(marker.IsSet);
+
+        // The curve asks before every step. A run of fixed speeds is one change of state, so one write.
+        marker.Set();
+        marker.Set();
+        marker.Set();
+        Assert.True(marker.IsSet);
+        Assert.Equal(1, writes);
+
+        // And a run of confirmed Auto or Max writes is one removal.
+        marker.Clear();
+        marker.Clear();
+        Assert.False(marker.IsSet);
+        Assert.Equal(1, removals);
+
+        // The next fixed speed is a new change of state.
+        marker.Set();
+        Assert.Equal(2, writes);
+    }
+
+    [Fact]
+    public void ANoteLeftByADeadRunIsFoundByTheNextOne_AndIsGoneOnceTheFansAreHandedBack()
+    {
+        string settingsPath = TempSettingsFolder();
+
+        // Beside the settings file, not inside it: the settings describe what the user intended.
+        new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath)).Set();
+        Assert.Equal(Path.GetDirectoryName(settingsPath),
+            Path.GetDirectoryName(FixedFanSpeedMarker.PathFor(settingsPath)));
+
+        // The run that wrote the note is gone; the next one starts with the fans marked as ours.
+        var next = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        Assert.True(next.IsSet);
+
+        next.Clear();
+        Assert.False(new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath)).IsSet);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\0\0\0\0\0\0\0\0")]
+    [InlineData("not what NitroLite writes")]
+    public void AnyFileAtTheNotePathCountsAsTheNote(string contents)
+    {
+        // A power cut can leave the file truncated. Nothing is parsed, so the fans are still handed back.
+        string settingsPath = TempSettingsFolder();
+        File.WriteAllText(FixedFanSpeedMarker.PathFor(settingsPath), contents);
+
+        Assert.True(new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath)).IsSet);
+    }
+
+    [Fact]
+    public void ANoteThatCannotBeWrittenIsNotAnError()
+    {
+        var marker = new FixedFanSpeedMarker("unused", (_, _) => throw new IOException("read-only folder"), _ => { });
+
+        marker.Set();
+
+        Assert.False(marker.IsSet);
+    }
+
+    [Fact]
+    public async Task AFixedSpeedIsPrecededByTheNote_AndAConfirmedAutoRemovesIt()
+    {
+        string settingsPath = TempSettingsFolder();
+        var marker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        var write = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hardware = new StubHardware { FirstFanWriteWaitsFor = write.Task };
+        using var vm = await ReadyAsync(hardware, settingsPath: settingsPath, fanSpeedMarker: marker);
+
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.FanWritesStarted == 1);
+
+        // The write is still in flight and the note is already on disk: a process killed at this moment leaves it.
+        Assert.True(marker.IsSet);
+        Assert.True(File.Exists(FixedFanSpeedMarker.PathFor(settingsPath)));
+        Assert.Empty(hardware.FanWrites);
+
+        write.SetResult(true);
+        await WaitUntilAsync(() => hardware.FanWrites.Count > 0);
+
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Auto);
+        await WaitUntilAsync(() => hardware.FanWrites.Exists(w => w.Mode == FanMode.Auto));
+
+        Assert.False(marker.IsSet);
+        Assert.False(File.Exists(FixedFanSpeedMarker.PathFor(settingsPath)));
+    }
+
+    [Fact]
+    public async Task ARefusedHandBackKeepsTheNoteForTheNextStart()
+    {
+        string settingsPath = TempSettingsFolder();
+        var marker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        var hardware = new StubHardware();
+        using var vm = await ReadyAsync(hardware, settingsPath: settingsPath, fanSpeedMarker: marker);
+
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.FanWrites.Count > 0);
+        Assert.True(marker.IsSet);
+
+        // The firmware refuses the Auto write, so the exit ends with the fans still where the curve left them.
+        hardware.AcceptsFanWrites = false;
+        await vm.CleanExitAsync();
+
+        Assert.True(marker.IsSet);
+    }
+
+    [Fact]
+    public async Task ACleanExitThatHandsTheFansBack_RemovesTheNote()
+    {
+        string settingsPath = TempSettingsFolder();
+        var marker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        var hardware = new StubHardware();
+        using var vm = await ReadyAsync(hardware, settingsPath: settingsPath, fanSpeedMarker: marker);
+
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.FanWrites.Count > 0);
+        Assert.True(marker.IsSet);
+
+        // The exit every user makes. The fans are the firmware's again, so the next start has nothing to undo and
+        // must not write Auto over the machine before the user has said anything.
+        await vm.CleanExitAsync();
+
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
+        Assert.False(marker.IsSet);
+    }
+
+    [Fact]
+    public async Task ANoteFromARunThatDiedHandsTheFansBackBeforeTheCardIsRead()
+    {
+        // The fans were left at the curve's speed by a run that was killed. Whatever the machine reports, the
+        // firmware gets them back once, and only then is the card filled: it shows Auto and nothing writes a fixed
+        // speed over it, not even the curve the settings file still has armed.
+        string settingsPath = TempSettingsFolder();
+        new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath)).Set();
+        var marker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        var hardware = new StubHardware();
+        using var vm = await ReadyAsync(
+            hardware, new AppSettings { FanCurveEnabled = true }, fanSpeedMarker: marker, settingsPath: settingsPath);
+
+        Assert.Equal(FanMode.Auto, Assert.Single(hardware.FanWrites).Mode);
+        Assert.False(marker.IsSet);
+        Assert.Equal(FanMode.Auto, vm.SelectedFanMode?.Mode);
+
+        await vm.RefreshTelemetryAsync();
+        await Task.Delay(2500);
+
+        Assert.Single(hardware.FanWrites);
+    }
+
+    [Fact]
+    public async Task ARefusedStartUpHandBackKeepsTheNote_AndStillOpensTheWindow()
+    {
+        string settingsPath = TempSettingsFolder();
+        new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath)).Set();
+        var marker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        var hardware = new StubHardware { AcceptsFanWrites = false };
+        using var vm = await ReadyAsync(hardware, fanSpeedMarker: marker, settingsPath: settingsPath);
+
+        Assert.True(vm.IsReady);
+        Assert.Equal(FanMode.Auto, Assert.Single(hardware.FanWrites).Mode);
+
+        // The firmware did not take the fans back, so the next start has to try again.
+        Assert.True(marker.IsSet);
+    }
+
+    [Fact]
+    public async Task ANoteThatCannotBeWrittenDoesNotStopTheFanControl()
+    {
+        // The note is a safety net for the next start, not a condition for this one: a folder that cannot be written
+        // to leaves the window without that net and with the fan control working.
+        string blocker = Path.Combine(Path.GetTempPath(), "nitrolite-fansafety-blocker-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(blocker, "a file where a folder should be");
+        var marker = new FixedFanSpeedMarker(Path.Combine(blocker, FixedFanSpeedMarker.FileName));
+        var hardware = new StubHardware();
+        using var vm = await ReadyAsync(hardware, fanSpeedMarker: marker);
+
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.FanWrites.Count > 0);
+
+        Assert.Contains(hardware.FanWrites, w => w.Mode == FanMode.Custom);
+        Assert.False(marker.IsSet);
     }
 
     [Fact]

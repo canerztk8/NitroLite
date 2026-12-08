@@ -668,23 +668,18 @@ public partial class MainWindow : Window
     /// </remarks>
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (AllowClose) return;
-
         // Only the user's own close goes to the tray. A sign-out, a shutdown or the application shutting itself down
         // must be allowed to close the window: cancelling those holds up the session end on a window nobody can see.
         // The fans are handed back by the lifetime's ShutdownRequested handler, not here.
-        if (e.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown)
-        {
-            SaveWindowPosition();
-            return;
-        }
+        bool sessionEnding = e.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown;
+        var action = WindowCloseGate.Handle(AllowClose, sessionEnding, DesktopShell.TrayAvailable, SaveWindowPosition);
+        if (action == WindowCloseAction.Close) return;
 
         e.Cancel = true;
-        SaveWindowPosition();
 
         // No tray on this desktop (stock GNOME): hiding would leave the app running with nothing on screen to bring it
         // back, so it minimises to the dock instead and keeps running there.
-        if (!DesktopShell.TrayAvailable)
+        if (action == WindowCloseAction.MinimizeToDock)
         {
             WindowState = WindowState.Minimized;
             return;

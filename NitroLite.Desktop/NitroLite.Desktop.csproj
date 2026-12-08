@@ -107,6 +107,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The exit paths (AppLifecycle) and the window's close decision are internal, and the test suite drives them
+         against a fake host: the App and the Window themselves need a display. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>NitroLite.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The tray icon and the window icon. An AvaloniaResource rather than an EmbeddedResource because TrayIcon takes
          a WindowIcon, which is loaded through AssetLoader from avares://. -->
     <AvaloniaResource Include="app.ico" Link="Assets\app.ico" />
