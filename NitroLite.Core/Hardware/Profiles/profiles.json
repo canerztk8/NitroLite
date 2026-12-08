@@ -86,7 +86,7 @@
       },
       "muxSwitch": false,
       "unsupportedMethods": [],
-      "notes": "Single-zone or four-zone RGB depending on the SKU; the keyboard capability answer decides, not this file. The five codes disagree, so fourZoneKeyboard is deliberately absent rather than false: acer-wmi-linuwu reports four-zone RGB working on AN515-55, AN515-57 and AN515-58 (the 55 and 58 need a different lighting protocol), none on AN515-54, and says nothing about AN515-56. Sensor ids are the firmware-wide enum and are not measured on this model. unverified: no community report has confirmed this record yet."
+      "notes": "Single-zone or four-zone RGB depending on the SKU; the keyboard capability answer decides, not this file. The five codes disagree, so fourZoneKeyboard is deliberately absent rather than false: acer-wmi-linuwu reports four-zone RGB working on AN515-55, AN515-57 and AN515-58 (the 55 and 58 need a different lighting protocol), none on AN515-54, and says nothing about AN515-56. Sensor ids are the firmware-wide enum; a community report on an AN515-58 with BIOS 2.21 (issue 19) confirmed this layout and saw a MUX switchable over WMI. unverified: one model of five has reported."
     },
     {
       "id": "nitro-v-15-anv15-51",

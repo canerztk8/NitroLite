@@ -289,7 +289,7 @@ there is no official source to prefer.
 | AN515-55 | Nitro 5 | ✅ | ✅ | ✅ | — | — | S1 (LS#40) | profile, RGB corrected |
 | AN515-56 | Nitro 5 | — | — | — | — | — | none | profile, **test pending** |
 | AN515-57 | Nitro 5 | ✅ (linuwu README) | ✅ | ✅ | ✅ | BIOS V1.14 (S1 author's own) | S1, S2 (#88) | profile, RGB corrected |
-| AN515-58 | Nitro 5 | ✅ | ✅ | ✅ | ✅ (no effect on BIOS V2.19) | BIOS V2.19 | S1, S2 (#57) | profile, RGB corrected |
+| AN515-58 | Nitro 5 | ✅ | ✅ | ✅ | ✅ (no effect on BIOS V2.19) | BIOS V2.19; BIOS 2.21 (issue 19) | S1, S2 (#57), issue 19 | profile, RGB corrected; sensors confirmed on BIOS 2.21 (issue 19) |
 | AN517-41 | Nitro 5 | — | — | — | — | — | none | profile, **test pending** |
 | AN517-54 | Nitro 5 | ✅ | ✅ | ✅ | ✅ | — | S1 (DLS#5), S2 (#59) | profile, RGB confirmed |
 | ANV15-41 | Nitro V 15 | ❌ | ✅ | ✅ | — | — | S1 | profile, RGB confirmed |
@@ -475,6 +475,7 @@ Recorded so the next reader does not "fix" these back.
 | `PHIN16-71` / `PHIN16S-71` code validity | **unconfirmed** | check Acer's regional model lists; delete or correct |
 | PH16-72 / PHN16S-71 fan control | **source says ❌** | needs a machine; until then the UI may offer fan control that does nothing |
 | AN515-58 battery limiter on BIOS V2.19 | **source says accepted, no effect** | needs a machine on that BIOS |
+| AN515-58 on BIOS 2.21 (issue 19) | **report received, no fault named** — v1.4.2 with the elevated worker and no Acer service: the live probe and two runtime samples confirmed the sensor ids, the firmware advertises `0x3300` (Quiet, Default, Extreme, Turbo) and answers `GetGamingMiscSetting(0x09)=3` (a MUX switchable over WMI). NitroLite does not offer the switch there: the MUX write needs Acer's `dgpu_mode_capability` value, which Acer's software writes, and the value is absent on this machine. The issue body was cut before the keyboard-lighting table, so the lighting transport on this model is still unknown; a SINO WEALTH `258A:1007` HID device is present | the reporter's full report (Settings → copy the hardware report) and a note of what does not work; the keyboard-lighting table decides whether the four-zone protocol S1 describes is needed |
 | Per-key RGB keyboards | **not supported by design** | a separate method set; out of scope for the four-zone path |
 | ANV16S-41 four-zone colour over HID | **test pending** — the model is in the table and the protocol is confirmed on it by S7, not by this project | same check as the AN16-61 row, on a unit of that model |
 | ITE / Sonix / Chicony keyboard lighting | **no documented frame** — recognised, reported, never written | find a published frame or a capture from one of those machines before changing anything |

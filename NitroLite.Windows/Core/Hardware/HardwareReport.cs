@@ -227,14 +227,20 @@ public static class HardwareReport
             sb.AppendLine();
         }
 
+        // The probe runs at launch, before any worker exists, so its mux.switch row never saw the firmware's own
+        // GetGamingMiscSetting(0x09) answer. The live capabilities carry it, and the report prints it in the live
+        // selector table: a row that says "Unknown" above "3 (switchable over WMI)" is what an AN515-58 report showed
+        // (issue 19). With the answer in hand the row says what a probe run with that answer would have said.
+        var rows = CapabilityProbe.WithLiveMuxAnswer(probe, capabilities?.MuxSwitchOverWmi);
+
         sb.AppendLine("| Capability | Outcome | Detail |");
         sb.AppendLine("| --- | --- | --- |");
-        foreach (var capability in probe.Capabilities)
+        foreach (var capability in rows)
             sb.AppendLine($"| {Escape(capability.Capability)} | {capability.Outcome} | {Escape(capability.Detail)} |");
         sb.AppendLine();
 
         string Advertised(bool? available) => available == true ? "Backend advertised" : "Not established";
-        string Result(string key) => probe.Find(key)?.Outcome.ToString() ?? "Not probed";
+        string Result(string key) => rows.FirstOrDefault(c => c.Capability == key)?.Outcome.ToString() ?? "Not probed";
         var sensors = context?.SensorTrust?.RuntimeVerified == true ? "Runtime sample verified" : "No verified sample";
         PilotReport.Append(sb, sensors, sensors, Advertised(capabilities?.FanControl),
             Advertised(capabilities?.KeyboardLighting), Result(CapabilitySnapshot.KeyboardZones),
@@ -298,6 +304,9 @@ public static class HardwareReport
         AppendRow(sb, "Plausibility window", SensorPlausibility.Describe());
         sb.AppendLine();
 
+        AppendReadBackSection(sb, readBack);
+        AppendUnconfirmedControlsSection(sb);
+
         // The layers behind the firmware. Without this line a report showing "CPU 0 °C" cannot be told apart from a
         // machine whose thermal zone is also unavailable, which is the difference between a sensor-id fix and a
         // machine that has no thermal zone at all.
@@ -319,37 +328,6 @@ public static class HardwareReport
 
         if (context != null) AppendUsbHidTable(sb, context.UsbHid);
         if (context != null) AppendKeyboardLightingTable(sb, context.KeyboardLighting);
-
-        sb.AppendLine("| Read-back policy | Session failures | State |");
-        sb.AppendLine("| --- | --- | --- |");
-        if (readBack == null)
-        {
-            sb.AppendLine("| (direct-WMI backend not started) | - | - |");
-        }
-        else
-        {
-            foreach (var capability in ReadBackPolicy.AllCapabilities)
-            {
-                var state = readBack.IsPermanentlyDisabled(capability)
-                    ? "permanently disabled"
-                    : readBack.IsDisabled(capability) ? "disabled for this session" : "active";
-                sb.AppendLine($"| {Escape(capability)} | {readBack.ConsecutiveSessionFailures(capability)} | {state} |");
-            }
-        }
-        sb.AppendLine();
-
-        // What this session actually confirmed after a write. A control that was written and could not be read back
-        // belongs in the report: "the toggle says applied and nothing happens" is the report this line exists to stop
-        // being rediscovered from a screenshot.
-        var verification = SessionVerification.Shared.Describe();
-        if (verification.Length > 0)
-        {
-            sb.AppendLine("**Unconfirmed controls this session**");
-            sb.AppendLine();
-            foreach (var line in verification.Split(Environment.NewLine))
-                sb.AppendLine($"- {Escape(line)}");
-            sb.AppendLine();
-        }
 
         if (probe.Rejections.Count > 0)
         {
@@ -708,6 +686,54 @@ public static class HardwareReport
 
         var live = DebloatService.QueryServiceStatusDirect(name) ?? "Stopped";
         return (startType, live);
+    }
+
+    /// <summary>
+    /// The read-back policy table. It comes right after the sensor table on purpose: the GitHub link cuts the body
+    /// from the end (see <see cref="CompatibilityReportUrl"/>), and an AN515-58 report (issue 19) lost this table and
+    /// the one after it behind the telemetry and USB HID tables. Which controls were switched off is what says what
+    /// is broken on the machine; the tables that only describe it can be the ones a cut costs.
+    /// </summary>
+    private static void AppendReadBackSection(StringBuilder sb, ReadBackPolicy? readBack)
+    {
+        sb.AppendLine("| Read-back policy | Session failures | State |");
+        sb.AppendLine("| --- | --- | --- |");
+        if (readBack == null)
+        {
+            sb.AppendLine("| (direct-WMI backend not started) | - | - |");
+        }
+        else
+        {
+            foreach (var capability in ReadBackPolicy.AllCapabilities)
+            {
+                var state = readBack.IsPermanentlyDisabled(capability)
+                    ? "permanently disabled"
+                    : readBack.IsDisabled(capability) ? "disabled for this session" : "active";
+                sb.AppendLine($"| {Escape(capability)} | {readBack.ConsecutiveSessionFailures(capability)} | {state} |");
+            }
+        }
+        sb.AppendLine();
+    }
+
+    /// <summary>
+    /// What this session actually confirmed after a write. A control that was written and could not be read back
+    /// belongs in the report: "the toggle says applied and nothing happens" is the report this line exists to stop
+    /// being rediscovered from a screenshot.
+    /// <para>
+    /// It follows the read-back table rather than leading it because it has no fixed length: a session that tried
+    /// everything can list a dozen controls, and the bounded table must not be the part a cut removes.
+    /// </para>
+    /// </summary>
+    private static void AppendUnconfirmedControlsSection(StringBuilder sb)
+    {
+        var verification = SessionVerification.Shared.Describe();
+        if (verification.Length == 0) return;
+
+        sb.AppendLine("**Unconfirmed controls this session**");
+        sb.AppendLine();
+        foreach (var line in verification.Split(Environment.NewLine))
+            sb.AppendLine($"- {Escape(line)}");
+        sb.AppendLine();
     }
 
     /// <summary>
