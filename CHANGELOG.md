@@ -24,6 +24,19 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 - In Chinese the Turbo and Eco modes are named 极速 and 节能, so they read like the other modes on the Modes page, in
   the game profiles and in the tray menu. The other languages keep the words Turbo and Eco.
 
+**Fixes**
+- Nitro V 16 ANV16-42 with BIOS 1.09 (issue #17): `NitroLite.exe --mode …` from a terminal that is not run as
+  administrator printed nothing and exited with `0` although the mode did not change, because Acer's service accepts
+  the request and the firmware ignores it. The command now writes nothing in that case, says that the mode on this
+  model needs the elevated helper, and exits with `1`. From an administrator terminal it works as before.
+- On the same model the firmware can answer a mode write with an error status and switch the mode anyway. NitroLite
+  now reads the mode back after such an answer and counts the write as applied when the firmware reports it. Before,
+  the first such write of a session made every later mode write of that session fail without being sent, and counted
+  toward switching the mode off for good. If an earlier version had already switched the mode off for good on this
+  model, it stays off until you press **Rescan** on the Settings page once after updating.
+- The log now keeps the status the firmware answered to a refused write, and the hardware report names the mode that
+  was asked for in its "Unconfirmed controls this session" list (it used to say "wrote ?").
+
 ## [1.4.2] - 2026-12-05
 
 > Not tried on the AN16-61 yet. On that laptop, please pick Turbo once in NitroLite with the charger plugged in,

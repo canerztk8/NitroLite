@@ -481,8 +481,27 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
         if (UseWindowsModes) return SetWindowsPowerMode(mode);
 
+        // The profile says the service cannot switch this model's mode: it answers "done" and the firmware ignores the
+        // request (issue 17), so only the direct helper is asked. Without the helper nothing can do the write, and the
+        // service must not be asked in its place: a one-shot --mode from a normal terminal used to exit 0 on that
+        // answer while the mode stayed where it was. The profile was awaited by the lookup above.
+        if (backend == _agent && PreferModeAndTelemetryWmi)
+        {
+            ModeWriteRefusal = "on this model the mode is switched by the direct WMI helper, which is not running";
+            AppLog.Warn("The operating mode was not sent", ModeWriteRefusal);
+            return false;
+        }
+
+        ModeWriteRefusal = null;
         return await backend.SetOperatingModeAsync(mode).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Why the last operating-mode write was not sent to any backend, or null when it was sent (applied or not). The
+    /// one-shot <c>--mode</c> command prints it, because it is the one refusal with a way forward: the helper runs in a
+    /// process that was started as administrator.
+    /// </summary>
+    public string? ModeWriteRefusal { get; private set; }
 
     /// <summary>
     /// True when the matched profile (and BIOS) sends the operating mode through the keyboard controller. From the

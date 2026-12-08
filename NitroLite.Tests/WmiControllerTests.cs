@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Wmi;
+using NitroLite.Core.Hardware.Verification;
 using Xunit;
 
 namespace NitroLite.Tests;
@@ -125,6 +126,83 @@ public class WmiControllerTests
         Assert.True(next.Applied);
         Assert.False(policy.IsDisabled(ReadBackPolicy.KeyboardLighting));
         Assert.Equal(0, policy.ConsecutiveSessionFailures(ReadBackPolicy.KeyboardLighting));
+    }
+
+    [Fact]
+    public async Task ReadBack_ARefusedWriteTheFirmwareApplied_IsConfirmed_WhenTheControlAsksToBeReadBack()
+    {
+        // The ANV16-42 (issue 17): the mode setter answers with an error status and the firmware switches the mode
+        // anyway. Taken at its word, the refusal was the third of three sessions for a control that works.
+        var settings = new AppSettings();
+        settings.CapabilitySessionFailures[ReadBackPolicy.OperatingMode] = ReadBackPolicy.SessionsBeforePermanentDisable - 1;
+        var verification = new SessionVerification();
+        var policy = new ReadBackPolicy(settings, NoDelay, verification);
+        var stored = OperatingMode.Quiet;
+
+        var result = await policy.ApplyAsync(
+            ReadBackPolicy.OperatingMode,
+            write: () => { stored = OperatingMode.Default; return Task.FromResult(false); },
+            readBack: () => Task.FromResult<OperatingMode?>(stored),
+            matches: value => value == OperatingMode.Default,
+            requested: "Default",
+            readBackAfterRefusal: true);
+
+        Assert.True(result.Applied);
+        Assert.True(result.Verified);
+        Assert.Equal(1, result.Attempts);
+        Assert.Equal("Default", result.Observed);
+        Assert.False(policy.IsDisabled(ReadBackPolicy.OperatingMode));
+        Assert.False(policy.IsPermanentlyDisabled(ReadBackPolicy.OperatingMode));
+        Assert.Equal(0, policy.ConsecutiveSessionFailures(ReadBackPolicy.OperatingMode));
+        Assert.Null(verification.For(ReadBackPolicy.OperatingMode));
+    }
+
+    [Fact]
+    public async Task ReadBack_ARefusedWrite_IsNotReadBack_ForAControlThatDidNotAskForIt()
+    {
+        var settings = new AppSettings();
+        var policy = new ReadBackPolicy(settings, NoDelay);
+        int reads = 0, writes = 0;
+
+        var result = await policy.ApplyAsync(
+            ReadBackPolicy.FanBehavior,
+            write: () => { writes++; return Task.FromResult(false); },
+            readBack: () => { reads++; return Task.FromResult<FanMode?>(FanMode.Max); },
+            matches: value => value == FanMode.Max);
+
+        // Every other control keeps the refusal as the last word: a read-back that would agree is never taken.
+        Assert.False(result.Applied);
+        Assert.Equal(0, reads);
+        Assert.Equal(ReadBackPolicy.MaxAttempts, writes);
+        Assert.Equal("the write was refused", result.Error);
+        Assert.True(result.DisabledForSession);
+        Assert.Equal(1, policy.ConsecutiveSessionFailures(ReadBackPolicy.FanBehavior));
+    }
+
+    [Fact]
+    public async Task ReadBack_ARefusedWriteTheFirmwareIgnored_StillDisablesTheControl()
+    {
+        var settings = new AppSettings();
+        var verification = new SessionVerification();
+        var policy = new ReadBackPolicy(settings, NoDelay, verification);
+
+        var result = await policy.ApplyAsync(
+            ReadBackPolicy.OperatingMode,
+            write: () => Task.FromResult(false),
+            readBack: () => Task.FromResult<OperatingMode?>(OperatingMode.Quiet),
+            matches: value => value == OperatingMode.Default,
+            requested: "Default",
+            readBackAfterRefusal: true);
+
+        Assert.False(result.Applied);
+        Assert.Equal(ReadBackPolicy.MaxAttempts, result.Attempts);
+        Assert.True(result.DisabledForSession);
+        Assert.Equal(1, policy.ConsecutiveSessionFailures(ReadBackPolicy.OperatingMode));
+
+        // The report names the mode that was asked for, not a question mark.
+        Assert.Equal("the write was refused and the read-back returned Quiet", result.Error);
+        Assert.Contains("wrote Default", verification.Describe(), StringComparison.Ordinal);
+        Assert.Contains("reports Quiet", verification.Describe(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -841,6 +919,67 @@ public class WmiControllerTests
     }
 
     [Fact]
+    public async Task PartialAgent_WithoutTheHelper_NeverAsksTheServiceForTheMode()
+    {
+        // The ANV16-42's service answers "done" to a mode request the firmware ignores (issue 17). A --mode from a
+        // normal terminal used to exit 0 on that answer while the mode stayed where it was.
+        var agent = new RecordingController("AASSvc") { CanSwitchModes = true };
+        var wmi = new RecordingController("WMI");
+        using var hybrid = new HybridHardwareController(agent, wmiFactory: () => wmi, useDirectWmi: () => true)
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => false
+        };
+
+        Assert.False(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(0, agent.SetOperatingModeCalls);
+        Assert.Equal(0, wmi.SetOperatingModeCalls);
+        Assert.NotNull(hybrid.ModeWriteRefusal);
+
+        // The route the one-shot command takes answers the same way.
+        Assert.False(await hybrid.SetCommandModeAsync(OperatingMode.Default));
+        Assert.Equal(0, agent.SetOperatingModeCalls);
+        Assert.Equal(0, wmi.SetOperatingModeCalls);
+
+        // With the helper up the refusal is gone: the mode goes to the helper and nowhere else.
+        hybrid.IsElevated = () => true;
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(1, wmi.SetOperatingModeCalls);
+        Assert.Equal(0, agent.SetOperatingModeCalls);
+        Assert.Null(hybrid.ModeWriteRefusal);
+    }
+
+    [Fact]
+    public async Task FullAgent_WithoutTheProfileFlag_KeepsSendingTheModeToTheService()
+    {
+        // Only a profile that says so keeps the mode off the service; every other model is asked as before.
+        var agent = new RecordingController("AASSvc") { CanSwitchModes = true };
+        using var hybrid = new HybridHardwareController(agent, useDirectWmi: () => true);
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(1, agent.SetOperatingModeCalls);
+        Assert.Null(hybrid.ModeWriteRefusal);
+    }
+
+    [Fact]
+    public async Task PartialAgent_PinnedToTheServiceByTheUser_StillSendsTheModeToTheService()
+    {
+        // The settings switch that pins every write to the Acer service is the emergency rollback, and it wins.
+        var agent = new RecordingController("AASSvc") { CanSwitchModes = true };
+        var wmi = new RecordingController("WMI");
+        using var hybrid = new HybridHardwareController(agent, wmiFactory: () => wmi, useDirectWmi: () => false)
+        {
+            PreferWmiForModeAndTelemetry = () => true,
+            IsElevated = () => true
+        };
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(1, agent.SetOperatingModeCalls);
+        Assert.Equal(0, wmi.SetOperatingModeCalls);
+        Assert.Null(hybrid.ModeWriteRefusal);
+    }
+
+    [Fact]
     public async Task KnownUnsupportedFans_DoNotReachAnyBackend()
     {
         var agent = new RecordingController("AASSvc");
@@ -916,13 +1055,18 @@ public class WmiControllerTests
         Assert.False(await hybrid.AutoStartDirectWmiAsync());
         Assert.False((await hybrid.GetCapabilitiesAsync()).OperatingModeControl);
         Assert.Same(agent.MonitorSample, await hybrid.GetTelemetryAsync());
-        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
-        Assert.Equal(1, agent.SetOperatingModeCalls);
+
+        // No helper, so no mode: the service would answer "done" to a write the firmware ignores (issue 17).
+        Assert.False(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(0, agent.SetOperatingModeCalls);
         Assert.Equal(0, created);
 
         Assert.True(await hybrid.StartDirectWmiAsync());
         Assert.True((await hybrid.GetCapabilitiesAsync()).OperatingModeControl);
         Assert.Same(wmi.MonitorSample, await hybrid.GetTelemetryAsync());
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
+        Assert.Equal(1, wmi.SetOperatingModeCalls);
+        Assert.Equal(0, agent.SetOperatingModeCalls);
     }
 
     [Fact]

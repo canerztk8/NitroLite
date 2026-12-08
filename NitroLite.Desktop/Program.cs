@@ -459,7 +459,25 @@ internal static class Program
                 var operation = hardware.SetOperatingModeAsync(mode);
 #endif
                 bool reached = operation.GetAwaiter().GetResult();
-                if (!reached) Console.Error.WriteLine($"Operating mode {mode} could not be confirmed.");
+#if WINDOWS
+                // A model whose service only pretends to switch the mode does not get the write at all (issue 17). The
+                // command then says why; every other failure stays the short line.
+                string? notSent = (hardware as HybridHardwareController)?.ModeWriteRefusal;
+
+                // The way forward is elevation only for a process that does not hold it yet. An elevated one whose
+                // helper did not start has a different problem, and the log names it.
+                bool needsElevation = hardware is HybridHardwareController { IsElevated: var isElevated } && !isElevated();
+#else
+                string? notSent = null;
+                bool needsElevation = false;
+#endif
+                if (notSent != null)
+                {
+                    Console.Error.WriteLine($"Operating mode {mode} was not changed: {notSent}.");
+                    if (needsElevation)
+                        Console.Error.WriteLine("Start NitroLite as administrator and run the command again.");
+                }
+                else if (!reached) Console.Error.WriteLine($"Operating mode {mode} could not be confirmed.");
 #if WINDOWS
                 // The keyboard-controller route cannot read the firmware mode: success means the frame went out, no more.
                 // The exit code stays 0 (the write itself worked); the sentence keeps a script from reading it as verified.

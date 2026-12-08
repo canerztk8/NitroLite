@@ -291,13 +291,22 @@ public sealed class ReadBackPolicy
     /// is switched off for the session, but it is not counted toward the permanent disable. Used for a leg of a write
     /// whose read-back has never been measured on real hardware (the GPU fan). Null means every mismatch counts.
     /// </param>
+    /// <param name="readBackAfterRefusal">
+    /// Optional. True for a control whose setter is known to answer with an error status on a firmware that applies
+    /// the write anyway: the refused write is then followed by the read-back like an accepted one, and a machine that
+    /// reports the requested value has applied it. The ANV16-42 does this to the operating mode (issue 17): its first
+    /// refused write used to switch the mode off for the session and count it toward the permanent disable, on a
+    /// machine whose firmware had switched. False keeps a refusal as the last word, which is right for every other
+    /// control.
+    /// </param>
     public async Task<ReadBackResult> ApplyAsync<T>(
         string capability,
         Func<Task<bool>> write,
         Func<Task<T?>> readBack,
         Func<T, bool> matches,
         string requested = "",
-        Func<T, bool>? mismatchCounts = null) where T : struct
+        Func<T, bool>? mismatchCounts = null,
+        bool readBackAfterRefusal = false) where T : struct
     {
         if (IsDisabled(capability)) return ReadBackResult.AlreadyDisabled();
 
@@ -308,39 +317,52 @@ public sealed class ReadBackPolicy
         {
             try
             {
-                if (!await write().ConfigureAwait(false))
+                bool accepted = await write().ConfigureAwait(false);
+                if (!accepted && !readBackAfterRefusal)
                 {
                     lastError = "the write was refused";
                     lastCounts = true;
+                    continue;
                 }
-                else
+
+                // The first read gets the settle delay: the EC, and the Care Center agent behind the charge
+                // limit, both answer with the old value for a moment after accepting a command.
+                await _delay(attempt == 1 ? SettleDelay : RetryDelay).ConfigureAwait(false);
+
+                var observed = await readBack().ConfigureAwait(false);
+                if (observed.HasValue && matches(observed.Value))
                 {
-                    // The first read gets the settle delay: the EC, and the Care Center agent behind the charge
-                    // limit, both answer with the old value for a moment after accepting a command.
-                    await _delay(attempt == 1 ? SettleDelay : RetryDelay).ConfigureAwait(false);
-
-                    var observed = await readBack().ConfigureAwait(false);
-                    if (observed.HasValue && matches(observed.Value))
+                    if (!accepted)
                     {
-                        // A working capability must never carry a failure count into the next session.
-                        _settings.CapabilitySessionFailures.Remove(capability);
-                        _countedThisSession.Remove(capability);
-                        _confirmedThisSession.Add(capability);
-                        _verification.Confirm(capability);
-
-                        return ReadBackResult.Success(attempt) with
-                        {
-                            Control = capability,
-                            Observed = Show(observed.Value)
-                        };
+                        // Said once per write, because it is the one answer that says the setter's status cannot be
+                        // trusted on this firmware.
+                        var what = string.IsNullOrEmpty(requested) ? "the write" : requested;
+                        AppLog.Info("The firmware applied a write its setter had refused",
+                            $"{capability}: the setter refused {what}, and the read-back returned {Show(observed.Value)}");
                     }
 
-                    lastObserved = observed.HasValue ? Show(observed.Value) : "";
-                    lastCounts = !observed.HasValue || mismatchCounts is null || mismatchCounts(observed.Value);
-                    lastError = observed.HasValue
-                        ? $"read-back returned {Show(observed.Value)}, which is not the value that was written"
-                        : "read-back returned nothing";
+                    // A working capability must never carry a failure count into the next session.
+                    _settings.CapabilitySessionFailures.Remove(capability);
+                    _countedThisSession.Remove(capability);
+                    _confirmedThisSession.Add(capability);
+                    _verification.Confirm(capability);
+
+                    return ReadBackResult.Success(attempt) with
+                    {
+                        Control = capability,
+                        Observed = Show(observed.Value)
+                    };
                 }
+
+                lastObserved = observed.HasValue ? Show(observed.Value) : "";
+                lastCounts = !observed.HasValue || mismatchCounts is null || mismatchCounts(observed.Value);
+                lastError = !accepted
+                    ? observed.HasValue
+                        ? $"the write was refused and the read-back returned {lastObserved}"
+                        : "the write was refused and the read-back returned nothing"
+                    : observed.HasValue
+                        ? $"read-back returned {lastObserved}, which is not the value that was written"
+                        : "read-back returned nothing";
             }
             catch (WmiTransportUnavailableException ex)
             {
