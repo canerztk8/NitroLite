@@ -57,6 +57,13 @@ warning: the window owns the fans and may put its own setting back on its next t
 A flag NitroLite does not know (a typo such as `--minimzed`) is reported on stderr instead of being silently ignored.
 Exit codes: `0` applied, `1` the hardware refused, `2` timed out, `3` the command line was wrong.
 
+On a model whose operating mode goes through the direct WMI helper (Nitro V 16 ANV16-42), `--mode` belongs in a
+terminal that is run as administrator, where the helper starts by itself. While Acer's service is answering, the
+command from a normal terminal changes nothing: it says on stderr that the mode on this model needs the helper and
+exits with `1`, because the service would accept the request without the firmware acting on it. If an earlier version
+had already switched the mode off for good on this model, it stays off until you press **Rescan** on the Settings
+page once after updating.
+
 ---
 
 [< Back to Home](https://github.com/canerztk8/NitroLite/wiki)

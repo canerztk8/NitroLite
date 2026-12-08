@@ -10,6 +10,7 @@ using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Lighting;
 using NitroLite.Core.Hardware.Wmi;
+using NitroLite.Core.Hardware.Verification;
 using NitroLite.Desktop;
 using NitroLite.Linux;
 using NitroLite.Windows;
@@ -42,6 +43,12 @@ public sealed class CleanupBTests : IDisposable
         public List<(FanMode Cpu, FanMode Gpu)> Behaviours { get; } = new();
         public List<(int Cpu, int Gpu)> Speeds { get; } = new();
         public bool FailWrites { get; set; }
+
+        /// <summary>The mode setter answers an error status; the mode is applied unless <see cref="IgnoreModeWrites"/> is set.</summary>
+        public bool RefuseModeWrites { get; set; }
+
+        /// <summary>The mode setter is refused and the firmware keeps the mode it had.</summary>
+        public bool IgnoreModeWrites { get; set; }
 
         /// <summary>Every write in order: "speed:60,60", "behaviour:Auto,Auto", "mode:Turbo".</summary>
         public List<string> Log { get; } = new();
@@ -91,8 +98,12 @@ public sealed class CleanupBTests : IDisposable
         public WmiOperationResult SetOperatingMode(OperatingMode mode)
         {
             Record($"mode:{mode}");
-            _mode = mode;
-            return WmiOperationResult.Success();
+            if (!IgnoreModeWrites) _mode = mode;
+
+            // The ANV16-42's firmware: an error status for a write it applies.
+            return RefuseModeWrites
+                ? WmiOperationResult.StatusError("SetGamingMiscSetting(0x0B) status 0x01")
+                : WmiOperationResult.Success();
         }
         public WmiOperationResult SetMuxMode(GpuOperatingMode mode) => WmiOperationResult.Success();
         public WmiOperationResult SetBatteryLimit(BatteryChargeMode mode) => WmiOperationResult.Success();
@@ -927,6 +938,44 @@ public sealed class CleanupBTests : IDisposable
 
         Assert.Equal(2, farm.Workers.Count);
         Assert.DoesNotContain(farm.Workers[1].Executor.Log, e => e.StartsWith("speed:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Controller_ModeTheSetterRefusedButTheFirmwareApplied_IsConfirmedByTheReadBack()
+    {
+        // The ANV16-42 (issue 17) answers the mode setter with an error status and switches the mode anyway.
+        using var farm = new WorkerFarm((_, executor) => executor.RefuseModeWrites = true);
+        var verification = new SessionVerification();
+        using var controller = new WmiHardwareController(
+            farm.Launcher, new ReadBackPolicy(new AppSettings(), NoDelay, verification));
+
+        Assert.True(await controller.SetOperatingModeAsync(OperatingMode.Quiet));
+        Assert.Equal(new[] { "mode:Quiet" }, farm.Workers[0].Executor.Log);
+        Assert.False(controller.ReadBack.IsDisabled(ReadBackPolicy.OperatingMode));
+        Assert.Equal(0, controller.ReadBack.ConsecutiveSessionFailures(ReadBackPolicy.OperatingMode));
+        Assert.Null(verification.For(ReadBackPolicy.OperatingMode));
+    }
+
+    [Fact]
+    public async Task Controller_ModeTheSetterRefusedAndTheFirmwareIgnored_DisablesTheModeForTheSession()
+    {
+        using var farm = new WorkerFarm((_, executor) =>
+        {
+            executor.RefuseModeWrites = true;
+            executor.IgnoreModeWrites = true;
+        });
+        var verification = new SessionVerification();
+        using var controller = new WmiHardwareController(
+            farm.Launcher, new ReadBackPolicy(new AppSettings(), NoDelay, verification));
+
+        Assert.False(await controller.SetOperatingModeAsync(OperatingMode.Quiet));
+        Assert.Equal(ReadBackPolicy.MaxAttempts,
+            farm.Workers[0].Executor.Log.Count(e => e.StartsWith("mode:", StringComparison.Ordinal)));
+        Assert.True(controller.ReadBack.IsDisabled(ReadBackPolicy.OperatingMode));
+        Assert.Equal(1, controller.ReadBack.ConsecutiveSessionFailures(ReadBackPolicy.OperatingMode));
+
+        // The report says which mode was asked for.
+        Assert.Contains("Operating mode: wrote Quiet", verification.Describe(), StringComparison.Ordinal);
     }
 
     [Fact]

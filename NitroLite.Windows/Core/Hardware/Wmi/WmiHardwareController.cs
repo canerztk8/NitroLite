@@ -493,12 +493,16 @@ public sealed class WmiHardwareController : IHardwareController
         // not-supported is honest; the caller falls back to the Windows power plan, which does work there.
         if (!DirectModeWriteAvailable) return false;
 
+        // The status byte is not the last word on this control: the ANV16-42 answers the mode setter with an error
+        // status and switches the mode anyway (issue 17), so a refused write is read back like an accepted one.
         var result = await ApplyAsync(
             ReadBackPolicy.OperatingMode,
             write: () => WriteOrThrowAsync(WmiWorkerCommand.SetOperatingMode,
                 new JsonObject { ["mode"] = (int)mode }),
             readBack: GetOperatingModeAsync,
-            matches: observed => observed == mode).ConfigureAwait(false);
+            matches: observed => observed == mode,
+            requested: mode.ToString(),
+            readBackAfterRefusal: true).ConfigureAwait(false);
 
         return result.Applied;
     }
@@ -1133,7 +1137,8 @@ public sealed class WmiHardwareController : IHardwareController
         Func<Task<T?>> readBack,
         Func<T, bool> matches,
         string requested = "",
-        Func<T, bool>? mismatchCounts = null) where T : struct
+        Func<T, bool>? mismatchCounts = null,
+        bool readBackAfterRefusal = false) where T : struct
     {
         // A disposed controller writes nothing. Not counted against the capability: nothing reached the hardware.
         if (_disposed) return ReadBackResult.NoTransport("the WMI backend has been disposed");
@@ -1147,7 +1152,7 @@ public sealed class WmiHardwareController : IHardwareController
             if (!await EnsureConnectedAsync().ConfigureAwait(false))
                 return ReadBackResult.NoTransport();
 
-            return await _readBack.ApplyAsync(capability, write, readBack, matches, requested, mismatchCounts).ConfigureAwait(false);
+            return await _readBack.ApplyAsync(capability, write, readBack, matches, requested, mismatchCounts, readBackAfterRefusal).ConfigureAwait(false);
         }
         finally
         {
@@ -1203,6 +1208,11 @@ public sealed class WmiHardwareController : IHardwareController
         // the control off for good.
         if (!response.Ok && string.Equals(response.ErrorCode, WmiOperationResult.CodeNotSupported, StringComparison.Ordinal))
             throw new WmiCapabilityNotSupportedException(string.IsNullOrWhiteSpace(response.Error) ? null : response.Error);
+
+        // The policy only hears "refused". The worker's sentence carries the status byte the firmware answered, which
+        // is what tells a firmware that declined from one that applied the write and reported an error anyway, so it
+        // is kept where the next log can be read: an ANV16-42 report (issue 17) could not say which of the two it was.
+        if (!response.Ok) AppLog.Info("The WMI worker refused a write", $"{command}: {DescribeWorkerRefusal(response)}");
 
         return response.Ok;
     }
