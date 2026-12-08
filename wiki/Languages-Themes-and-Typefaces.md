@@ -3,8 +3,8 @@
 **Nine languages.** English, Türkçe, Deutsch, Español, Русский, Português, हिन्दी, Bahasa Indonesia and 简体中文. Pick one
 in **Settings → Language**; NitroLite restarts itself in about a second to apply it. On first launch it follows the
 Windows display language when it is one of the nine, and falls back to English otherwise. Numbers, percentages and
-dates follow the chosen language; technical terms (Boost, OSD, MUX) stay untranslated, and so does Turbo in every
-language but Chinese, which names that mode 极速. The Chinese catalogue
+dates follow the chosen language; technical terms (Boost, OSD, MUX) stay untranslated, and so do Turbo and Eco in
+every language but Chinese, which names those modes 极速 and 节能. The Chinese catalogue
 is Simplified only: a Windows display language set to Traditional Chinese (zh-TW or zh-HK) also opens in it.
 
 The translations were written by the author, not by native speakers. If a word reads wrong in your language, please

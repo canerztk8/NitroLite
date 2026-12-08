@@ -152,11 +152,11 @@ public class LocalizationCatalogTests
     }
 
     [Fact]
-    public void ChineseNamesTheTurboModeInChinese()
+    public void ChineseNamesTurboAndEcoInChinese()
     {
-        // The other languages keep the word Turbo. In Chinese the owner asked for it to read as a word, like the modes
-        // beside it (issue #18). One key feeds the Modes page, the game profiles and the tray menu, and the same name
-        // is what the game profile service and the log print, so both lookups are pinned.
+        // The other languages keep the words Turbo and Eco. In Chinese the owner asked for them to read as words, like
+        // the modes beside them (issue #18). One key per mode feeds the Modes page, the game profiles and the tray
+        // menu, and the same name is what the game profile service and the log print, so both lookups are pinned.
         var original = Loc.Language;
         try
         {
@@ -164,6 +164,8 @@ public class LocalizationCatalogTests
 
             Assert.Equal("极速", Loc.T("Turbo"));
             Assert.Equal("极速", ModePolicy.DisplayName(OperatingMode.Turbo));
+            Assert.Equal("节能", Loc.T("Eco"));
+            Assert.Equal("节能", ModePolicy.DisplayName(OperatingMode.Eco));
         }
         finally
         {
