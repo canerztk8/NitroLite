@@ -1,3 +1,9 @@
+# ARCHIVED 2026-12-08: retired WPF gate script, kept only as a record of the gate it closed.
+# It builds NitroLite.sln and scans NitroLite\*.cs in the folder it sits in (the solution is at the repository
+# root and the WPF sources are gone), so it stops before its verdict; its failure branch also ends with exit
+# code 0. It is not maintained; the regression suite of the current tree is NitroLite.Tests, run with
+# "dotnet test NitroLite.Tests".
+
 # Empirical Verification & Stress Test Harness for Challenger Gate R3_1
 # Milestone 1: Power Automation (R1), Battery Telemetry (R2), Hardware Protection (R4)
 $ErrorActionPreference = "Stop"

@@ -659,6 +659,32 @@ $Tier1Services = @(
     "AcerDeviceEnablingServiceV2" # OOBE store provisioning background worker
 )
 
+# The state before the change is written to a restore file, which the rollback script in 7.1 reads to put every
+# service and the logon task back to the startup type and state it had (a service that was Manual stays Manual).
+# A file from an earlier run is kept: it holds the state from before the first debloat, not from before this one.
+$restoreFile = Join-Path $env:USERPROFILE "AcerNitroSense-debloat-restore.csv"
+if (-not (Test-Path $restoreFile)) {
+    $restore = @(foreach ($svcName in $Tier1Services) {
+        $service = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+        if ($service) {
+            [pscustomobject]@{ Kind = "Service"; Name = $svcName; Status = [string]$service.Status; StartType = [string]$service.StartType }
+        }
+    })
+    $task = Get-ScheduledTask -TaskName "NitroSenseLauncher" -ErrorAction SilentlyContinue
+    if ($task) {
+        $restore += [pscustomobject]@{ Kind = "Task"; Name = "NitroSenseLauncher"; Status = [string]$task.State; StartType = "" }
+    }
+    try {
+        $restore | Export-Csv -Path $restoreFile -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+        Write-Host "State before the change written to $restoreFile; the rollback script in section 7.1 reads it." -ForegroundColor Cyan
+    } catch {
+        Write-Error "The state before the change could not be written to $restoreFile ($($_.Exception.Message)); nothing is changed."
+        exit 1
+    }
+} else {
+    Write-Host "Restore file from an earlier run kept: $restoreFile" -ForegroundColor Cyan
+}
+
 Write-Host "Stopping and disabling Tier 1 Acer telemetry services..." -ForegroundColor Cyan
 
 foreach ($svcName in $Tier1Services) {
@@ -696,6 +722,8 @@ To prevent NitroSense from auto-launching on boot while keeping it available on 
 ```powershell
 # Run in Elevated PowerShell (Administrator)
 # Disables the logon scheduled task that auto-launches the 485 MB Electron UI
+# When the script in 6.2 ran first, the state of the task before this change is in its restore file and the
+# rollback script in 7.1 restores it; without that file the task has to be enabled again by hand.
 Disable-ScheduledTask -TaskName "NitroSenseLauncher" -ErrorAction SilentlyContinue
 Write-Host "NitroSense auto-launch disabled. Launch NitroSense manually from Start Menu when needed." -ForegroundColor Green
 ```
@@ -733,12 +761,12 @@ For users who prefer using the standard Windows graphical interface:
 
 ### 7.1 Method 1: One-Click PowerShell Factory Rollback
 
-If you ever wish to completely reverse all changes and restore every service to its factory default Automatic and Running state:
+If you ever wish to completely reverse all changes, this script puts every service and the logon task back to the state the script in 6.2 recorded before the debloat (a service that was `Manual` goes back to `Manual`, not to `Automatic`):
 
 ```powershell
 # ==============================================================================
 # Acer Nitro AN16-41 Complete Factory Rollback Script
-# Restores all Acer Services and Scheduled Tasks to Factory Defaults
+# Restores every Acer service and the scheduled task to the state recorded before the debloat
 # ==============================================================================
 
 # Ensure script is running with administrative privileges
@@ -747,37 +775,49 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     exit 1
 }
 
-$AllServices = @(
-    "AcerServiceSvc",
-    "ASMSvc",
-    "AcerDIAgentSvis",
-    "AcerEZSvc",
-    "AcerDeviceInfoAgentService",
-    "AcerDeviceEnablingServiceV2"
-)
+# The state before the debloat is in the restore file written by the script in section 6.2. Without that file the
+# previous startup type of each service is unknown, so nothing is changed rather than guessing "Automatic".
+$restoreFile = Join-Path $env:USERPROFILE "AcerNitroSense-debloat-restore.csv"
+if (-not (Test-Path $restoreFile)) {
+    Write-Error "Restore file not found: $restoreFile. Nothing is changed; restore the services by hand as described in section 7.2."
+    exit 1
+}
+$restore = @(Import-Csv -Path $restoreFile)
 
-Write-Host "Restoring Acer services to factory default configuration..." -ForegroundColor Cyan
+Write-Host "Restoring Acer services and tasks from $restoreFile..." -ForegroundColor Cyan
 
-foreach ($svcName in $AllServices) {
-    $service = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+foreach ($row in ($restore | Where-Object { $_.Kind -eq "Service" })) {
+    $service = Get-Service -Name $row.Name -ErrorAction SilentlyContinue
     if ($service) {
-        Write-Host "Restoring: $($service.DisplayName) ($svcName)..." -NoNewline
+        Write-Host "Restoring: $($service.DisplayName) ($($row.Name)) to $($row.StartType) / $($row.Status)..." -NoNewline
         try {
-            Set-Service -Name $svcName -StartupType Automatic -ErrorAction Stop
-            Start-Service -Name $svcName -ErrorAction Stop
-            Write-Host " [RESTORED & RUNNING]" -ForegroundColor Green
+            Set-Service -Name $row.Name -StartupType $row.StartType -ErrorAction Stop
+            if ($row.Status -eq "Running") {
+                Start-Service -Name $row.Name -ErrorAction Stop
+            }
+            Write-Host " [RESTORED]" -ForegroundColor Green
         } catch {
             Write-Host " [FAILED: $($_.Exception.Message)]" -ForegroundColor Red
         }
+    } else {
+        Write-Host "Service $($row.Name) not found." -ForegroundColor Yellow
     }
 }
 
-# Re-enable the NitroSense auto-launch scheduled task
-Enable-ScheduledTask -TaskName "NitroSenseLauncher" -ErrorAction SilentlyContinue
-Write-Host "NitroSenseLauncher scheduled task re-enabled." -ForegroundColor Green
+# The logon task goes back to its recorded state: enabled unless it was disabled before the debloat.
+$taskRow = $restore | Where-Object { $_.Kind -eq "Task" } | Select-Object -First 1
+if ($taskRow -and $taskRow.Status -ne "Disabled") {
+    Enable-ScheduledTask -TaskName $taskRow.Name -ErrorAction SilentlyContinue
+    Write-Host "$($taskRow.Name) scheduled task enabled again (recorded state: $($taskRow.Status))." -ForegroundColor Green
+} elseif ($taskRow) {
+    Disable-ScheduledTask -TaskName $taskRow.Name -ErrorAction SilentlyContinue
+    Write-Host "$($taskRow.Name) scheduled task left disabled (recorded state: Disabled)." -ForegroundColor Green
+} else {
+    Write-Host "No recorded state for the NitroSenseLauncher task; the task is left as it is." -ForegroundColor Yellow
+}
 
 Write-Host "`n=== FACTORY RESTORATION COMPLETE ===" -ForegroundColor Green
-Write-Host "All OEM services and tasks are restored to default Automatic state." -ForegroundColor Green
+Write-Host "All OEM services and tasks are back to the state recorded before the debloat." -ForegroundColor Green
 ```
 
 ---

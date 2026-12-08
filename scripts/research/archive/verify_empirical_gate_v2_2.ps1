@@ -1,3 +1,10 @@
+# ARCHIVED 2026-12-08: retired WPF gate script, kept only as a record of the gate it closed.
+# It reads NitroLite\MainWindow.xaml, NitroLite\OsdOverlayWindow.xaml and
+# .agents\teamwork\explorer_integrity_survey_1\survey_integrity_report.md from the folder it sits in, and it
+# expects a fixed total of 201 unit tests. None of those files is in the repository any more, so the script stops
+# with "Cannot find path" before it tests anything. It is not maintained; the regression suite of the current
+# tree is NitroLite.Tests, run with "dotnet test NitroLite.Tests".
+
 # Empirical Verification & Stress Test Harness for NitroLite Gate V2_2
 # Tests: x:Name bindings, event handlers, Tag attributes, Dynamic Brushes, RGB tokens, and Unit Test Suite.
 $ErrorActionPreference = "Stop"

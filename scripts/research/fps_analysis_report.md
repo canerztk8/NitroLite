@@ -269,6 +269,9 @@ Parent: PCI\VEN_10DE&DEV_2860&SUBSYS_16791025&REV_A1\4&3730A3F3&0&0009  <-- NVID
 ### 3.2 MEDIUM IMPACT RECOMMENDATIONS
 
 #### Recommendation 5: Disable Virtualization-Based Security / Memory Integrity (HVCI) for Competitive Esports Gaming
+
+> **Owner's personal note for his own machine; not a recommendation for readers.** This entry records what the owner weighed for his own gaming laptop. Turning Memory Integrity (HVCI) off lowers a Windows security feature, so readers should keep it on; this report does not advise anyone to change it.
+
 - **Technical Rationale & Diagnostic Evidence**:
   - Live query confirms `VirtualizationBasedSecurityStatus = 2` (VBS running) and `SecurityServicesRunning = {2}` (HVCI / Memory Integrity active).
   - Hypervisor-Protected Code Integrity runs Windows kernel memory validation inside a Hyper-V virtualization container. Every graphics draw call and memory page permission switch requires Second Level Address Translation (SLAT) mediation.
@@ -491,6 +494,9 @@ Parent: PCI\VEN_10DE&DEV_2860&SUBSYS_16791025&REV_A1\4&3730A3F3&0&0009  <-- NVID
 ---
 
 #### Recommendation 12: Add Windows Defender Exclusions for Game Installation Directories
+
+> **Owner's personal note for his own machine; not a recommendation for readers.** This entry records what the owner weighed for his own gaming laptop. A Defender exclusion means the files in that folder are no longer scanned in real time, so readers should not add exclusions on the basis of this report. The list below is limited to specific game installation folders, never a whole drive.
+
 - **Technical Rationale & Diagnostic Evidence**:
   - Disk I/O analysis identified `MsMpEng.exe` (Microsoft Defender) performing continuous file inspection, having transferred over **1.31 GB of read inspections** at idle.
   - In modern games with massive compressed archive files (e.g., Unreal Engine `.pak` / `.ucas` files or Tarkov asset bundles), Windows Defender dynamically scans each archive block as it is read into memory, inducing real-time I/O bottlenecks and stutter during map loading and rapid movement.
@@ -503,8 +509,7 @@ Parent: PCI\VEN_10DE&DEV_2860&SUBSYS_16791025&REV_A1\4&3730A3F3&0&0009  <-- NVID
   2. Under "Virus & threat protection settings", click **Manage settings**.
   3. Scroll down to **Exclusions** and click **Add or remove exclusions**.
   4. Click **Add an exclusion** -> select **Folder**.
-  5. Add your primary game library paths:
-     - `D:\` (if Drive D: is dedicated exclusively to games) or specific folders:
+  5. Add specific game installation folders (never a whole drive):
      - `C:\Program Files (x86)\Steam\steamapps\common\`
      - `D:\SteamLibrary\`
      - `C:\Battlestate Games\`
