@@ -21,8 +21,8 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
   and the face that draws the recorded figures and the OSD lines, now names Microsoft YaHei and the Noto Sans CJK faces
   as fallbacks. Without them the glyphs came from whatever Windows picked for the display language, which could draw
   them in Japanese forms.
-- In Chinese the Turbo mode is named 极速, so it reads like the other modes on the Modes page, in the game profiles and
-  in the tray menu. The other languages keep the word Turbo.
+- In Chinese the Turbo and Eco modes are named 极速 and 节能, so they read like the other modes on the Modes page, in
+  the game profiles and in the tray menu. The other languages keep the words Turbo and Eco.
 
 ## [1.4.2] - 2026-12-05
 
