@@ -435,6 +435,37 @@ public static class CapabilityProbe
         return HardwareProbeResult.Supported(CapabilitySnapshot.MuxSwitch, detail);
     }
 
+    /// <summary>
+    /// The probe's capability rows with the <c>mux.switch</c> row rebuilt from the live
+    /// <c>GetGamingMiscSetting(0x09)</c> answer. The probe runs at launch, before any worker exists, so that row was
+    /// written without the one answer only an elevated worker can read, and a hardware report built later in the
+    /// session printed "Unknown" above the firmware's own "3 (switchable over WMI)".
+    /// <para>
+    /// Only an answer of 3 is used. The worker reports false both when the firmware answered something else and when
+    /// the selector could not be read, so a false is not a reading, and the row stays as the probe wrote it.
+    /// </para>
+    /// <para>
+    /// A snapshot restored from the cache carries no registry reading, and the cache is what most launches start
+    /// from, so the value is read again for this row: the Acer agent's key is world-readable and needs no elevation.
+    /// Nothing changes when the row is absent or when the rebuilt row equals the stored one.
+    /// </para>
+    /// </summary>
+    /// <param name="readRegistry">
+    /// Where a cached snapshot gets its registry reading. Defaults to the live key; a test passes its own.
+    /// </param>
+    internal static IReadOnlyList<HardwareProbeResult> WithLiveMuxAnswer(
+        CapabilitySnapshot probe, bool? wmiMuxSignal, Func<AcerRegistrySnapshot>? readRegistry = null)
+    {
+        if (wmiMuxSignal != true || probe.Find(CapabilitySnapshot.MuxSwitch) is not { } row)
+            return probe.Capabilities;
+
+        var registry = probe.FromCache ? (readRegistry ?? AcerRegistrySnapshot.Read)() : probe.Registry;
+        var refreshed = DescribeMuxSwitch(registry, wmiMuxSignal);
+        return refreshed == row
+            ? probe.Capabilities
+            : probe.Capabilities.Select(c => c.Capability == CapabilitySnapshot.MuxSwitch ? refreshed : c).ToList();
+    }
+
     private static HardwareProbeResult DescribeKeyboardZones(AcerRegistrySnapshot registry)
     {
         if (registry.KeyboardArea is not int zones)

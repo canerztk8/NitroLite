@@ -36,6 +36,11 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
   model, it stays off until you press **Rescan** on the Settings page once after updating.
 - The log now keeps the status the firmware answered to a refused write, and the hardware report names the mode that
   was asked for in its "Unconfirmed controls this session" list (it used to say "wrote ?").
+- The hardware report lists the read-back policy and the unconfirmed controls before the tables that describe the
+  machine (issue #19). The link that opens a new GitHub issue cuts a long report at the end, and on a Nitro 5
+  AN515-58 it cut right before these two sections, so the parts that say what is broken never reached the issue.
+- In the same report, the `mux.switch` line now says what the firmware answered about the MUX switch instead of
+  `Unknown` when that answer arrived after the check at launch.
 
 ## [1.4.2] - 2026-12-05
 

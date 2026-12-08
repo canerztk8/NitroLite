@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
+using NitroLite.Core.Hardware.Verification;
 using NitroLite.Core.Hardware.Wmi;
 using Xunit;
 
@@ -423,6 +424,106 @@ public class HalStep9Tests
         // The WMI summary itself stays near the top: it is short and decides the triage.
         Assert.True(markdown.IndexOf("| AcerGamingFunction |", StringComparison.Ordinal) <
                     markdown.IndexOf("| Sensors | |", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Report_PutsWhatFailedBeforeTheTablesThatDescribeTheMachine()
+    {
+        // Issue 19: the GitHub link cut an AN515-58 report after the USB HID table. The read-back policy and the
+        // unconfirmed controls, the two sections that say what is broken, never reached the issue; the telemetry
+        // fallbacks and the HID list, which only describe the machine, did. The link cuts from the end, so the
+        // description has to be the part a cut costs.
+        var policy = new ReadBackPolicy(new AppSettings(), _ => Task.CompletedTask);
+        const string unconfirmed = "**Unconfirmed controls this session**";
+        // A key no other test writes: the instance is shared with every class that runs in parallel, and this test
+        // adds one note and removes exactly that one.
+        const string control = "test.report.order";
+        SessionVerification.Shared.Mark(new VerificationNote
+        {
+            Control = control,
+            Verdict = ControlVerdict.Mismatch,
+            Requested = "DiscreteGpu",
+            Observed = "Optimus"
+        });
+
+        try
+        {
+            var markdown = HardwareReport.BuildMarkdown(ReportSnapshot(), readBack: policy, identity: ReportIdentity());
+
+            int readBack = markdown.IndexOf("| Read-back policy |", StringComparison.Ordinal);
+            int controls = markdown.IndexOf(unconfirmed, StringComparison.Ordinal);
+            Assert.True(readBack >= 0, "the read-back table is still reported");
+            Assert.True(controls >= 0, "the unconfirmed controls are still reported");
+
+            // Right after the sensors, and the bounded table ahead of the list that has no fixed length: a session
+            // that tried a dozen controls must not be the reason the table is lost.
+            Assert.True(markdown.IndexOf("| Sensors | |", StringComparison.Ordinal) < readBack);
+            Assert.True(readBack < controls);
+            foreach (var section in new[] { "| Telemetry fallbacks | |", "| Acer WMI methods | |" })
+            {
+                Assert.True(markdown.IndexOf(section, StringComparison.Ordinal) > controls,
+                    $"{section} must come after the unconfirmed controls");
+            }
+        }
+        finally
+        {
+            // Only the note this test added; the instance is shared with whatever else runs in the process.
+            SessionVerification.Shared.Confirm(control);
+        }
+    }
+
+    [Fact]
+    public void Report_UsesTheLiveMuxAnswerInTheCapabilityRow()
+    {
+        // Issue 19: the probe ran at launch and wrote "Unknown" for the MUX. Later the worker answered
+        // GetGamingMiscSetting(0x09) = 3, which the report printed two tables lower, so one report said "Unknown" and
+        // "switchable over WMI" about the same switch. The row now says what a probe held that answer would have said.
+        const string probed = "| mux.switch | Unknown | dgpu_mode_capability not readable |";
+        var snapshot = ReportSnapshot() with
+        {
+            Registry = new AcerRegistrySnapshot(),
+            Capabilities = new[] { HardwareProbeResult.Unknown(CapabilitySnapshot.MuxSwitch, "dgpu_mode_capability not readable") }
+        };
+        var capabilities = new HardwareCapabilities { Backend = "WMI", MuxSwitchOverWmi = true };
+
+        var markdown = HardwareReport.BuildMarkdown(snapshot, capabilities, identity: ReportIdentity());
+
+        Assert.Contains("| mux.switch | Unsupported | detected but not writable: GetGamingMiscSetting(0x09)=3, "
+                        + "but dgpu_mode_capability is not readable and the MUX write requires it |", markdown);
+        Assert.Contains("| GPU MUX | Unsupported |", markdown);
+        Assert.Contains("| GetGamingMiscSetting(0x09) MUX | 3 (switchable over WMI) |", markdown);
+
+        // No live answer: the row stays as the probe wrote it.
+        Assert.Contains(probed, HardwareReport.BuildMarkdown(snapshot, identity: ReportIdentity()));
+
+        // A false is not a reading. The worker reports it as well when the selector could not be read, so it must not
+        // become a sentence about an answer the firmware never gave.
+        var notSwitchable = HardwareReport.BuildMarkdown(
+            snapshot, new HardwareCapabilities { Backend = "WMI", MuxSwitchOverWmi = false }, identity: ReportIdentity());
+        Assert.Contains(probed, notSwitchable);
+        Assert.DoesNotContain("is not 3", notSwitchable);
+
+        // Most launches restore the snapshot from the cache, which keeps the rows but no registry reading, so the
+        // row is rebuilt there from a reading taken when the report is built.
+        var cached = snapshot with { FromCache = true };
+        Assert.Equal(
+            "detected but not writable: GetGamingMiscSetting(0x09)=3, but dgpu_mode_capability is not readable "
+            + "and the MUX write requires it",
+            MuxRow(CapabilityProbe.WithLiveMuxAnswer(cached, true, () => new AcerRegistrySnapshot())).Detail);
+
+        var withAcerSettings = MuxRow(CapabilityProbe.WithLiveMuxAnswer(cached, true,
+            () => new AcerRegistrySnapshot { KeyPresent = true, DgpuModeCapability = 7 }));
+        Assert.Equal(HardwareProbeOutcome.Supported, withAcerSettings.Outcome);
+        Assert.EndsWith("; GetGamingMiscSetting(0x09)=3", withAcerSettings.Detail);
+
+        // A probe that ran itself uses its own registry reading, and nothing is read without the live answer.
+        Func<AcerRegistrySnapshot> never = () => throw new InvalidOperationException("the registry must not be read here");
+        Assert.StartsWith("detected but not writable", MuxRow(CapabilityProbe.WithLiveMuxAnswer(snapshot, true, never)).Detail);
+        Assert.Same(snapshot.Capabilities, CapabilityProbe.WithLiveMuxAnswer(cached, false, never));
+        Assert.Same(snapshot.Capabilities, CapabilityProbe.WithLiveMuxAnswer(cached, null, never));
+
+        static HardwareProbeResult MuxRow(IReadOnlyList<HardwareProbeResult> rows) =>
+            Assert.Single(rows, c => c.Capability == CapabilitySnapshot.MuxSwitch);
     }
 
     [Fact]

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
+using NitroLite.Core.Hardware.Wmi;
 using Xunit;
 
 namespace NitroLite.Tests;
@@ -116,6 +118,120 @@ public class CompatibilityReportUrlTests
 
         // The kept part is real report text, not a mangled escape: it still starts at the beginning.
         Assert.StartsWith("### NitroLite hardware report", body);
+    }
+
+    [Fact]
+    public void AReportThatDoesNotFit_StillCarriesTheReadBackTable()
+    {
+        // Issue 19: the body of an AN515-58 report was cut after the USB HID table, and the read-back policy, the one
+        // table that says which controls were switched off, was lost with it. The report now puts that table before
+        // the tables that only describe the machine. This is the proof that the order is worth something: a report
+        // with the same head still reaches the issue with the table, to its last row.
+        var identity = new DeviceIdentity
+        {
+            Manufacturer = "Acer",
+            Model = "Nitro AN515-58",
+            ModelCode = "AN515-58",
+            ModelFamily = "Type1Family",
+            BoardProduct = "Jimny_ADH",
+            BiosVendor = "Insyde Corp.",
+            BiosVersion = "2.21",
+            CpuVendor = CpuVendor.Intel,
+            IsAcer = true
+        };
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
+
+        var snapshot = new CapabilitySnapshot
+        {
+            CacheKey = "AN515-58|2.21",
+            ProfileId = "nitro-5-an515",
+            ProfileSource = "remote",
+            ProfileMatchBasis = "exact model",
+            // The table's own note for this model, so the test spends what a real report spends on it.
+            ProfileNotes = catalog.Match(identity).Notes,
+            Sensors = new SensorLayout
+            {
+                Supported = true,
+                CpuTempSensor = 1,
+                CpuFanRpmSensor = 2,
+                Sys1TempSensor = 3,
+                GpuFanRpmSensor = 6,
+                GpuTempSensor = 10
+            },
+            MaxCpuFanRpm = 5800,
+            MaxGpuFanRpm = 5600,
+            Capabilities = new[]
+            {
+                HardwareProbeResult.AccessDenied(CapabilitySnapshot.WmiGamingFunction, "dynamic class, instance needs elevation"),
+                HardwareProbeResult.Unsupported(CapabilitySnapshot.WmiBatteryChargeLimit, "WMID_GUID5 not registered (4 Acer classes)"),
+                HardwareProbeResult.Unknown(CapabilitySnapshot.MuxSwitch, "dgpu_mode_capability not readable"),
+                HardwareProbeResult.Unknown(CapabilitySnapshot.KeyboardZones, "KeyBoardArea not readable"),
+                HardwareProbeResult.Unknown(CapabilitySnapshot.GpuOverclock, "GPU_OC_Support not readable"),
+                HardwareProbeResult.Supported(CapabilitySnapshot.ProfileMatch, "nitro-5-an515 (remote)")
+            },
+            Wmi = new AcerWmiProbeResult
+            {
+                ClassPresent = true,
+                DynamicClass = true,
+                InstanceAccessDenied = true,
+                Methods = Enumerable.Range(1, 25).Select(i => $"Method{i}").ToArray(),
+                Signatures = Enumerable.Range(1, 25).Select(i => $"Method{i}(input:UInt32) -> output:UInt64").ToArray()
+            },
+            AcerClassGuids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["AcerGenericEvent"] = "{2E6B3CE2-6A58-4AF2-8767-4640CA8A38E3}",
+                ["AcerGamingFunction"] = "{7A4DDFE7-5B5D-40B4-8595-4408E0CC7F56}",
+                ["AcerGenericMethod"] = "{1EA0BC57-521E-461B-A7A9-5D36F141A82A}",
+                ["AcerBiosConfigurationTool"] = "{4BB53443-488A-430D-A25C-874660E23BDD}"
+            }
+        };
+        var context = new HardwareReportContext
+        {
+            BackendCapabilities = new HardwareCapabilities
+            {
+                Backend = "WMI",
+                FanControl = true,
+                OperatingModeControl = true,
+                KeyboardLighting = true,
+                MuxSwitchOverWmi = true,
+                CoolBoost = true,
+                WinKeyLock = true,
+                SupportedModeMask = 0x3300,
+                SupportedOperatingModes = new[]
+                {
+                    OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo
+                }
+            },
+            // Nine collections, as on an AN16-61: the list is what filled the link on the reporter's machine.
+            UsbHid = Enumerable.Range(1, 9).Select(i => new UsbHidDevice
+            {
+                VendorId = 0x1025,
+                ProductId = 0x1740 + i,
+                UsagePage = 0xFF00,
+                Usage = 1
+            }).ToList(),
+            KeyboardLighting = new[] { "AN515-58|2.21 | wmi — SetGamingRgbKb read-back matched" }
+        };
+
+        var report = HardwareReport.BuildMarkdown(
+            snapshot, context.BackendCapabilities, new ReadBackPolicy(new AppSettings(), _ => Task.CompletedTask),
+            sensorProbeRan: true, identity: identity, backend: "active WMI; AASSvc not connected; direct WMI running",
+            context: context);
+        var url = CompatibilityReportUrl.Build("AN515-58", "Jimny_ADH", CompatibilityReportUrl.SanitizeReport(report));
+
+        Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
+        var body = DecodeBody(url);
+
+        // Too long for the link, as on the reporter's machine, and the note says where the rest is.
+        Assert.EndsWith(CompatibilityReportUrl.TruncationNote.Trim(), body);
+
+        // The read-back table arrived whole. Its last row is the one the old order lost first.
+        foreach (var capability in ReadBackPolicy.AllCapabilities)
+            Assert.Contains($"| {capability} | 0 | active |", body);
+
+        // What the cut costs instead: the description of the machine, which the clipboard copy still has.
+        Assert.DoesNotContain("| Acer WMI methods |", body);
+        Assert.Contains("| Acer WMI methods |", report);
     }
 
     [Fact]
