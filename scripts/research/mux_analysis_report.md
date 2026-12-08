@@ -137,13 +137,26 @@ MUX anahtarının NitroSense arayüzüne geri gelmesi için iki temiz yol bulunm
 Yönetici olarak açılmış bir PowerShell penceresinde:
 ```powershell
 # 1. Kayıt defterinde discrete_gpu_support değerini 1 yapın
-Set-ItemProperty -Path "HKLM:\SOFTWARE\OEM\AcerAgentService\AdvanceSettings" -Name "discrete_gpu_support" -Value 1 -Type DWord
+# Önce mevcut değer yazdırılır ve bir değişkende saklanır; değer hiç yoksa geri alma satırı onu siler.
+$path = "HKLM:\SOFTWARE\OEM\AcerAgentService\AdvanceSettings"
+$previous = (Get-ItemProperty -Path $path -Name "discrete_gpu_support" -ErrorAction SilentlyContinue).discrete_gpu_support
+Write-Host "Mevcut discrete_gpu_support değeri: $(if ($null -eq $previous) { '(yok)' } else { $previous })"
+Set-ItemProperty -Path $path -Name "discrete_gpu_support" -Value 1 -Type DWord
 
 # 2. Acer Agent Service'i yeniden başlatın
-Restart-Service -Name "AASSvc" -Force
+# -Force kullanılmaz: AASSvc'e bağlı çalışan başka bir servis varsa yeniden başlatma, onları durdurmadan reddedilir.
+Restart-Service -Name "AASSvc"
 
 # 3. NitroSense'i kapatıp tekrar açın
 Stop-Process -Name "NitroSense" -Force -ErrorAction SilentlyContinue
+
+# Geri alma (aynı PowerShell penceresinde): değer 1. adımdan önceki haline döner
+if ($null -eq $previous) {
+    Remove-ItemProperty -Path $path -Name "discrete_gpu_support" -ErrorAction SilentlyContinue
+} else {
+    Set-ItemProperty -Path $path -Name "discrete_gpu_support" -Value $previous -Type DWord
+}
+Restart-Service -Name "AASSvc"
 ```
 Bu komutların ardından `SUPPORT_GPU_MODE` sorgusu `data: [ 1 ]` döndürecek ve NitroSense arayüzündeki MUX / GPU Modu anahtarı anında tekrar görünür hale gelecektir.
 

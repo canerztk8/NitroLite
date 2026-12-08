@@ -1,4 +1,11 @@
-﻿# Empirical Verification Script for Challenger Gate R2 V2.2
+﻿# ARCHIVED 2026-12-08: retired WPF gate script, kept only as a record of the gate it closed.
+# It reads NitroLite\MainWindow.xaml, NitroLite\OsdOverlayWindow.xaml and
+# .agents\teamwork\explorer_integrity_survey_1\survey_integrity_report.md from the repository root, and it
+# expects a fixed total of 201 unit tests. None of those files is in the repository any more, so the script stops
+# with "Cannot find path" before it tests anything. It is not maintained; the regression suite of the current
+# tree is NitroLite.Tests, run with "dotnet test NitroLite.Tests".
+
+# Empirical Verification Script for Challenger Gate R2 V2.2
 # Author: challenger_gate_r2_v2_2
 # Date: 2026-11-04
 

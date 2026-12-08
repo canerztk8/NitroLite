@@ -8,10 +8,16 @@ Record a Linux laptop once, then work on NitroLite's Linux build from any machin
 sh nitrolite-capture.sh
 ```
 
-It writes `nitrolite-capture-<date>.txt` in the current folder. The script is read-only: it writes nothing to `/sys`,
-needs no root and installs nothing. It records every `/sys` and `/proc` file the Linux backend reads, which of them the
+It writes `nitrolite-capture-<date>.txt` in the current folder. If that file cannot be written, the script says so and
+exits with a non-zero code instead of reporting success. The script is read-only: it writes nothing to `/sys`, needs
+no root and installs nothing. It records every `/sys` and `/proc` file the Linux backend reads, which of them the
 user may write, and the output of `busctl`, `powerprofilesctl` and `nvidia-smi` exactly as the app calls them. It does
-not record serial numbers, the machine UUID, MAC addresses, the host name, the user name or the home folder.
+not record serial numbers, the machine UUID, MAC addresses, the host name, the user name or the home folder. The DMI
+serial and UUID files are never read; the input device list leaves out its `Uniq=` and `Phys=` lines and the names of
+USB and Bluetooth devices, which a user can rename; and the finished file has the home folder written as
+`/home/<user>` and a host or user name replaced where it stands as a word of its own in an output. Nothing else is
+rewritten: a user called `acer` does not change `/sys/module/acer_wmi`, and a machine called `ubuntu` leaves
+`ID=ubuntu` as it is.
 
 ## 2. Anywhere else
 
@@ -32,5 +38,7 @@ var capture = LinuxCapture.LoadFile(path);
 var caps = new LinuxCapabilityProbe(capture.FileSystem, catalog, capture.PowerProfiles, capture.ReadBytes).Probe();
 ```
 
-`samples/an16-41-ubuntu-reconstructed.txt` is an AN16-41 on Ubuntu rebuilt by hand from a hardware report. Its notes
-say which parts were assumed rather than measured; replace it with a real capture when one is available.
+`samples/an16-41-ubuntu-26.04.txt` is a real capture of an AN16-41 on Ubuntu 26.04.1, kernel 7.0.0-44, taken with
+`nitrolite-capture.sh`. Its note says what was removed from it by hand afterwards: the `HID_UNIQ`, `HID_PHYS`,
+`MODALIAS` and `P: Phys=` lines. It was recorded before the script started leaving out the names of USB and Bluetooth
+devices, so it still carries the USB device names it was captured with.

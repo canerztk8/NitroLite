@@ -10,7 +10,8 @@
 #
 # It is read-only. It writes nothing to /sys, needs no root, and installs nothing. It does not record serial numbers,
 # the machine UUID, MAC addresses, the host name, the user name or the home folder: the DMI serial files are never
-# read, the input device list drops its Uniq= lines, and the host and user names are replaced in the finished file.
+# read, the input device list drops its Uniq= lines and the names of USB and Bluetooth devices, and the finished file
+# has the home folder and any host or user name standing as a word of its own replaced (see the end of this script).
 #
 # Usage:  sh nitrolite-capture.sh [output-file]
 
@@ -183,10 +184,20 @@ for d in /sys/bus/pci/devices/*; do
     file "$d/power/runtime_status"
 done
 
-# --- input devices (names only: the Uniq= line carries Bluetooth addresses)
+# --- input devices. The Uniq= line carries a Bluetooth address and Phys= a bus path, so both are left out. The
+# names of USB and Bluetooth devices are left out as well: those are the ones a user renames, so the name can be a
+# person's. The ids on the I: line still say which device it is.
 if [ -r /proc/bus/input/devices ]; then
     emit "@@ info input-devices"
-    grep -v -E '^(U: Uniq=|P: Phys=)' /proc/bus/input/devices | sed 's/^/| /' >>"$TMP"
+    awk '
+        /^I: Bus=/ { bus = $2 }
+        /^(U: Uniq=|P: Phys=)/ { next }
+        /^N: Name=/ && (bus == "Bus=0003" || bus == "Bus=0005") {
+            print "N: Name=\"<" (bus == "Bus=0003" ? "USB" : "Bluetooth") " device, name left out>\""
+            next
+        }
+        { print }
+    ' /proc/bus/input/devices | sed 's/^/| /' >>"$TMP"
 fi
 
 # --- the tools the app runs, exactly as it runs them
@@ -217,16 +228,35 @@ info desktop sh -c "echo \"\${XDG_CURRENT_DESKTOP:-unknown} / \${XDG_SESSION_TYP
 
 emit "@@ end"
 
-# --- the finished file names neither this machine nor this user
+# --- the finished file names neither this machine nor this user. Only content lines ("| ") are rewritten: an "@@"
+# line is a /sys or /proc path or a recorded command, and a name must never change one of those. The home folder is
+# replaced as a whole path, so a user called "acer" leaves "/home/acer_wmi" and "/sys/module/acer_wmi" alone. The
+# host and user names are replaced only where one stands as a word of its own, between spaces or at the end of a
+# line, so a machine called "ubuntu" leaves "ID=ubuntu" and "www.ubuntu.com" as they are.
 host="$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname 2>/dev/null || echo)"
 user="$(id -un 2>/dev/null || echo "${USER:-}")"
 home="${HOME:-}"
 escape() { printf '%s' "$1" | sed 's/[][\.*^$/]/\\&/g'; }
 script=""
-[ -n "$home" ] && [ "$home" != "/" ] && script="${script}s/$(escape "$home")/\/home\/<user>/g;"
-[ ${#host} -ge 3 ] && script="${script}s/$(escape "$host")/<machine>/g;"
-[ ${#user} -ge 3 ] && script="${script}s/$(escape "$user")/<user>/g;"
-if [ -n "$script" ]; then sed "$script" "$TMP" >"$OUT"; else cp "$TMP" "$OUT"; fi
+# The home folder as a whole path: the end of the line or a character a file name cannot contain has to follow it, so
+# "/home/acer_wmi" is not taken for the home folder of a user called "acer".
+if [ -n "$home" ] && [ "$home" != "/" ]; then
+    script="${script}s/$(escape "$home")\([^A-Za-z0-9._-]\|\$\)/\/home\/<user>\1/g;"
+fi
+# A name with a space in front of it and a space or the end of the line after it, which is why "ID=ubuntu" and
+# "acer_wmi" are safe. The loop is for two of them in a row: the first match takes the space in front of the second.
+word() { printf ':%s; s/\\([[:space:]]\\)%s\\([[:space:]]\\|$\\)/\\1%s\\2/g; t%s;' "$1" "$(escape "$2")" "$3" "$1"; }
+[ -n "$host" ] && script="${script}$(word machine "$host" "<machine>")"
+[ -n "$user" ] && script="${script}$(word user "$user" "<user>")"
+
+# A failed write leaves no half-made capture behind, and the "@@" lines have to come out of the names step as they
+# went in, because they are what the replay reads as paths and commands.
+if ! sed "/^| /{ $script }" "$TMP" >"$OUT" || [ ! -s "$OUT" ] ||
+   [ "$(grep '^@@ ' "$TMP" | cksum)" != "$(grep '^@@ ' "$OUT" | cksum)" ]; then
+    rm -f "$OUT" 2>/dev/null
+    echo "The capture could not be written to $OUT." >&2
+    exit 1
+fi
 
 echo "Capture written to: $OUT"
 echo "It contains no serial numbers, host name or user name. Send this file; nothing else is needed."
