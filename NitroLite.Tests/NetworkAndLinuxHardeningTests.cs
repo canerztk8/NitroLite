@@ -1348,8 +1348,10 @@ public class NetworkAndLinuxHardeningTests
             callers.NextUid = 2000;
             using var silent = Stranger(socketPath);
 
-            // The observation loop is generous so a loaded machine does not fail it, but the wait itself is measured:
-            // a peer that sent nothing must be let go well inside the one-second linger the old code applied.
+            // The connection has to be accepted before it can be let go: waiting for zero while the accept loop has not
+            // run yet would pass without measuring anything. Then the wait itself is measured — a peer that sent
+            // nothing must be let go well inside the one-second linger the old code applied to it as well.
+            await Phase3Fakes.WaitUntilAsync(() => server.ActiveConnections == 1, 3000);
             var watch = System.Diagnostics.Stopwatch.StartNew();
             await Phase3Fakes.WaitUntilAsync(() => server.ActiveConnections == 0, 3000);
             watch.Stop();
