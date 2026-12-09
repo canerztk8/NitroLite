@@ -318,13 +318,12 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
         {
-            // The firmware ignores the mode command here, so the keyboard controller (or a collection that declares the
-            // mode report) is the only mode path. It is offered while a writable controller is there, and the modes are
-            // the five that have a frame.
+            // The firmware ignores the mode command here, so the keyboard controller is the only mode path. It is offered
+            // while a writable controller is there, and the modes are the five that have a frame.
             capabilities = capabilities with
             {
                 UsesWindowsPowerMode = false,
-                OperatingModeControl = CollectModeWriters().Count > 0,
+                OperatingModeControl = FindModeWriter() != null,
                 OperatingModeFromLastWrite = true,
                 SupportedOperatingModes = EneKb5130Protocol.OperatingModes,
                 SupportedModeMask = null
@@ -564,18 +563,6 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return OperatingModeViaKeyboardController() == true;
     }
 
-    /// <summary>
-    /// The vendor collections that declare the operating-mode report, besides the keyboard controller. Null in every
-    /// test that does not set it; the mode then goes out through the keyboard controller alone, which is how every
-    /// model whose controller carries it has always worked.
-    /// </summary>
-    /// <remarks>
-    /// Acer's own lighting service sends the report to every collection that declares it, and on the 2025 boards the
-    /// mode is carried by one of those rather than by the colour controller: an AN16-61 flashed the right colour and
-    /// kept its 85 W limit until the report also reached the collection that owns the mode (issue 3).
-    /// </remarks>
-    public Func<IReadOnlyList<IHidOperatingModeWriter>>? ExtraModeWriters { get; set; }
-
     /// <summary>The writable controller that also carries the mode frame, or null.</summary>
     private IHidOperatingModeWriter? FindModeWriter()
     {
@@ -591,42 +578,6 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             AppLog.Warn("The keyboard controller could not be probed for the operating mode", ex.Message);
             return null;
         }
-    }
-
-    /// <summary>
-    /// Every controller the frame goes to: the keyboard controller when it has one, plus the collections that declare
-    /// the report. The same device opened twice is dropped by its description, so a controller that is both the colour
-    /// controller and a carrier is written to once.
-    /// </summary>
-    private IReadOnlyList<IHidOperatingModeWriter> CollectModeWriters()
-    {
-        var writers = new List<IHidOperatingModeWriter>(3);
-        var primary = FindModeWriter();
-        if (primary != null) writers.Add(primary);
-
-        if (ExtraModeWriters == null) return writers;
-
-        IReadOnlyList<IHidOperatingModeWriter> extras;
-        try
-        {
-            extras = ExtraModeWriters() ?? Array.Empty<IHidOperatingModeWriter>();
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The operating-mode carriers could not be probed", ex.Message);
-            return writers;
-        }
-
-        foreach (var extra in extras)
-        {
-            if (extra == null || writers.Contains(extra)) continue;
-            if (primary != null &&
-                string.Equals(extra.Description, primary.Description, StringComparison.OrdinalIgnoreCase))
-                continue;
-            writers.Add(extra);
-        }
-
-        return writers;
     }
 
     private double? ReadPowerLimit()
@@ -768,10 +719,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return false;
         }
 
-        var writer = CollectModeWriters();
-        if (writer.Count == 0)
+        var writer = FindModeWriter();
+        if (writer == null)
         {
-            AppLog.Warn("OPMODE frame not sent", $"{mode}: no writable controller carries the operating mode.");
+            AppLog.Warn("OPMODE frame not sent", $"{mode}: no writable ENE keyboard controller was found.");
             return false;
         }
 
@@ -791,7 +742,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
     }
 
-    private async Task<bool> WriteModeAsync(OperatingMode mode, IReadOnlyList<IHidOperatingModeWriter> writers)
+    private async Task<bool> WriteModeAsync(OperatingMode mode, IHidOperatingModeWriter writer)
     {
         var key = SafeRouteKey();
         var route = key == null || ModeRouteStore == null ? ModeRoute.Undecided : ModeRoutes.Parse(SafeStoreGet(key));
@@ -811,52 +762,23 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             }
         }
 
-        // The frame goes to every controller that carries the report. One accepted write is enough for the call to
-        // count as sent; a controller that refuses is logged with its own reason and does not stop the others, because
-        // on the boards this route was built for the colour controller answers and the mode carrier is another one.
-        var reached = new List<string>(writers.Count);
-        var refused = new List<string>(writers.Count);
-        string? firstError = null;
-        foreach (var writer in writers)
+        bool sent;
+        string? error;
+        try
         {
-            try
-            {
-                if (writer.TryWriteOperatingMode(mode, out var writeError))
-                {
-                    reached.Add(writer.Description);
-                    continue;
-                }
-
-                refused.Add(writer.Description);
-                firstError ??= writeError;
-                AppLog.Warn(
-                    "OPMODE frame not sent",
-                    $"{mode}: {writer.Description}: {writeError ?? "the controller did not take the report"}");
-            }
-            catch (Exception ex)
-            {
-                refused.Add(writer.Description);
-                firstError ??= $"{ex.GetType().Name}: {ex.Message}";
-                AppLog.Warn("OPMODE frame not sent", $"{mode}: {writer.Description}: {ex.GetType().Name}: {ex.Message}");
-            }
+            sent = writer.TryWriteOperatingMode(mode, out error);
+        }
+        catch (Exception ex)
+        {
+            sent = false;
+            error = $"{ex.GetType().Name}: {ex.Message}";
         }
 
-        if (reached.Count == 0)
+        if (!sent)
         {
-            AppLog.Warn("OPMODE frame not sent", $"{mode}: {firstError ?? "the controller did not take the report"}");
+            AppLog.Warn("OPMODE frame not sent", $"{mode}: {error ?? "the controller did not take the report"}");
             return false;
         }
-
-        if (reached.Count > 1)
-            AppLog.Info("OPMODE frame carriers", $"{mode}: {string.Join("; ", reached)}");
-
-        // A partial write is not a silent success: the frame reached some controllers and not others, and which ones
-        // answered is the whole diagnosis when the mode still does not change.
-        if (refused.Count > 0)
-            AppLog.Warn(
-                "OPMODE frame partially sent",
-                $"{mode}: {reached.Count} of {writers.Count} controllers took the report; refused: " +
-                string.Join("; ", refused));
 
         Volatile.Write(ref _lastKeyboardMode, (int)mode);
 
@@ -981,22 +903,6 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // Route 2: add the Windows power mode that matches the mode. Whatever happens, it is put back unless proven.
         var previous = WindowsPowerMode.Read();
         var target = WindowsPowerModeMapping.For(mode);
-
-        // The power mode that matches this mode is already in effect, so route 2 is not a new state: it was in place
-        // while route 1 was measured, which is why nothing is written and nothing has to be put back. The measurement
-        // above is the answer for both routes — writing the same value again would test nothing.
-        if (previous == target)
-        {
-            RememberLimit(m1.Watts);
-            SaveRoute(key, ModeRoute.NoneRaised);
-            AppLog.Warn(
-                "No route raised the GPU limit",
-                $"{key}: {Watts(before)} -> {Watts(m1.Watts)} (route 1, with the Windows power mode already {target}; " +
-                $"route 2 adds nothing). The mode keeps going out as OPMODE frame + Acer pipe and discovery is not " +
-                $"repeated (--cli retry-mode-route clears this).");
-            return;
-        }
-
         bool wrote = false;
         bool proven = false;
         try
