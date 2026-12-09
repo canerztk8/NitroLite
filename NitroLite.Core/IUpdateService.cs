@@ -75,9 +75,18 @@ public sealed record UpdateCheckOutcome(
 /// <summary>What an install attempt did, in the words the card will show.</summary>
 public sealed record UpdateInstallResult(bool Success, string? ExecutablePath, string? Error)
 {
+    /// <summary>
+    /// True when the caller's own token ended the install. Nothing was installed, and it is not a failure: the user
+    /// asked for it, so the card says "cancelled" rather than printing an error.
+    /// </summary>
+    public bool Cancelled { get; init; }
+
     public static UpdateInstallResult Fail(string error) => new(false, null, error);
 
     public static UpdateInstallResult Installed(string executablePath) => new(true, executablePath, null);
+
+    /// <summary>The install the caller cancelled: not installed, and not a failure either.</summary>
+    public static UpdateInstallResult CancelledByUser() => new(false, null, null) { Cancelled = true };
 }
 
 /// <summary>
@@ -129,7 +138,8 @@ public interface IUpdateService
 
     /// <summary>
     /// Downloads the pending release, verifies it against the digest GitHub published, and swaps the running
-    /// executable. Never throws: every failure comes back as an <see cref="UpdateInstallResult"/> with the reason.
+    /// executable. Never throws: every failure comes back as an <see cref="UpdateInstallResult"/> with the reason,
+    /// and a cancelled <paramref name="cancellationToken"/> as <see cref="UpdateInstallResult.CancelledByUser()"/>.
     /// </summary>
     /// <remarks>
     /// The new build is on disk when this returns success, but this process is still running the old one, so the

@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "Mengunduh pembaruan…",
   "Güncelleme indiriliyor… %{0:F0}": "Mengunduh pembaruan… {0:F0}%",
   "Güncelleme indiriliyor… %{0}": "Mengunduh pembaruan… {0}%",
+  "Güncelleme iptal edildi.": "Pembaruan dibatalkan.",
   "Güncelleme kurulamadı: {0}": "Pembaruan tidak dapat dipasang: {0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "Pembaruan sudah terpasang; mulai ulang aplikasi untuk menggunakannya.",
   "Güncelleme, Teşhis ve Yedekleme": "Pembaruan, diagnostik, dan cadangan",

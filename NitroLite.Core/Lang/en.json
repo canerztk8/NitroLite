@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "Downloading the update…",
   "Güncelleme indiriliyor… %{0:F0}": "Downloading update… {0:F0}%",
   "Güncelleme indiriliyor… %{0}": "Downloading update… {0}%",
+  "Güncelleme iptal edildi.": "The update was cancelled.",
   "Güncelleme kurulamadı: {0}": "The update could not be installed: {0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "The update is installed; restart the app to use it.",
   "Güncelleme, Teşhis ve Yedekleme": "Update, diagnostics and backup",

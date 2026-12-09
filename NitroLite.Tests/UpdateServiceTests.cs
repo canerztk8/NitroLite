@@ -468,19 +468,35 @@ public class UpdateServiceTests : IDisposable
 
     /// <summary>
     /// A one-shot HTTP server on loopback. A raw socket is used instead of HttpListener because HttpListener needs a
-    /// URL reservation on Windows, which a test run does not have.
+    /// URL reservation on Windows, which a test run does not have. Internal so the redirect tests in
+    /// <c>NetworkAndLinuxHardeningTests</c> can use the same server.
     /// </summary>
-    private sealed class TinyHttpServer : IDisposable
+    /// <remarks>
+    /// <para>
+    /// With a <paramref name="redirectLocation"/> the server answers the first request with <c>302 Found</c> and that
+    /// <c>Location</c>, and the request that follows with the body: the shape of a download that is redirected once.
+    /// The server only listens on 127.0.0.1, so a redirect to another address is one the client has to refuse before
+    /// it connects — which is what the host check at every hop is for.
+    /// </para>
+    /// </remarks>
+    /// <param name="body">The package the server answers with.</param>
+    /// <param name="truncate">True answers with half the body and a Content-Length of the whole, as a dropped
+    /// connection does.</param>
+    /// <param name="redirectLocation">The <c>Location</c> of the redirect answered to the first request, or null to
+    /// answer every request with the body.</param>
+    internal sealed class TinyHttpServer : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly Task _serve;
         private readonly byte[] _body;
         private readonly bool _truncate;
+        private readonly string? _redirectLocation;
 
-        public TinyHttpServer(byte[] body, bool truncate = false)
+        public TinyHttpServer(byte[] body, bool truncate = false, string? redirectLocation = null)
         {
             _body = body;
             _truncate = truncate;
+            _redirectLocation = redirectLocation;
             _listener.Start();
             Url = $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/NitroLite-v1.2.0-win-x64.zip";
             _serve = Task.Run(ServeAsync);
@@ -488,34 +504,51 @@ public class UpdateServiceTests : IDisposable
 
         public string Url { get; }
 
+        /// <summary>How many requests have been answered so far, so a test can tell that none was made.</summary>
+        public int Requests { get; private set; }
+
         private async Task ServeAsync()
         {
             try
             {
-                using var client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
-                using var stream = client.GetStream();
-
-                var buffer = new byte[4096];
-                var head = new StringBuilder();
-                while (!head.ToString().Contains("\r\n\r\n", StringComparison.Ordinal))
+                // One request for the body; with a redirect, one more for the request it leads to.
+                for (var request = 0; request < (_redirectLocation == null ? 1 : 2); request++)
                 {
-                    var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
-                    if (read == 0) break;
-                    head.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                    if (!await AnswerAsync(request == 0 && _redirectLocation != null).ConfigureAwait(false)) return;
                 }
-
-                var response =
-                    $"HTTP/1.1 200 OK\r\nContent-Length: {_body.Length}\r\nContent-Type: application/zip\r\nConnection: close\r\n\r\n";
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(response)).ConfigureAwait(false);
-
-                var payload = _truncate ? _body.AsSpan(0, _body.Length / 2).ToArray() : _body;
-                await stream.WriteAsync(payload).ConfigureAwait(false);
-                await stream.FlushAsync().ConfigureAwait(false);
             }
             catch
             {
-                // The client hanging up is the normal end of a truncated response.
+                // The client hanging up, or the listener being stopped under a pending accept, is the normal end.
             }
+        }
+
+        /// <summary>Answers one request. False when no request arrived.</summary>
+        private async Task<bool> AnswerAsync(bool redirect)
+        {
+            using var client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
+            using var stream = client.GetStream();
+
+            var buffer = new byte[4096];
+            var head = new StringBuilder();
+            while (!head.ToString().Contains("\r\n\r\n", StringComparison.Ordinal))
+            {
+                var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
+                if (read == 0) return false;
+                head.Append(Encoding.ASCII.GetString(buffer, 0, read));
+            }
+
+            Requests++;
+            var response = redirect
+                ? $"HTTP/1.1 302 Found\r\nLocation: {_redirectLocation}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                : $"HTTP/1.1 200 OK\r\nContent-Length: {_body.Length}\r\nContent-Type: application/zip\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(response)).ConfigureAwait(false);
+            if (redirect) return true;
+
+            var payload = _truncate ? _body.AsSpan(0, _body.Length / 2).ToArray() : _body;
+            await stream.WriteAsync(payload).ConfigureAwait(false);
+            await stream.FlushAsync().ConfigureAwait(false);
+            return true;
         }
 
         public void Dispose()

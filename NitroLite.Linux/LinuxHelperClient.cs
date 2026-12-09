@@ -163,6 +163,12 @@ public sealed class LinuxHelperClient : IDisposable
     /// <summary>True when the helper's socket exists, which is when the package (or install.sh --system) set it up.</summary>
     public bool IsInstalled => File.Exists(_socketPath) || IsSocket(_socketPath);
 
+    /// <summary>True once <see cref="Dispose"/> closed the client. For the owner that has to release it.</summary>
+    internal bool IsDisposed
+    {
+        get { lock (_gate) return _disposed; }
+    }
+
     /// <summary>What the last <c>list</c> request found out about the helper.</summary>
     public HelperState State
     {

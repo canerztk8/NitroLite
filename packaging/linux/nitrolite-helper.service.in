@@ -22,10 +22,21 @@ Environment=HOME=/run/nitrolite-helper
 Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
 Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-# Confinement. /sys stays writable because writing it is the job; ProtectKernelTunables is deliberately not set, since
-# it would make /sys read-only. Everything else the helper does not need is taken away.
+# Confinement. /sys stays writable because writing it is the job. Everything else the helper does not need is taken
+# away: it writes sysfs attributes and never a /dev file, so it gets no device nodes; it does not read the kernel
+# log; of /proc it only gets the process part (the /proc/<pid> entries it reads to recognise a caller stay); it
+# may only use the system calls a service needs; and what it creates is root's alone.
+#
+# Deliberately not set: ProtectKernelTunables= (it would make /sys read-only), ProtectProc=invisible (it would hide
+# the caller's own /proc entry) and MemoryDenyWriteExecute= (the .NET runtime's JIT needs writable, executable
+# memory). None of the three has been tried on a Linux machine; add one only after that.
 ProtectSystem=strict
 ReadWritePaths=/sys
+PrivateDevices=yes
+ProtectKernelLogs=yes
+ProcSubset=pid
+SystemCallFilter=@system-service
+UMask=0077
 ProtectHome=yes
 PrivateTmp=yes
 PrivateNetwork=yes

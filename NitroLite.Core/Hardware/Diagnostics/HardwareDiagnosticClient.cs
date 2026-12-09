@@ -26,6 +26,12 @@ namespace NitroLite.Core.Hardware.Diagnostics;
 /// a network address. Every text value is additionally run through <see cref="SnapshotRedaction.Scrub"/>, so a
 /// firmware that answers a board string with an identifier has it removed before the value leaves the process.
 /// </para>
+/// <para>
+/// The report follows the user's network switch, which the composition root hands in as <c>enabled</c> (the
+/// automatic update check). While it is off nothing is sent, on either the background or the awaited path, and
+/// nothing that failed while it was off is sent after it is turned on again. Every report that is sent is a line in
+/// the log naming the endpoint, so what left the machine can be seen.
+/// </para>
 /// </remarks>
 public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
 {
@@ -67,6 +73,7 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
     private readonly HttpClient _http;
     private readonly Uri _endpoint;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly Func<bool>? _enabled;
 
     private readonly object _gate = new();
     private readonly HashSet<string> _remembered = new(StringComparer.OrdinalIgnoreCase);
@@ -76,17 +83,22 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
     /// in the background at startup, and a report sent before it finished should say "no methods known" rather than
     /// the empty answer a field captured at launch would give forever.
     /// <paramref name="http"/> is not owned by this instance and is not disposed by it.
+    /// <paramref name="enabled"/> is the user's switch, read every time a report is about to be sent: while it
+    /// answers false nothing is sent and nothing is held back for later. Null means the caller has no such switch
+    /// (a test), and reports are always allowed.
     /// </summary>
     public HardwareDiagnosticClient(
         Func<HardwareDiagnosticIdentity>? identity = null,
         HttpClient? http = null,
         Uri? endpoint = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Func<bool>? enabled = null)
     {
         _identity = identity ?? (static () => new HardwareDiagnosticIdentity());
         _http = http ?? SharedHttp;
         _endpoint = endpoint ?? DefaultEndpoint;
         _clock = clock ?? (static () => DateTimeOffset.UtcNow);
+        _enabled = enabled;
     }
 
     /// <summary>A control ended in <c>ControlVerdict.Mismatch</c>. Fire and forget; returns as soon as the work is queued.</summary>
@@ -121,6 +133,9 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
 
     private void Report(string control, string transport, string? modelCode, string? biosVersion)
     {
+        // Before the failure is remembered: a report that is switched off is not kept back for a later switch-on,
+        // and the next failure after that is.
+        if (!Allowed()) return;
         if (!Remember(control, transport)) return;
 
         // The report is built and sent entirely inside the background work, so a throwing identity provider or a
@@ -138,6 +153,22 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
                 // their concern; the failure of a diagnostic is not a diagnostic.
             }
         });
+    }
+
+    /// <summary>
+    /// Whether the user's switch allows a report to be sent right now. A switch that cannot be read counts as off.
+    /// </summary>
+    private bool Allowed()
+    {
+        if (_enabled == null) return true;
+        try
+        {
+            return _enabled();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -191,6 +222,10 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
 
     private async Task PostAsync(HardwareDiagnosticReport report)
     {
+        // Read again at the one place a request leaves the machine: a report queued while the switch was on is not
+        // sent after the user turned it off.
+        if (!Allowed()) return;
+
         var json = JsonSerializer.Serialize(
             report,
             HardwareDiagnosticJsonContext.Default.HardwareDiagnosticReport);
@@ -205,8 +240,13 @@ public sealed class HardwareDiagnosticClient : IHardwareDiagnosticSink
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
             .ConfigureAwait(false);
 
+        // The send is a line in the log: it is how the user can see that a report left the machine, and to where.
+        // The endpoint, the control and the answer; the report's own fields are not repeated here.
+        AppLog.Info("A hardware diagnostic report was sent",
+            $"POST {_endpoint} · {report.FailedControl} via {report.AttemptedTransport} · HTTP {(int)response.StatusCode}");
+
         // A redirect is not followed: the report goes to the one address above and to nowhere a reply points at. It
-        // counts as a failed send and is the one outcome worth a log line, because it means the endpoint has moved.
+        // counts as a failed send and gets a line of its own, because it means the endpoint has moved.
         if (IsRedirect(response.StatusCode))
         {
             AppLog.Warn("The diagnostic report was answered with a redirect and was not followed",

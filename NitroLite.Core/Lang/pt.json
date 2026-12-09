@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "Baixando a atualização…",
   "Güncelleme indiriliyor… %{0:F0}": "Baixando atualização… {0:F0}%",
   "Güncelleme indiriliyor… %{0}": "A transferir atualização… {0} %",
+  "Güncelleme iptal edildi.": "A atualização foi cancelada.",
   "Güncelleme kurulamadı: {0}": "Não foi possível instalar a atualização: {0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "A atualização está instalada; reinicie a aplicação para a utilizar.",
   "Güncelleme, Teşhis ve Yedekleme": "Atualização, diagnóstico e backup",

@@ -496,9 +496,36 @@ public static class UpdateService
         DownloadAsync(url, sizeBytes, progress, IsTrustedDownloadUrl, cancellationToken);
 
     /// <inheritdoc cref="DownloadAsync(string, long, IProgress{double}?, CancellationToken)"/>
-    internal static async Task<string> DownloadAsync(
+    internal static Task<string> DownloadAsync(
         string url, long sizeBytes, IProgress<double>? progress, Func<string?, bool> isTrusted,
         CancellationToken cancellationToken)
+        => DownloadAsync(url, sizeBytes, progress, isTrusted, DownloadStallTimeout, DownloadTotalTimeout, cancellationToken);
+
+    /// <summary>
+    /// How long the body of a package download may go without delivering a byte. <see cref="HttpClient.Timeout"/>
+    /// ends with the headers when the response is streamed, so without this a connection that stops delivering
+    /// during sleep, a network change or a dropped VPN left the download waiting for as long as the socket stayed
+    /// open, with the card on "downloading" and no way out.
+    /// </summary>
+    internal static readonly TimeSpan DownloadStallTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How long one package download may take in total, however much it progresses. The stall limit alone would let
+    /// a server that sends a byte every 59 seconds hold the updater for days. An hour carries the largest package
+    /// the updater accepts (1 GiB) on a connection of about 300 KB/s.
+    /// </summary>
+    internal static readonly TimeSpan DownloadTotalTimeout = TimeSpan.FromMinutes(60);
+
+    /// <inheritdoc cref="DownloadAsync(string, long, IProgress{double}?, CancellationToken)"/>
+    /// <remarks>
+    /// The same download with its two deadlines as parameters, so a test can use milliseconds where the product
+    /// uses minutes. Neither deadline is the caller's cancellation: a deadline that fires is reported as a
+    /// <see cref="TimeoutException"/> with the reason, and a caller that cancels still gets the
+    /// <see cref="OperationCanceledException"/> it asked for.
+    /// </remarks>
+    internal static async Task<string> DownloadAsync(
+        string url, long sizeBytes, IProgress<double>? progress, Func<string?, bool> isTrusted,
+        TimeSpan stallTimeout, TimeSpan totalTimeout, CancellationToken cancellationToken)
     {
         var target = Path.Combine(Path.GetTempPath(), $"NitroLite-update-{Guid.NewGuid():N}.zip");
         try
@@ -514,20 +541,52 @@ public static class UpdateService
             if (declared > MaxDownloadBytes) throw TooLarge();
 
             var total = declared ?? sizeBytes;
-            await using (var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-            await using (var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-            {
-                var buffer = new byte[81920];
-                long copied = 0;
-                int read;
-                while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    copied += read;
-                    if (copied > MaxDownloadBytes) throw TooLarge();
 
-                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    if (total > 0) progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+            // The two body deadlines. The total one covers the whole copy. The stall one is armed before each read and
+            // disarmed after it, so it measures the network and not a slow disk write.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(totalTimeout);
+            using var stalled = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+            try
+            {
+                await using (var source = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false))
+                await using (var destination = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                {
+                    var buffer = new byte[81920];
+                    long copied = 0;
+                    while (true)
+                    {
+                        stalled.CancelAfter(stallTimeout);
+                        int read;
+                        try
+                        {
+                            read = await source.ReadAsync(buffer, stalled.Token).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            // A no-op once the source has cancelled; otherwise it stops the clock until the next read.
+                            stalled.CancelAfter(Timeout.InfiniteTimeSpan);
+                        }
+
+                        if (read <= 0) break;
+
+                        copied += read;
+                        if (copied > MaxDownloadBytes) throw TooLarge();
+
+                        await destination.WriteAsync(buffer.AsMemory(0, read), deadline.Token).ConfigureAwait(false);
+                        if (total > 0) progress?.Report(Math.Clamp((double)copied / total, 0, 1));
+                    }
                 }
+            }
+            catch (OperationCanceledException ex) when (stalled.IsCancellationRequested && !deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"The download stopped: no data arrived for {stallTimeout.TotalSeconds:0.#} s.", ex);
+            }
+            catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"The download did not finish within {totalTimeout.TotalMinutes:0.#} minutes.", ex);
             }
 
             return target;

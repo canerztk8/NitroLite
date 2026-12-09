@@ -139,6 +139,34 @@ public sealed class LinuxHelperServer : IDisposable
     /// </summary>
     public const int MaxConnections = 8;
 
+    /// <summary>
+    /// Connections one caller (one uid, as the kernel names it for the connection) may have waiting for polkit's
+    /// answer at the same time. The socket is world-connectable, and every connection used to take one of the
+    /// <see cref="MaxConnections"/> places until polkit had refused it; any local user could keep all eight busy
+    /// with connections nobody would authorize, and the app — the one caller polkit says yes to — was closed at the
+    /// door. A caller now holds at most this many places while it is unverified, so the others stay free for a
+    /// different caller. Polkit still decides everything; this only keeps the waiting room small per caller.
+    /// </summary>
+    public const int MaxUnverifiedPerCaller = 2;
+
+    /// <summary>
+    /// Refusals one caller may collect inside <see cref="RefusalWindow"/> before the helper stops asking polkit about
+    /// it. A caller that is refused again and again gets the same answer written without a <c>pkcheck</c> process
+    /// being started for it, until the window has passed. The app is never worse off: a session polkit refuses
+    /// keeps its answer, and one it accepts clears the count.
+    /// </summary>
+    public const int MaxRefusalsPerCallerPerWindow = 3;
+
+    /// <summary>The window <see cref="MaxRefusalsPerCallerPerWindow"/> is counted in.</summary>
+    public static readonly TimeSpan RefusalWindow = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// How long a refused connection that has sent nothing is given for request bytes still in flight before it is
+    /// let go. The app sends its request right after it connects, so this is far more than a real client needs; a
+    /// connection opened only to hold a place pays this instead of the second it used to.
+    /// </summary>
+    public static readonly TimeSpan SilentPeerGrace = TimeSpan.FromMilliseconds(50);
+
     public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
@@ -169,6 +197,8 @@ public sealed class LinuxHelperServer : IDisposable
     private readonly ISysfsFileSystem _fs;
     private readonly ICallerAuthorizer _authorizer;
     private readonly SemaphoreSlim _writeGate = new(1, 1);
+    private readonly Func<Socket, int?> _peerUid;
+    private readonly CallerAdmission _admission;
 
     private int _active;
     private long _lastActivity = Environment.TickCount64;
@@ -193,15 +223,24 @@ public sealed class LinuxHelperServer : IDisposable
     /// a module loaded, a driver that bound late — can be written without restarting the helper. Nothing the client
     /// sends reaches it. Null keeps the start-up policy for the life of the process.
     /// </param>
+    /// <param name="peerUid">
+    /// Names the caller of a connection: the uid the kernel reports for the peer (<c>SO_PEERCRED</c>), or null when
+    /// it cannot be read. Read before any authorization work, so a caller that already keeps its unverified places
+    /// busy is turned away without starting <c>pkcheck</c>. A test seam; outside the tests it is
+    /// <see cref="PeerUid"/>.
+    /// </param>
+    /// <param name="clock">The millisecond clock the refusal window is measured on. A test seam.</param>
     public LinuxHelperServer(Socket listener, LinuxHelperPolicy policy, ISysfsFileSystem fs, ICallerAuthorizer authorizer,
         TimeSpan? idleTimeout = null, TimeSpan? connectionIdleTimeout = null, TimeSpan? authorizationTimeout = null,
-        Func<LinuxHelperPolicy>? refreshPolicy = null)
+        Func<LinuxHelperPolicy>? refreshPolicy = null, Func<Socket, int?>? peerUid = null, Func<long>? clock = null)
     {
         _listener = listener ?? throw new ArgumentNullException(nameof(listener));
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _fs = fs ?? throw new ArgumentNullException(nameof(fs));
         _authorizer = authorizer ?? throw new ArgumentNullException(nameof(authorizer));
         _refreshPolicy = refreshPolicy;
+        _peerUid = peerUid ?? PeerUid;
+        _admission = new CallerAdmission(MaxUnverifiedPerCaller, MaxRefusalsPerCallerPerWindow, RefusalWindow, clock);
         IdleTimeout = idleTimeout ?? DefaultIdleTimeout;
         ConnectionIdleTimeout = connectionIdleTimeout ?? DefaultConnectionIdleTimeout;
         AuthorizationTimeout = authorizationTimeout ?? DefaultAuthorizationTimeout;
@@ -212,6 +251,32 @@ public sealed class LinuxHelperServer : IDisposable
     public TimeSpan ConnectionIdleTimeout { get; }
 
     public TimeSpan AuthorizationTimeout { get; }
+
+    /// <summary>Connections being served right now, verified or not. For the tests.</summary>
+    internal int ActiveConnections => Volatile.Read(ref _active);
+
+    /// <summary>
+    /// The uid on the other end of <paramref name="client"/>, from the kernel's <c>SO_PEERCRED</c>: the three ints
+    /// pid, uid, gid the kernel fills in for a Unix socket connection, which the connecting process cannot choose.
+    /// Null when they cannot be read; the connection then counts as one caller with every other such connection.
+    /// </summary>
+    internal static int? PeerUid(Socket client)
+    {
+        const int solSocket = 1;
+        const int soPeerCred = 17;
+
+        var credentials = new byte[12];
+        try
+        {
+            if (client.GetRawSocketOption(solSocket, soPeerCred, credentials) < 12) return null;
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            return null;
+        }
+
+        return BitConverter.ToInt32(credentials, 4);
+    }
 
     /// <summary>The shortest time between two policy re-probes; <see cref="MinPolicyRefreshInterval"/> outside the tests.</summary>
     internal TimeSpan PolicyRefreshInterval { get; init; } = MinPolicyRefreshInterval;
@@ -253,7 +318,17 @@ public sealed class LinuxHelperServer : IDisposable
                     continue;
                 }
 
-                connections.Add(ServeAsync(client, stop.Token));
+                // Before any authorization work: a caller that already keeps its unverified places busy is turned away
+                // now, so connections nobody will authorize cannot take the places the app needs. The caller is the
+                // uid the kernel names for the connection, which the connecting process does not get to choose.
+                var caller = CallerOf(client);
+                if (!_admission.TryEnterUnverified(caller))
+                {
+                    client.Dispose();
+                    continue;
+                }
+
+                connections.Add(ServeAsync(client, caller, stop.Token));
             }
         }
         finally
@@ -264,6 +339,18 @@ public sealed class LinuxHelperServer : IDisposable
 
             // Whatever ended the server, a fan left in manual mode goes back to the firmware.
             await HandBackFansAsync().ConfigureAwait(false);
+        }
+    }
+
+    private int CallerOf(Socket client)
+    {
+        try
+        {
+            return _peerUid(client) ?? CallerAdmission.UnknownCaller;
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            return CallerAdmission.UnknownCaller;
         }
     }
 
@@ -290,10 +377,11 @@ public sealed class LinuxHelperServer : IDisposable
 
     private void Touch() => Interlocked.Exchange(ref _lastActivity, Environment.TickCount64);
 
-    private async Task ServeAsync(Socket client, CancellationToken cancel)
+    private async Task ServeAsync(Socket client, int caller, CancellationToken cancel)
     {
         Interlocked.Increment(ref _active);
         var id = Interlocked.Increment(ref _nextConnection);
+        var verified = false;
         try
         {
             using (client)
@@ -302,10 +390,23 @@ public sealed class LinuxHelperServer : IDisposable
                 // Authorized as soon as it connects, so an unauthorized connection cannot sit on one of the slots.
                 // The check (pkcheck, up to 10 s) runs on the thread pool and under a timeout: run inline it would
                 // hold the accept loop, and any local process could stall every other client by connecting.
-                if (!await AuthorizeAsync(client, cancel).ConfigureAwait(false))
+                // A caller polkit refused too often of late gets the refusal without being asked about again.
+                var overBudget = _admission.IsOverBudget(caller);
+                if (!overBudget && await AuthorizeAsync(client, cancel).ConfigureAwait(false))
                 {
-                    await stream.WriteAsync(Encoding.UTF8.GetBytes(Error("not-authorized") + "\n"), cancel).ConfigureAwait(false);
-                    await LingerAsync(client, cancel).ConfigureAwait(false);
+                    verified = true;
+                    _admission.Authorized(caller);
+                }
+                else
+                {
+                    if (!overBudget && _admission.Refused(caller))
+                    {
+                        AppLog.Warn("The helper stopped asking polkit about a caller",
+                            $"uid {caller}: refused {MaxRefusalsPerCallerPerWindow} times in {RefusalWindow.TotalSeconds:0} s; " +
+                            "its connections are answered not-authorized until that has passed");
+                    }
+
+                    await RefuseAsync(client, stream, cancel).ConfigureAwait(false);
                     return;
                 }
 
@@ -342,22 +443,38 @@ public sealed class LinuxHelperServer : IDisposable
         }
         finally
         {
+            if (!verified) _admission.LeftUnverified(caller);
             Interlocked.Decrement(ref _active);
             Touch();
             await ReleaseManualAsync(id).ConfigureAwait(false);
         }
     }
 
+    /// <summary>Writes the refusal and gives the peer the moment it needs to read it (see <see cref="LingerAsync"/>).</summary>
+    private static async Task RefuseAsync(Socket client, NetworkStream stream, CancellationToken cancel)
+    {
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(Error("not-authorized") + "\n"), cancel).ConfigureAwait(false);
+        await LingerAsync(client, cancel).ConfigureAwait(false);
+    }
+
     /// <summary>
     /// Closes our side of the stream and waits briefly for the peer to finish. Closing a socket that still has unread
     /// request bytes in it sends a reset, which can throw away the answer the client has not read yet: it would see a
-    /// broken connection instead of "not-authorized".
+    /// broken connection instead of "not-authorized". Only a peer that has request bytes in the socket needs the
+    /// wait. A silent peer gets <see cref="SilentPeerGrace"/> for bytes still in flight and is then let go: its answer
+    /// is already in its socket, and a connection opened only to hold a place — one that sends nothing and reads
+    /// nothing — must not keep the place for a second as well.
     /// </summary>
     private static async Task LingerAsync(Socket client, CancellationToken cancel)
     {
         try
         {
             client.Shutdown(SocketShutdown.Send);
+            var unread = client.Available;
+            if (!NeedsDrain(unread) && client.Poll((int)SilentPeerGrace.TotalMicroseconds, SelectMode.SelectRead))
+                unread = client.Available;
+            if (!NeedsDrain(unread)) return;
+
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             limit.CancelAfter(TimeSpan.FromSeconds(1));
             var sink = new byte[256];
@@ -370,6 +487,12 @@ public sealed class LinuxHelperServer : IDisposable
             // The peer is gone or slow; the slot is freed either way.
         }
     }
+
+    /// <summary>
+    /// Whether closing a refused connection must wait for the peer: only when it has request bytes in the socket that
+    /// were never read, because those are what turn the close into a reset on the peer's side.
+    /// </summary>
+    internal static bool NeedsDrain(int unreadRequestBytes) => unreadRequestBytes > 0;
 
     private bool OwnsManual(int id)
     {
@@ -621,4 +744,114 @@ public sealed class LinuxHelperServer : IDisposable
             if (bytes.Count > MaxLineBytes) return null;
         }
     }
+}
+
+/// <summary>
+/// How many connections a caller may have waiting for polkit's answer at the same time, and how often polkit is
+/// asked about a caller it keeps refusing. The helper's socket is world-connectable, so any local user can open
+/// connections all day; without this, such a user could keep every one of the helper's places busy with connections
+/// that were waiting for a refusal, and the app — the caller polkit says yes to — was the one closed at the door.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The caller is the uid the kernel names for the connection (<c>SO_PEERCRED</c>); a process cannot pick its bucket.
+/// Nothing here authorizes anybody: polkit stays the only authority. The two counts only keep one caller's
+/// connections from taking the places another caller needs, and one caller's refusals from starting a
+/// <c>pkcheck</c> process each time.
+/// </para>
+/// <para>
+/// Pure bookkeeping on a clock the caller supplies, so it is tested without a socket. Every method may be called
+/// from any thread.
+/// </para>
+/// </remarks>
+internal sealed class CallerAdmission
+{
+    /// <summary>The caller a connection counts as when its credentials could not be read; all such connections share it.</summary>
+    public const int UnknownCaller = -1;
+
+    private readonly object _gate = new();
+    private readonly Dictionary<int, int> _unverified = new();
+    private readonly Dictionary<int, (long Since, int Count)> _refusals = new();
+    private readonly Func<long> _clock;
+
+    public CallerAdmission(int maxUnverifiedPerCaller, int maxRefusalsPerWindow, TimeSpan refusalWindow, Func<long>? clock = null)
+    {
+        MaxUnverifiedPerCaller = maxUnverifiedPerCaller;
+        MaxRefusalsPerWindow = maxRefusalsPerWindow;
+        RefusalWindow = refusalWindow;
+        _clock = clock ?? (() => Environment.TickCount64);
+    }
+
+    public int MaxUnverifiedPerCaller { get; }
+
+    public int MaxRefusalsPerWindow { get; }
+
+    public TimeSpan RefusalWindow { get; }
+
+    /// <summary>Takes one of the caller's unverified places; false when it holds all of them already.</summary>
+    public bool TryEnterUnverified(int caller)
+    {
+        lock (_gate)
+        {
+            var held = _unverified.GetValueOrDefault(caller);
+            if (held >= MaxUnverifiedPerCaller) return false;
+
+            _unverified[caller] = held + 1;
+            return true;
+        }
+    }
+
+    /// <summary>True when the caller was refused too often inside the current window to be worth asking polkit again.</summary>
+    public bool IsOverBudget(int caller)
+    {
+        lock (_gate)
+        {
+            return _refusals.TryGetValue(caller, out var record) && InsideWindow(record.Since) &&
+                   record.Count >= MaxRefusalsPerWindow;
+        }
+    }
+
+    /// <summary>
+    /// Records that polkit refused the caller. True the one time this uses up the window's budget; from then until
+    /// the window has passed, <see cref="IsOverBudget"/> is true and the caller is answered without being asked about.
+    /// </summary>
+    public bool Refused(int caller)
+    {
+        lock (_gate)
+        {
+            if (!_refusals.TryGetValue(caller, out var record) || !InsideWindow(record.Since)) record = (_clock(), 0);
+
+            record.Count++;
+            _refusals[caller] = record;
+            return record.Count == MaxRefusalsPerWindow;
+        }
+    }
+
+    /// <summary>
+    /// Polkit said yes to the caller: it is no longer one waiting for an answer, and the refusals it collected
+    /// earlier (a session that was not active, say) are not held against it.
+    /// </summary>
+    public void Authorized(int caller)
+    {
+        lock (_gate)
+        {
+            LeaveUnverifiedLocked(caller);
+            _refusals.Remove(caller);
+        }
+    }
+
+    /// <summary>A connection of this caller ended without the caller being authorized.</summary>
+    public void LeftUnverified(int caller)
+    {
+        lock (_gate) LeaveUnverifiedLocked(caller);
+    }
+
+    private void LeaveUnverifiedLocked(int caller)
+    {
+        var held = _unverified.GetValueOrDefault(caller);
+        if (held <= 1) _unverified.Remove(caller);
+        else _unverified[caller] = held - 1;
+    }
+
+    private bool InsideWindow(long since) => _clock() - since < (long)RefusalWindow.TotalMilliseconds;
 }

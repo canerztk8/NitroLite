@@ -161,7 +161,8 @@ public sealed class LinuxUpdateService : IUpdateService
 
     /// <summary>
     /// Downloads the package, checks its digest and installs it. Refused for a tarball install, for an address that is
-    /// not https on GitHub, and for a release that publishes no digest.
+    /// not https on GitHub, and for a release that publishes no digest. A download the caller's token cancels comes
+    /// back as <see cref="UpdateInstallResult.CancelledByUser"/>, not as an exception or a failure.
     /// </summary>
     public async Task<UpdateInstallResult> InstallAsync(
         UpdateCheckResult result, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
@@ -221,6 +222,11 @@ public sealed class LinuxUpdateService : IUpdateService
 
             AppLog.Info("Update installed", $"{result.DisplayVersion} via {_kind}");
             return UpdateInstallResult.Installed(PackagedExecutable);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The user cancelled from the card. Not installed, and not a failure to report either.
+            return UpdateInstallResult.CancelledByUser();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

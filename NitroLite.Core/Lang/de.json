@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "Update wird heruntergeladen…",
   "Güncelleme indiriliyor… %{0:F0}": "Update wird geladen… {0:F0} %",
   "Güncelleme indiriliyor… %{0}": "Update wird heruntergeladen… {0} %",
+  "Güncelleme iptal edildi.": "Das Update wurde abgebrochen.",
   "Güncelleme kurulamadı: {0}": "Das Update konnte nicht installiert werden: {0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "Das Update ist installiert; starten Sie die App neu, um es zu verwenden.",
   "Güncelleme, Teşhis ve Yedekleme": "Update, Diagnose und Sicherung",

@@ -39,7 +39,7 @@
 - **In-game overlay**: CPU, GPU, RAM and fan over your game, without touching the game.
 - **Per-game profiles**: each game gets its own mode and fan setting, restored when you quit.
 
-It shows only the controls your laptop actually has. No account, no ads, no telemetry, and you do not need NitroSense
+It shows only the controls your laptop actually has. No account, no ads, no usage tracking, and you do not need NitroSense
 installed. About a 21 MB download and 70 MB of RAM in the tray.
 
 → **[Every feature in detail](https://github.com/canerztk8/NitroLite/wiki/Features)**
@@ -103,7 +103,15 @@ hardware report attached (no serial numbers or personal data), which is what mak
 - **No kernel driver** and no low-level register writes: it uses the same Acer service NitroSense uses, or the
   firmware's own interface. That is also why it does not trip anti-cheat the way some hardware tools do.
 - **Open source** under the MIT license. Every release is built by GitHub from the public code, with a SHA-256 checksum.
-- **No telemetry.** NitroLite only contacts GitHub to check for updates, and you can turn that off.
+- **Checksums, not signatures.** Before it installs a downloaded package, NitroLite checks its SHA-256 against the
+  checksum GitHub publishes for that release. The checksum comes from the same release as the file and the builds carry
+  no separate signature, so this catches a corrupted or altered download, not a compromised GitHub account.
+- **No usage tracking.** NitroLite contacts GitHub to check for updates, and you can turn that off. While the update
+  check is on, a laptop whose firmware ignores a write (a fan or mode setting, the keyboard colour) also sends one small
+  diagnostic report for each control that failed, to `https://nitro-telemetry.canerozturk.workers.dev/report`. It
+  contains the model, the board, the BIOS version, the control and transport that failed, and the names of the WMI
+  methods the board offers. Nothing is sent while the update check is off, and every report that is sent is a line in
+  the log.
 
 → **[Trust and code signing](https://github.com/canerztk8/NitroLite/wiki/Trust-and-Code-Signing)**
 

@@ -900,6 +900,10 @@ public sealed class ShellLabels
     public string UpdateProgress(double fraction) =>
         Loc.T($"Güncelleme indiriliyor… %{Math.Round(fraction * 100)}");
     public string UpdateInstalled => Loc.T("Güncelleme kuruldu; uygulamayı yeniden başlatın.");
+    /// <summary>The status after the user cancelled the install from the card.</summary>
+    public string UpdateCancelled => Loc.T("Güncelleme iptal edildi.");
+    /// <summary>The card's button that cancels the install in progress.</summary>
+    public string CancelUpdate => Loc.T("Vazgeç");
     public string UpdateFailed(string error) => Loc.T($"Güncelleme kurulamadı: {error}");
     public string UpdateTo(string version) => Loc.T($"{version} sürümüne güncelle");
     public string BugReportTitle => Loc.T("NitroLite hata bildirimi");
