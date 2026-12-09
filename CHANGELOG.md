@@ -10,6 +10,8 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-12-09
+
 ### Added
 
 - **An MCP server for agents** (issue #20): `--mcp` serves NitroLite over standard input, so an agent on this machine
@@ -19,6 +21,10 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
   and a session's fixed speed or curve is handed back to the firmware when it ends, including when it dies. The loopback
   listener is opt-in (*Settings → Allow MCP access over the network*, off by default), binds `127.0.0.1` only, serves
   one client at a time, and refuses a handshake that does not carry the token from `mcp-token.txt`.
+  Wire it into a client with `NitroLite.Desktop.exe --mcp`; the README shows a client entry that works as it stands in
+  Claude Code and Antigravity.
+  Tried on a Nitro AN16-41: a mode round trip, a fixed 50 % speed, a curve written while the window was closed, and the
+  hand-back after the process was killed.
 
 ### Security
 
