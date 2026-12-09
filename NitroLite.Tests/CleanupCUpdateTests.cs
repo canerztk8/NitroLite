@@ -142,15 +142,30 @@ public class CleanupCUpdateTests : IDisposable
     }
 
     [Fact]
-    public void ThePendingMarker_IsWrittenThroughAtomicFile()
+    public void AMarkerThatCannotBeReplaced_KeepsItsPreviousCount()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "NitroLite.sln"))) dir = dir.Parent;
-        Assert.NotNull(dir);
-        var source = File.ReadAllText(Path.Combine(dir!.FullName, "NitroLite.Core", "UpdateService.cs"));
+        // Only Windows refuses to replace a file another handle holds open without sharing deletion; elsewhere the
+        // replace simply succeeds, and there is nothing here to see.
+        if (!OperatingSystem.IsWindows()) return;
 
-        Assert.Matches(new System.Text.RegularExpressions.Regex(
-            @"AtomicFile\.WriteAllText\(PendingMarkerPath\(installDirectory\)"), source);
+        InstallAnUpdate();
+        string before = File.ReadAllText(Marker).Trim();
+
+        // The new marker is written beside the old one and moved over it, so a write that cannot put it in place —
+        // here the marker is held open the way a scanner or an indexer holds it — leaves the count that was there. A
+        // write straight into the marker would have emptied it first and left nothing the rollback could read.
+        using (File.Open(Marker, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            Assert.Equal(PendingUpdateState.Pending, UpdateService.RecordStartupAttempt(Install));
+            Assert.Equal(before, File.ReadAllText(Marker).Trim());
+        }
+
+        Assert.Empty(Directory.GetFiles(Install, Path.GetFileName(Marker) + ".tmp.*"));
+
+        // With the marker free again the same start is counted.
+        Assert.Equal(PendingUpdateState.Pending, UpdateService.RecordStartupAttempt(Install));
+        Assert.Equal(int.Parse(before, System.Globalization.CultureInfo.InvariantCulture) + 1,
+            int.Parse(File.ReadAllText(Marker).Trim(), System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]

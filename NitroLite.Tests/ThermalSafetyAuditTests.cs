@@ -414,4 +414,57 @@ public class ThermalSafetyAuditTests
 
         Assert.Equal(1, ended);
     }
+
+    // The lifecycle above is only worth what the shell hands it. App is an Avalonia application whose start-up builds
+    // the real host — the agent client, the WMI worker, the tray — so it cannot be built in a test, and what is pinned
+    // here is the wiring in its source: narrow enough to survive a rename of a local, and no wider than the link.
+
+    [Fact]
+    public void Desktop_TheLifecycleIsGivenTheViewModelsOwnHandBackAndCleanExit()
+    {
+        var source = File.ReadAllText(RepoFile("NitroLite.Desktop", "App.axaml.cs"));
+
+        var creation = Regex.Match(source, @"new AppLifecycle\(([\s\S]*?)\)\);");
+        Assert.True(creation.Success, "the shell no longer creates its lifecycle");
+
+        string given = creation.Groups[1].Value;
+        Assert.Contains("_host.ViewModel.RestoreFansToAutoBlocking", given);
+        Assert.Contains("_host.ViewModel.CleanExitAsync()", given);
+    }
+
+    [Fact]
+    public void Desktop_TheSessionEndAndTheTrayExitGoThroughTheLifecycle()
+    {
+        var source = File.ReadAllText(RepoFile("NitroLite.Desktop", "App.axaml.cs"));
+
+        Assert.Contains("desktop.ShutdownRequested += (_, _) => OnShutdownRequested();", source, StringComparison.Ordinal);
+        Assert.Contains("() => _ = _lifecycle?.ExitAsync()", source, StringComparison.Ordinal);
+
+        var sessionEnd = Regex.Match(source, @"private void OnShutdownRequested\(\)\s*\{([\s\S]*?)\n    \}");
+        Assert.True(sessionEnd.Success, "the session-end handler is gone");
+        string body = sessionEnd.Groups[1].Value;
+
+        // The fans go back through the lifecycle, and before the host they are handed back by is disposed.
+        Assert.Contains("_lifecycle?.HandBackFansBestEffort(", body);
+        Assert.True(body.IndexOf("HandBackFansBestEffort", StringComparison.Ordinal) <
+                    body.IndexOf("DisposeHost", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Desktop_TheWindowClosesThroughTheGateWithItsOwnPlacementSave()
+    {
+        // The gate writes the placement on every close, the clean exit included; it can only do so for a window that
+        // hands it the save.
+        var source = File.ReadAllText(RepoFile("NitroLite.Desktop", "Views", "MainWindow.axaml.cs"));
+
+        Assert.Matches(new Regex(@"WindowCloseGate\.Handle\([^;]*\bSaveWindowPosition\)"), source);
+    }
+
+    private static string RepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "NitroLite.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return Path.Combine(new[] { dir!.FullName }.Concat(parts).ToArray());
+    }
 }

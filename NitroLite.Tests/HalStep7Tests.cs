@@ -1,5 +1,4 @@
-﻿using System.IO;
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Wmi;
@@ -9,8 +8,9 @@ namespace NitroLite.Tests;
 
 /// <summary>
 /// Pins the seventh step of the hardware-layer migration: the keyboard RGB protocol that was measured on an AN16-41,
-/// the worker commands that carry it, the read-back rule that guards it, and the sensor-layout cleanup that stops the
-/// WMI backend from decoding temperatures out of bytes that are not sensors.
+/// the worker commands that carry it, the read-back rule that guards it, the sensor-layout cleanup that stops the
+/// WMI backend from decoding temperatures out of bytes that are not sensors, and the rule that keeps the service from
+/// painting one colour under a split the firmware is writing.
 /// <para>
 /// The encodings here are not guesses. They come from a live elevated capture: <c>SetGamingRgbKb</c> with a zone mask
 /// of <c>0x00</c> answered <c>gmOutput = 0x00000001</c> and changed nothing, while <c>0x01</c> and <c>0x0F</c> both
@@ -28,17 +28,6 @@ namespace NitroLite.Tests;
 /// </summary>
 public class HalStep7Tests
 {
-    private static string RepoFile(params string[] parts)
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "NitroLite.sln")))
-        {
-            dir = dir.Parent;
-        }
-
-        Assert.NotNull(dir);
-        return Path.Combine(new[] { dir!.FullName }.Concat(parts).ToArray());
-    }
     private static Task NoDelay(TimeSpan _) => Task.CompletedTask;
 
     // ---------------------------------------------------------------- RGB encoding
@@ -239,14 +228,32 @@ public class HalStep7Tests
     }
 
     [Fact]
-    public void HybridLighting_DoesNotLetTheServicePaintOneColourUnderAZoneWrite()
+    public async Task HybridLighting_DoesNotLetTheServicePaintOneColourUnderAZoneWrite()
     {
         // The service takes one colour, so its pre-write is a solid keyboard underneath a split one: whichever lands
-        // second is what the user sees, and on the reference machine that was the solid one. The check reads the source
-        // because the class needs a live WMI session to exist at all.
-        var source = File.ReadAllText(RepoFile("NitroLite.Windows/Core/Hardware/Wmi/HybridHardwareController.cs"));
+        // second is what the user sees, and on the reference machine that was the solid one. The firmware backend and
+        // the service are both fakes that record what they are asked for.
+        var zones = new[] { "#FF0000", "#00FF00", "#0000FF", "#FFFFFF" };
+        var split = await WriteLighting(zones);
+        Assert.Equal(zones, Assert.Single(split.Wmi.LightingWrites).Zones);
+        Assert.Empty(split.Agent.LightingWrites);
 
-        Assert.Contains("if (serviceHealthy && !wantsZones)", source, StringComparison.Ordinal);
+        // The other half of the rule: with no split to protect, the service still owns the effect parameters, and
+        // the firmware is not asked for anything.
+        var solid = await WriteLighting(null);
+        Assert.Equal(("breathing", (string[]?)null), Assert.Single(solid.Agent.LightingWrites));
+        Assert.Empty(solid.Wmi.LightingWrites);
+    }
+
+    private static async Task<(RecordingController Agent, RecordingController Wmi)> WriteLighting(string[]? zones)
+    {
+        var agent = new RecordingController();
+        var wmi = new RecordingController { BackendName = "WMI" };
+        using var hybrid = new HybridHardwareController(
+            agent, wmiFactory: () => wmi, serviceHealthy: () => Task.FromResult(true));
+
+        Assert.True(await hybrid.SetLightingAsync("breathing", 50, 1, 0, "#FF0000", zones));
+        return (agent, wmi);
     }
 
     [Fact]
@@ -1009,6 +1016,67 @@ public class HalStep7Tests
     }
 
     // ---------------------------------------------------------------- fake executor
+
+    /// <summary>A backend that records every lighting write it is asked for, and accepts it. Nothing here touches WMI
+    /// or the Acer service.</summary>
+    private sealed class RecordingController : IHardwareController
+    {
+        public string BackendName { get; init; } = "AASSvc";
+
+        public bool IsAvailable => true;
+
+        public List<(string Effect, string[]? Zones)> LightingWrites { get; } = new();
+
+        public Task<bool> EnsureConnectedAsync() => Task.FromResult(true);
+
+        public Task<HardwareCapabilities> GetCapabilitiesAsync() => Task.FromResult(new HardwareCapabilities());
+
+        public Task<MonitorData?> GetMonitorDataAsync() => Task.FromResult<MonitorData?>(null);
+
+        public Task<OperatingMode?> GetOperatingModeAsync() => Task.FromResult<OperatingMode?>(OperatingMode.Default);
+
+        public Task<bool> SetOperatingModeAsync(OperatingMode mode) => Task.FromResult(true);
+
+        public Task<GpuOperatingMode?> GetGpuModeAsync() => Task.FromResult<GpuOperatingMode?>(null);
+
+        public Task<bool> SetGpuModeAsync(GpuOperatingMode mode) => Task.FromResult(true);
+
+        public Task<int?> GetGpuModeCapabilityAsync() => Task.FromResult<int?>(null);
+
+        public Task<FanMode?> GetFanModeAsync() => Task.FromResult<FanMode?>(FanMode.Auto);
+
+        public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1) =>
+            Task.FromResult(true);
+
+        public Task<LightingConfig?> GetLightingConfigAsync() => Task.FromResult<LightingConfig?>(null);
+
+        public Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction, string primaryColor,
+            string[]? zoneColors)
+        {
+            LightingWrites.Add((effect, zoneColors));
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> TurnOffLightingAsync() => Task.FromResult(true);
+
+        public Task<bool?> GetBacklightTimeoutAsync() => Task.FromResult<bool?>(false);
+
+        public Task<bool> SetBacklightTimeoutAsync(bool enable30s) => Task.FromResult(true);
+
+        public Task<BatteryChargeMode?> GetBatteryChargeModeAsync() => Task.FromResult<BatteryChargeMode?>(null);
+
+        public Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode) => Task.FromResult(true);
+
+        public Task<bool?> GetCoolBoostAsync() => Task.FromResult<bool?>(false);
+
+        public Task<bool> SetCoolBoostAsync(bool on) => Task.FromResult(true);
+
+        public Task<bool> SetWinKeyLockAsync(bool enabled) => Task.FromResult(true);
+
+        public void Dispose()
+        {
+        }
+    }
 
     /// <summary>
     /// Answers the two keyboard commands and records what it was asked. Nothing here touches WMI, so the dispatch

@@ -162,6 +162,14 @@ public sealed class GameProfileService
     public Func<bool>? FanWritesAllowed { get; set; }
 
     /// <summary>
+    /// Kept while the service writes the fans: the note is written before a fixed speed goes out and removed once the
+    /// firmware has confirmed Auto or Max, the same way the view model keeps it for its own writes. The service writes
+    /// outside the view model's write gate, so a fixed speed it writes with no curve (the loop then has nothing to
+    /// write) would otherwise leave no note. Null when the caller did not wire one.
+    /// </summary>
+    public FixedFanSpeedMarker? FanSpeedMarker { get; set; }
+
+    /// <summary>
     /// <paramref name="hardware"/> is optional so the detection half can be tested on its own. Without it the service
     /// still reports transitions; it simply has nothing to write them to.
     /// </summary>
@@ -663,12 +671,12 @@ public sealed class GameProfileService
             ? true
             : profile.TargetFanCurveEnabled || profile.TargetFanMode == FanMode.Custom
             ? await WriteAsync(profile.DisplayName, "fan mode Custom",
-                () => hardware.SetFanModeAsync(
+                () => WriteFanModeAsync(
                     FanMode.Custom,
                     _settings.CustomFanCpuPercent,
                     _settings.CustomFanGpuPercent)).ConfigureAwait(false)
             : await WriteAsync(profile.DisplayName, "fan mode " + profile.TargetFanMode,
-                () => hardware.SetFanModeAsync(profile.TargetFanMode)).ConfigureAwait(false);
+                () => WriteFanModeAsync(profile.TargetFanMode)).ConfigureAwait(false);
 
         var outcome = new GameApplyOutcome(target, modeWritten, fanWritten, boostWritten);
         LastApply = outcome;
@@ -777,10 +785,21 @@ public sealed class GameProfileService
         if (FanWritesAllowed?.Invoke() == false) return;
 
         await RestoreWriteAsync(profile.DisplayName, "fan mode",
-            () => hardware.SetFanModeAsync(
+            () => WriteFanModeAsync(
                 snapshot.Fan,
                 snapshot.CustomCpuPercent,
                 snapshot.CustomGpuPercent)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The service's one way to write a fan mode: through <see cref="FanSpeedMarker"/>, so that a fixed speed it
+    /// writes is noted before it goes out and a confirmed Auto or Max removes the note.
+    /// </summary>
+    private Task<bool> WriteFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+    {
+        var hardware = _hardware!;
+        return FanSpeedMarker?.Write(mode, () => hardware.SetFanModeAsync(mode, cpuPercent, gpuPercent))
+            ?? hardware.SetFanModeAsync(mode, cpuPercent, gpuPercent);
     }
 
     private async Task RestoreWriteAsync(string game, string setting, Func<Task<bool>> write)

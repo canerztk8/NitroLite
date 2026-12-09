@@ -71,6 +71,21 @@ public sealed class FixedFanSpeedMarker
     }
 
     /// <summary>
+    /// Runs one fan mode write with the note kept around it: the note is written before a fixed speed goes out and
+    /// removed once the firmware has confirmed a mode of its own (Auto or Max). A write that was refused or threw
+    /// leaves the note as it is, because the fans may still be at the last fixed speed that did land.
+    /// </summary>
+    public async Task<bool> Write(FanMode mode, Func<Task<bool>> write)
+    {
+        if (mode == FanMode.Custom) Set();
+
+        bool ok = await write().ConfigureAwait(false);
+
+        if (ok && mode != FanMode.Custom) Clear();
+        return ok;
+    }
+
+    /// <summary>
     /// Writes the note, unless it is already there. Called before every fixed-speed write; only the first one touches
     /// the disk.
     /// </summary>
