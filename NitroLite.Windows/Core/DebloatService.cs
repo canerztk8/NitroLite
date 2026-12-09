@@ -295,12 +295,23 @@ public class DebloatService
     public static readonly IReadOnlyDictionary<string, string> FactoryStartTypes =
         Tier1Services.ToDictionary(s => s, _ => "Automatic", StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>True when a backup with at least one valid recorded service exists.</summary>
+    /// <summary>True when a backup with something to put back exists: a service, or the launcher task.</summary>
     public bool HasRestorableBackup()
     {
         var backup = LoadBackupState();
-        return backup.Count > 0 && Tier1Services.Any(s => backup.ContainsKey(s) && IsValidStartupType(backup[s]));
+        return backup.Count > 0 && HasRestorableEntry(backup);
     }
+
+    /// <summary>
+    /// True when the backup records something the restore can act on: a Tier 1 service with a valid start type, or
+    /// the NitroSenseLauncher task in a state it can be put back from. The debloat writes the task alone when every
+    /// service was already off and only the task was left to switch, and the restore script has always accepted
+    /// that record; the two checks in front of it used to refuse it as "no backup".
+    /// </summary>
+    internal static bool HasRestorableEntry(IReadOnlyDictionary<string, string> backup) =>
+        Tier1Services.Any(s => backup.ContainsKey(s) && IsValidStartupType(backup[s]))
+        || (backup.TryGetValue("Task:NitroSenseLauncher", out var taskState)
+            && (IsActiveTaskState(taskState) || IsDisabledTaskState(taskState)));
 
     /// <summary>True when every installed Tier 1 service is already disabled (nothing for the debloat to do).</summary>
     public bool AreAllInstalledServicesDisabled(Dictionary<string, string>? startTypes = null)
@@ -1204,8 +1215,9 @@ public class DebloatService
                 return false;
             }
 
+            // The same test as HasRestorableBackup, so a backup that is offered is also accepted.
             var backup = LoadBackupState();
-            if (backup == null || backup.Count == 0 || !Tier1Services.Any(s => backup.ContainsKey(s) && IsValidStartupType(backup[s])))
+            if (backup == null || backup.Count == 0 || !HasRestorableEntry(backup))
             {
                 if (string.IsNullOrEmpty(LastError))
                 {

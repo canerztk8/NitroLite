@@ -909,6 +909,8 @@
   "Erişim izni zaten verildi, ancak bu masaüstü Nitro tuşunun aygıtını kullanıcıya açmıyor; düğmeye yeniden basmak bunu değiştirmez.": "Akses sudah diberikan, tetapi desktop ini tidak memberikan perangkat tombol Nitro kepada pengguna; menekan tombol lagi tidak akan mengubahnya.",
   "Bilinmeyen seçenek yok sayıldı: {0}": "Opsi tidak dikenal diabaikan: {0}",
   "NitroLite açık; çalışan pencere bu ayarı bir sonraki döngüsünde değiştirebilir.": "NitroLite sedang terbuka; jendela yang berjalan dapat mengubah pengaturan ini pada siklus berikutnya.",
+  "NitroLite açık; bu komut ayarları değiştirdiği için çalıştırılmadı. NitroLite'i kapatıp yeniden deneyin.": "NitroLite sedang terbuka; perintah ini mengubah pengaturan sehingga tidak dijalankan. Tutup NitroLite lalu coba lagi.",
+  "Ayarlar kaydedilemedi: {0}": "Pengaturan tidak dapat disimpan: {0}",
   "Geri alınacak onarım kaydı yok: {0}": "Tidak ada catatan perbaikan untuk dibatalkan: {0}",
   "Onarım geri alınamadı: {0}": "Perbaikan tidak dapat dibatalkan: {0}",
   "Onarım öncesi ayarlar geri yüklendi.": "Pengaturan sebelum perbaikan telah dipulihkan.",

@@ -160,6 +160,12 @@ public partial class App : Application, IDisposable
                 desktop.MainWindow = _window;
             }
 
+            // What a hard shutdown leaves behind — the temporary file of an atomic write that never got its rename,
+            // a package the updater downloaded but did not install, the folder it staged one in — is swept once the
+            // single-instance slot is held, so two NitroLites never sweep the same folder at once. Off the UI thread:
+            // it only touches files that nothing in this process has open. Both start paths reach this line.
+            _ = Task.Run(UpdateService.SweepCrashLeftovers);
+
 #if WINDOWS
             // A windowed start that is still alive ten seconds later confirms an installed update, so the previous build
             // (.old) may be swept. Both start paths reach this line, the tray start included; the CLI never does.

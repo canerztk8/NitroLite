@@ -39,6 +39,10 @@ internal static class Program
     public static int Main(string[] args)
     {
 #if WINDOWS
+        // First, before any file is opened: the helper and the one-shot commands below return early, and both write
+        // the data folder and the log. Elevated, they would leave behind files the window cannot write.
+        UserDataFileProtection.Current = new NitroLite.Windows.Core.WindowsUserDataFileProtection();
+
         // The elevated WMI helper is a second process of this same executable, started with Verb = "runas". It is
         // decided before Avalonia is touched: a worker that started a window would put a second NitroLite on the
         // user's desktop, and the caller would be left waiting on a pipe nobody is listening to.
@@ -198,18 +202,19 @@ internal static class Program
             return 3;
         }
 
-        // The saved mode route lives in the settings file, which the open window rewrites from its own memory: clearing
-        // it here would be undone by the window's next save. Nothing is touched while another instance runs.
-        if (string.Equals(command, "retry-mode-route", StringComparison.OrdinalIgnoreCase) &&
-            SingleInstanceGuard.IsAnotherInstanceRunning())
+        // The settings file is last-writer-wins between a running window and this process, and the window owns the
+        // hardware. A command that changes the settings (retry-mode-route, optimize, uninstall-cleanup) is refused
+        // with the reason: its save would overwrite a change the user just made in the window, or be undone by the
+        // window's next save. A command that only touches the hardware runs, and the settings file is left alone.
+        var policy = CliTaskRunner.PolicyWhileAnotherInstanceRuns(command, SingleInstanceGuard.IsAnotherInstanceRunning());
+        if (policy == CliRunningPolicy.Refuse)
         {
-            Console.Error.WriteLine("Close NitroLite first, then run this again.");
+            Console.Error.WriteLine(Loc.T(CliTaskRunner.RefusedWhileRunningSource));
+            AppLog.Warn("The CLI command was not run because NitroLite is open", command);
             return 1;
         }
 
-        // The settings file is last-writer-wins between a running window and this process, and the window owns the
-        // hardware: the same notice the hardware one-shots print.
-        if (SingleInstanceGuard.IsAnotherInstanceRunning())
+        if (policy == CliRunningPolicy.RunWithoutSavingSettings)
         {
             Console.Error.WriteLine(Loc.T("NitroLite açık; çalışan pencere bu ayarı bir sonraki döngüsünde değiştirebilir."));
         }
@@ -232,14 +237,21 @@ internal static class Program
 
             // The tasks change settings (optimize records the mode restore-optimize goes back to; uninstall-cleanup
             // turns the fan curve and school mode off). Each --cli run is its own process, so a change that is not
-            // written here is gone before the next command reads it.
-            try
+            // written here is gone before the next command reads it. Not written while the window is open: see above.
+            if (policy != CliRunningPolicy.RunWithoutSavingSettings)
             {
-                SettingsManager.SaveSettingsAtomic(services.SettingsPath, services.Settings);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("The settings could not be saved after the CLI command", $"{command}: {ex.Message}");
+                try
+                {
+                    SettingsManager.SaveSettingsAtomic(services.SettingsPath, services.Settings);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("The settings could not be saved after the CLI command", $"{command}: {ex.Message}");
+
+                    // Said here as well as logged: the command looked like it worked, and its change to the settings
+                    // is gone the moment this process exits.
+                    Console.Error.WriteLine(Loc.T($"Ayarlar kaydedilemedi: {ex.Message}"));
+                }
             }
 
             return code;

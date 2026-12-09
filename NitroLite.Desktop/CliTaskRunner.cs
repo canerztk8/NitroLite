@@ -3,6 +3,19 @@ using NitroLite.Core.Hardware;
 
 namespace NitroLite.Desktop;
 
+/// <summary>What the entry point does with a one-shot command while another NitroLite instance is running.</summary>
+public enum CliRunningPolicy
+{
+    /// <summary>No other instance: the command runs and saves the settings afterwards.</summary>
+    Run,
+
+    /// <summary>The command only touches the hardware, so it runs; the settings file is not written, because this process holds a copy the running window has already moved past.</summary>
+    RunWithoutSavingSettings,
+
+    /// <summary>The command changes the settings file and would write its copy over the running window's: nothing is done and the exit code is 1.</summary>
+    Refuse
+}
+
 /// <summary>
 /// The one-shot repair commands a script or a shortcut can run without opening the window.
 /// </summary>
@@ -45,7 +58,35 @@ public static class CliTaskRunner
             ["--uninstall-cleanup"] = "uninstall-cleanup"
         };
 
+    /// <summary>
+    /// The commands that change the settings file. They are refused while another NitroLite instance is running:
+    /// <c>optimize</c> records the mode that <c>restore-optimize</c> goes back to, <c>uninstall-cleanup</c> turns the
+    /// fan curve and school mode off, and <c>retry-mode-route</c> clears the saved mode route. Each is a change to
+    /// the file the open window rewrites from its own memory, so the command's save would either overwrite a change
+    /// the user just made in the window or be undone by the window's next save.
+    /// </summary>
+    public static readonly string[] SettingsChangingCommands = ["optimize", "uninstall-cleanup", "retry-mode-route"];
+
+    /// <summary>Catalogue key of the line the entry point prints when such a command is refused.</summary>
+    internal const string RefusedWhileRunningSource =
+        "NitroLite açık; bu komut ayarları değiştirdiği için çalıştırılmadı. NitroLite'i kapatıp yeniden deneyin.";
+
+    /// <summary>
+    /// What the entry point does with <paramref name="command"/> while another NitroLite is running or not. The
+    /// decision is made here, away from the hardware, so it can be read and tested as a table.
+    /// </summary>
+    public static CliRunningPolicy PolicyWhileAnotherInstanceRuns(string? command, bool anotherInstanceRunning)
+    {
+        if (!anotherInstanceRunning) return CliRunningPolicy.Run;
+        if (SettingsChangingCommands.Contains(command, StringComparer.OrdinalIgnoreCase)) return CliRunningPolicy.Refuse;
+
+        // The rest only touch the hardware. They run, and the settings file is left alone: this process holds a copy
+        // of it that the running window has already moved past.
+        return CliRunningPolicy.RunWithoutSavingSettings;
+    }
+
     /// <summary>The flags that answer the confirmation a state-changing command asks for.</summary>
+
     public static readonly string[] ConfirmationFlags = ["--yes", "-y", "--force"];
 
     /// <summary>

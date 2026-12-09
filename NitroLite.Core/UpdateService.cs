@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace NitroLite.Core;
 
@@ -1209,6 +1210,243 @@ public static class UpdateService
         catch (Exception ex)
         {
             AppLog.Error("The update file could not be put back", $"{source}: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// What the startup sweep of crash leftovers did: how many it removed, how many another process was using (they
+    /// are left for the next start), and the ones it could not remove, each with the reason.
+    /// </summary>
+    public sealed record LeftoverSweepReport(int Removed, int InUse, IReadOnlyList<string> Failed);
+
+    // The three names a hard shutdown can leave behind, spelled out in full so that nothing else in either folder is
+    // touched: the temporary file of an atomic write (AtomicFile), a package the updater downloaded and did not get
+    // to install, and the folder it stages one in. The hex part is a Guid in the "N" form.
+    private static readonly Regex AtomicWriteLeftover =
+        new(@"^.*\.tmp\.[0-9a-f]{32}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex UpdateDownloadLeftover =
+        new(@"^NitroLite-update-[0-9a-f]{32}\.zip$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex UpdateStagingLeftover =
+        new(@"^NitroLite-stage-[0-9a-f]{32}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    // Ages past which an entry is a leftover rather than work in flight. A temporary file belongs to a write that
+    // takes a moment, so ten minutes is far past any write that is still going, including one by another instance
+    // of the app. An update is one run of the program: a day later nothing is staging in that folder.
+    private static readonly TimeSpan AtomicWriteLeftoverAge = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan UpdateLeftoverAge = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// Removes what a hard shutdown left in the data folder and in %TEMP%: the temporary file of an atomic write
+    /// that never got its rename, a package the updater downloaded but did not install, and the folder it staged one
+    /// in. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// Called once the single-instance slot is held, so two instances never sweep the same folder at once. Only
+    /// entries named exactly like ours are touched; everything else in %TEMP% belongs to somebody else.
+    /// </remarks>
+    public static LeftoverSweepReport SweepCrashLeftovers() =>
+        SweepCrashLeftovers(AppPaths.DataDirectory, Path.GetTempPath(), DateTime.UtcNow);
+
+    /// <summary>
+    /// The same sweep over two folders the caller names, with the time to measure age against. A test passes its
+    /// own three.
+    /// </summary>
+    /// <param name="dataDirectory">The data folder: its temporary files are removed.</param>
+    /// <param name="tempDirectory">%TEMP%: its old update downloads and staging folders are removed.</param>
+    /// <param name="nowUtc">The time to measure age against.</param>
+    public static LeftoverSweepReport SweepCrashLeftovers(string dataDirectory, string tempDirectory, DateTime nowUtc)
+    {
+        int removed = 0, inUse = 0;
+        var failed = new List<string>();
+        var inUsePaths = new List<string>();
+        var removedPaths = new List<string>();
+
+        // The data folder, files only: the atomic write never makes a folder, so a folder with such a name is not
+        // ours whatever it is called.
+        var dataCutoff = nowUtc - AtomicWriteLeftoverAge;
+        foreach (var path in Entries(dataDirectory))
+        {
+            if (!IsAFile(path) || !AtomicWriteLeftover.IsMatch(Path.GetFileName(path))) continue;
+            if (!IsOlderThan(path, dataCutoff)) continue;
+
+            switch (RemoveLeftover(path, out var reason))
+            {
+                case LeftoverOutcome.Removed:
+                    removed++;
+                    removedPaths.Add(path);
+                    break;
+                case LeftoverOutcome.InUse:
+                    inUse++;
+                    inUsePaths.Add(path);
+                    break;
+                default:
+                    failed.Add($"{path}: {reason}");
+                    break;
+            }
+        }
+
+        var updateCutoff = nowUtc - UpdateLeftoverAge;
+        foreach (var path in Entries(tempDirectory))
+        {
+            var name = Path.GetFileName(path);
+            if (UpdateDownloadLeftover.IsMatch(name))
+            {
+                if (!IsAFile(path) || !IsOlderThan(path, updateCutoff)) continue;
+            }
+            else if (UpdateStagingLeftover.IsMatch(name))
+            {
+                if (!IsAFolder(path) || !IsOlderThan(path, updateCutoff)) continue;
+            }
+            else
+            {
+                continue;
+            }
+
+            switch (RemoveLeftover(path, out var reason))
+            {
+                case LeftoverOutcome.Removed:
+                    removed++;
+                    removedPaths.Add(path);
+                    break;
+                case LeftoverOutcome.InUse:
+                    inUse++;
+                    inUsePaths.Add(path);
+                    break;
+                default:
+                    failed.Add($"{path}: {reason}");
+                    break;
+            }
+        }
+
+        // One line per outcome, with what it names. A failure is never swallowed on its own: the next start would
+        // try again without anyone knowing why the folder keeps filling up.
+        if (removed > 0)
+        {
+            AppLog.Info("Crash leftovers were removed",
+                $"{removed} {(removed == 1 ? "entry" : "entries")}:{Environment.NewLine}{string.Join(Environment.NewLine, removedPaths)}");
+        }
+
+        if (inUse > 0)
+        {
+            AppLog.Info("Crash leftovers are still in use",
+                $"{inUse} {(inUse == 1 ? "entry" : "entries")} another process is using, left for the next start:{Environment.NewLine}{string.Join(Environment.NewLine, inUsePaths)}");
+        }
+
+        if (failed.Count > 0)
+        {
+            AppLog.Warn("The crash leftovers could not be removed", string.Join(Environment.NewLine, failed));
+        }
+
+        return new LeftoverSweepReport(removed, inUse, failed);
+    }
+
+    /// <summary>The entries directly in a folder, or none when the folder is not there or cannot be listed.</summary>
+    private static IEnumerable<string> Entries(string directory)
+    {
+        try
+        {
+            return Directory.EnumerateFileSystemEntries(directory).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    private static bool IsAFile(string path)
+    {
+        try { return File.Exists(path); }
+        catch { return false; }
+    }
+
+    private static bool IsAFolder(string path)
+    {
+        try { return Directory.Exists(path); }
+        catch { return false; }
+    }
+
+    /// <summary>True when the entry was last written before <paramref name="cutoffUtc"/>; a time that cannot be read is never old.</summary>
+    private static bool IsOlderThan(string path, DateTime cutoffUtc)
+    {
+        try
+        {
+            return (IsAFolder(path) ? Directory.GetLastWriteTimeUtc(path) : File.GetLastWriteTimeUtc(path)) < cutoffUtc;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private enum LeftoverOutcome
+    {
+        Removed,
+        InUse,
+        Failed
+    }
+
+    /// <summary>
+    /// Removes one entry and says how it went. Held by another process — the sharing violation a file open without
+    /// sharing gives — is "in use": nothing is wrong, and the next start will find it free. Anything else is a
+    /// failure with its reason, which a read-only file is: no process is going to let go of that.
+    /// </summary>
+    private static LeftoverOutcome RemoveLeftover(string path, out string? reason)
+    {
+        reason = null;
+        try
+        {
+            // A link is not the folder it points to. Removed recursively, it would take that folder's content with it.
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                reason = "a link, which is not removed because it stands for something else";
+                return LeftoverOutcome.Failed;
+            }
+
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            else File.Delete(path);
+            return LeftoverOutcome.Removed;
+        }
+        catch (Exception ex)
+        {
+            reason = ex.Message;
+            return IsHeldByAnotherProcess(path, ex) ? LeftoverOutcome.InUse : LeftoverOutcome.Failed;
+        }
+    }
+
+    private static bool IsHeldByAnotherProcess(string path, Exception exception)
+    {
+        const int SharingViolation = unchecked((int)0x80070020);
+        const int LockViolation = unchecked((int)0x80070021);
+        const int AccessDenied = unchecked((int)0x80070005);
+
+        if (exception is not (IOException or UnauthorizedAccessException)) return false;
+        if (exception.HResult is SharingViolation or LockViolation) return true;
+        if (exception.HResult != AccessDenied) return false;
+
+        // Access denied is what a file open without sharing says, and also what a read-only file says. Only the
+        // first is something a process lets go of.
+        return !HasReadOnlyFile(path);
+    }
+
+    /// <summary>True when the entry itself is read-only, or when it is a folder with a read-only file anywhere in it.</summary>
+    private static bool HasReadOnlyFile(string path)
+    {
+        try
+        {
+            if (!IsAFolder(path)) return (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0;
+            foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+            {
+                // A folder's read-only flag is the custom-folder switch of Explorer and blocks nothing; only a file's
+                // does. Attributes are read with an attributes-only open, which no share mode of another process blocks.
+                if (!IsAFolder(entry) && (File.GetAttributes(entry) & FileAttributes.ReadOnly) != 0) return true;
+            }
+            return false;
+        }
+        catch
+        {
             return false;
         }
     }

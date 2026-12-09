@@ -44,12 +44,18 @@ public sealed class LinuxDiagnosticsService : IDiagnosticsService
 
     public string DataDirectory => AppPaths.DataDirectory;
 
-    public string CreateBundle()
+    public string CreateBundle() =>
+        CreateBundle(AppPaths.DataDirectory, AppLog.LogFilePath, AppPaths.GetDataFile(SettingsFileName));
+
+    /// <summary>
+    /// Builds the archive in <paramref name="directory"/> from the given log and settings files. A test passes its
+    /// own three, so it never depends on what the shared test data folder happens to hold.
+    /// </summary>
+    internal string CreateBundle(string directory, string? logPath, string? settingsPath)
     {
         // The log is buffered; flushing first puts the moment of the export in the archive (as the Windows bundle does).
         AppLog.Flush();
 
-        var directory = AppPaths.DataDirectory;
         Directory.CreateDirectory(directory);
 
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -62,22 +68,24 @@ public sealed class LinuxDiagnosticsService : IDiagnosticsService
 
         Write(archive, SystemFileName, BuildSystemText());
 
+        // Scrubbed here as well as by whoever builds it: the report is handed over as text, and an entry that
+        // reaches a public issue is checked on its way out, not trusted on the way in.
         var report = _hardwareReport();
-        if (!string.IsNullOrWhiteSpace(report)) Write(archive, ReportFileName, report!);
+        if (!string.IsNullOrWhiteSpace(report)) Write(archive, ReportFileName, Redaction.Scrub(report));
 
         // A missing log or settings file is normal on a fresh install; an empty placeholder would only make the archive
         // look complete when it is not, so the entry is simply left out.
-        var log = ReadIfExists(AppLog.LogFilePath);
+        var log = ReadIfExists(logPath);
         if (log != null) Write(archive, LogFileName, Redaction.Scrub(log));
 
         // The rotated log, as the Windows bundle carries it: a crash that filled the log just before the export is
         // otherwise only in the half nobody sent.
-        var previousLog = ReadIfExists(AppLog.LogFilePath + ".old");
+        var previousLog = ReadIfExists(logPath + ".old");
         if (previousLog != null) Write(archive, LogFileName + ".old", Redaction.Scrub(previousLog));
 
         // The settings carry the full path of every game the user added and a profile folder names its owner, so they
         // are scrubbed like the log, as JSON so escaped names are matched too.
-        var settings = ReadIfExists(AppPaths.GetDataFile("settings.json"));
+        var settings = ReadIfExists(settingsPath);
         if (settings != null) Write(archive, SettingsFileName, Redaction.ScrubJson(settings));
 
         return path;

@@ -49,10 +49,20 @@ public static class HardwareReport
         "AcerQAAgentSvis"
     };
 
-    /// <summary>Builds the plain-text report. Never throws: a failed section is reported as unavailable.</summary>
-    public static string BuildText(DeviceCapabilities? capabilities = null, HardwareReportContext? context = null)
+    /// <summary>
+    /// Builds the plain-text report. Never throws: a failed section is reported as unavailable.
+    /// <para>
+    /// The text is returned as built, not scrubbed: the caller that hands it to a user (the diagnostics archive)
+    /// scrubs it, and a test reads the raw text. <paramref name="identity"/> is left out in the app and supplied by
+    /// a test that must not depend on the machine it runs on.
+    /// </para>
+    /// </summary>
+    public static string BuildText(
+        DeviceCapabilities? capabilities = null,
+        HardwareReportContext? context = null,
+        DeviceIdentity? identity = null)
     {
-        var identity = HardwareDetector.Current;
+        identity ??= HardwareDetector.Current;
         var hardware = HardwareInfoService.Get();
         var probe = CapabilityProbe.Probe(identity, ProfileCatalog.Load());
         var wmi = probe.Wmi;
@@ -438,10 +448,13 @@ public static class HardwareReport
         }
     }
 
-    /// <summary>Builds the same data as JSON, for anyone who wants to script against it.</summary>
-    public static string BuildJson(DeviceCapabilities? capabilities = null)
+    /// <summary>
+    /// Builds the same data as JSON, for anyone who wants to script against it. Returned as built and scrubbed by
+    /// the caller, as <see cref="BuildText"/>.
+    /// </summary>
+    public static string BuildJson(DeviceCapabilities? capabilities = null, DeviceIdentity? identity = null)
     {
-        var identity = HardwareDetector.Current;
+        identity ??= HardwareDetector.Current;
         var hardware = HardwareInfoService.Get();
         var probe = CapabilityProbe.Probe(identity, ProfileCatalog.Load());
         var wmi = probe.Wmi;

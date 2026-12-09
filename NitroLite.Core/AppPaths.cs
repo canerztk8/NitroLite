@@ -26,6 +26,10 @@ public static class AppPaths
     /// </summary>
     public static string? DataDirectoryError { get; private set; }
 
+    // Kept until the folder is resolved: the reason is logged then, because the log finds its own file through this
+    // property and cannot be written to while the folder is still being resolved.
+    private static string? _dataDirectoryProtectionError;
+
     public static string DataDirectory
     {
         get
@@ -43,9 +47,25 @@ public static class AppPaths
                     {
                         AppLog.Error("The data folder could not be created", DataDirectoryError);
                     }
+
+                    if (_dataDirectoryProtectionError != null)
+                    {
+                        AppLog.Warn("The data folder could not be protected", _dataDirectoryProtectionError);
+                    }
                 }
                 return _dataDirectory;
             }
+        }
+    }
+
+    /// <summary>Drops the resolved folder so the next read creates it again. Tests use this; nothing in the app calls it.</summary>
+    internal static void ForgetDataDirectoryForTesting()
+    {
+        lock (MigrationLock)
+        {
+            _dataDirectory = null;
+            DataDirectoryError = null;
+            _dataDirectoryProtectionError = null;
         }
     }
 
@@ -65,6 +85,7 @@ public static class AppPaths
             Directory.CreateDirectory(dir);
             RestrictDirectoryPermissions(dir);
             DataDirectoryError = null;
+            ProtectDirectory(dir);
         }
         catch (Exception ex)
         {
@@ -94,6 +115,30 @@ public static class AppPaths
         catch
         {
             // A file system without Unix permissions (a FAT mount, a network share) cannot express this.
+        }
+    }
+
+    /// <summary>
+    /// Hands the data folder to the platform (<see cref="IUserDataFileProtection.ProtectDirectory"/>): a folder an
+    /// elevated process created carries a label the window cannot write under, and so does every file made in it.
+    /// </summary>
+    /// <remarks>
+    /// Never throws, so the try block it is called from never sees a protection failure: a folder that cannot be
+    /// protected is still the data folder, and the app keeps using it. The reason is kept apart from
+    /// <see cref="DataDirectoryError"/> — which the window shows as a folder that cannot be used at all — and is
+    /// logged once the folder is resolved.
+    /// </remarks>
+    private static void ProtectDirectory(string directory)
+    {
+        try
+        {
+            _dataDirectoryProtectionError = UserDataFileProtection.Current.ProtectDirectory(directory);
+        }
+        catch (Exception ex)
+        {
+            // The contract says nothing here throws; a platform implementation that does is still not allowed to
+            // cost the app its data folder.
+            _dataDirectoryProtectionError = $"{directory}: {ex.Message}";
         }
     }
 

@@ -16,36 +16,31 @@ public static class SmbiosProbe
     /// Reads the identity. Returns an empty <see cref="DeviceIdentity"/> when WMI answers nothing at all; callers
     /// check <see cref="DeviceIdentity.IsEmpty"/> rather than null.
     /// </summary>
-    public static DeviceIdentity Read()
+    public static DeviceIdentity Read() => Read(WmiQuery);
+
+    /// <summary>
+    /// One WMI query as the probe consumes it: the rows of a class, each one a property bag. The app hands over
+    /// <see cref="WmiQuery"/>; a test hands over canned rows with a serial number, a UUID and a user name in every
+    /// class that carries one, and checks that none of it reaches the identity.
+    /// </summary>
+    internal delegate IReadOnlyList<IReadOnlyDictionary<string, object?>> SmbiosQuery(string select);
+
+    /// <inheritdoc cref="Read()"/>
+    internal static DeviceIdentity Read(SmbiosQuery query)
     {
         string manufacturer = "", model = "", family = "", board = "", biosVersion = "", biosVendor = "";
         string cpuManufacturer = "", cpuName = "";
 
+        // Only the columns the identity is built from are asked for. Win32_BIOS.SerialNumber,
+        // Win32_ComputerSystemProduct.UUID and Win32_ComputerSystem.UserName sit in the same classes and are left out
+        // on purpose: the identity is pasted into a public bug report.
         try
         {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT Manufacturer, Model, SystemFamily FROM Win32_ComputerSystem");
-            using var results = searcher.Get();
-            foreach (ManagementObject o in results)
+            foreach (var row in query("SELECT Manufacturer, Model, SystemFamily FROM Win32_ComputerSystem"))
             {
-                using (o)
-                {
-                    manufacturer = ReadString(o, "Manufacturer");
-                    model = ReadString(o, "Model");
-                    family = ReadString(o, "SystemFamily");
-                    break;
-                }
-            }
-        }
-        catch { }
-
-        try
-        {
-            using var searcher = new ManagementObjectSearcher("SELECT Product FROM Win32_BaseBoard");
-            using var results = searcher.Get();
-            foreach (ManagementObject o in results)
-            {
-                using (o) board = ReadString(o, "Product");
+                manufacturer = ReadString(row, "Manufacturer");
+                model = ReadString(row, "Model");
+                family = ReadString(row, "SystemFamily");
                 break;
             }
         }
@@ -53,34 +48,32 @@ public static class SmbiosProbe
 
         try
         {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT Manufacturer, SMBIOSBIOSVersion FROM Win32_BIOS");
-            using var results = searcher.Get();
-            foreach (ManagementObject o in results)
+            foreach (var row in query("SELECT Product FROM Win32_BaseBoard"))
             {
-                using (o)
-                {
-                    biosVendor = ReadString(o, "Manufacturer");
-                    biosVersion = ReadString(o, "SMBIOSBIOSVersion");
-                    break;
-                }
+                board = ReadString(row, "Product");
+                break;
             }
         }
         catch { }
 
         try
         {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT Manufacturer, Name FROM Win32_Processor");
-            using var results = searcher.Get();
-            foreach (ManagementObject o in results)
+            foreach (var row in query("SELECT Manufacturer, SMBIOSBIOSVersion FROM Win32_BIOS"))
             {
-                using (o)
-                {
-                    cpuManufacturer = ReadString(o, "Manufacturer");
-                    cpuName = ReadString(o, "Name");
-                    break;
-                }
+                biosVendor = ReadString(row, "Manufacturer");
+                biosVersion = ReadString(row, "SMBIOSBIOSVersion");
+                break;
+            }
+        }
+        catch { }
+
+        try
+        {
+            foreach (var row in query("SELECT Manufacturer, Name FROM Win32_Processor"))
+            {
+                cpuManufacturer = ReadString(row, "Manufacturer");
+                cpuName = ReadString(row, "Name");
+                break;
             }
         }
         catch { }
@@ -105,16 +98,33 @@ public static class SmbiosProbe
         };
     }
 
+    /// <summary>Runs the query for real and returns its first row, the only one the probe reads.</summary>
+    private static IReadOnlyList<IReadOnlyDictionary<string, object?>> WmiQuery(string select)
+    {
+        using var searcher = new ManagementObjectSearcher(select);
+        using var results = searcher.Get();
+        foreach (ManagementObject o in results)
+        {
+            using (o)
+            {
+                var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                foreach (PropertyData property in o.Properties) row[property.Name] = property.Value;
+                return new[] { row };
+            }
+        }
+
+        return Array.Empty<IReadOnlyDictionary<string, object?>>();
+    }
+
     /// <summary>
-    /// Reads one property, tolerating a class that does not carry it. Older Windows builds omit SystemFamily, and
-    /// indexing a missing property on a ManagementObject throws rather than returning null.
+    /// Reads one property, tolerating a row that does not carry it. Older Windows builds omit SystemFamily, and a
+    /// missing column is a gap in the row rather than a null value.
     /// </summary>
-    private static string ReadString(ManagementObject o, string property)
+    private static string ReadString(IReadOnlyDictionary<string, object?> row, string property)
     {
         try
         {
-            var value = o[property];
-            return value?.ToString()?.Trim() ?? "";
+            return row.TryGetValue(property, out var value) ? value?.ToString()?.Trim() ?? "" : "";
         }
         catch
         {

@@ -100,12 +100,26 @@ public class RemainingFindingsRegressionTests
             Assert.False(result);
             Assert.Equal(DebloatService.NoBackupMessage, debloat.LastError);
 
-            // 2. Backup file with only non-service keys
-            var nonServiceMap = new Dictionary<string, string>
+            // 2. A backup that records only the NitroSenseLauncher task is a backup (BUG-06): the debloat writes
+            //    one when every service was already off and only the task was left to switch. The script is captured
+            //    rather than run, because it would ask for elevation.
+            var onlyTask = new Dictionary<string, string> { ["Task:NitroSenseLauncher"] = "Ready" };
+            File.WriteAllText(tempFile, JsonSerializer.Serialize(onlyTask));
+            string? script = null;
+            debloat.PowerShellRunner = (s, _) =>
             {
-                { "Task:NitroSenseLauncher", "Ready" }
+                script = s;
+                return Task.FromResult(0);
             };
-            File.WriteAllText(tempFile, JsonSerializer.Serialize(nonServiceMap));
+            Assert.True(debloat.HasRestorableBackup());
+            result = await debloat.RestoreTier1ServicesAsync();
+            Assert.True(result, debloat.LastError);
+            Assert.Contains("Enable-ScheduledTask -TaskName 'NitroSenseLauncher'", script);
+
+            // 3. A task recorded in a state the restore cannot act on still has nothing to restore
+            var unknownTaskState = new Dictionary<string, string> { ["Task:NitroSenseLauncher"] = "Bogus" };
+            File.WriteAllText(tempFile, JsonSerializer.Serialize(unknownTaskState));
+            debloat.LastError = null;
             result = await debloat.RestoreTier1ServicesAsync();
             Assert.False(result);
             Assert.Equal(DebloatService.NoBackupMessage, debloat.LastError);
