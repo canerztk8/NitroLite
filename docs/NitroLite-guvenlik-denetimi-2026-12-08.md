@@ -1626,3 +1626,58 @@ BULGU SAYISI: 16
 - .github/ISSUE_TEMPLATE/bug_report.yml — 109 satır
 - .github/ISSUE_TEMPLATE/config.yml — 11 satır
 - .github/ISSUE_TEMPLATE/hardware-pilot.yml — 23 satır
+
+## Düzeltme durumu — 2026-12-09
+
+Bu bölüm, yukarıdaki 74 yeni bulgunun hangisinin kapandığını, hangisinin kısmen kaldığını ve hangisinin sahip kararı
+olduğunu kaydeder. Tüm düzeltmeler yerel `main` üzerinde commit edildi; her paket bağımsız bir denetçi tarafından
+incelendi (dört denetçi turu; düzeltmeleri kıran mutasyon kontrolleriyle) ve tam test listesi temiz bir dışa aktarımda
+0 başarısızla koşuldu.
+
+### Kapandı
+
+| Grup | Bulgular |
+|---|---|
+| Ayrıcalık | SEC-29, SEC-30 (bilinçli davranış değişikliği), SEC-33, SEC-35, SEC-36, TEST-13, TEST-17, TEST-19 |
+| Fan / EC | HW-28 (marker yolu), HW-29, HW-30, HW-31 (Linux birim testi), HW-32, RACE-18, RACE-19, TEST-23, eski SEC-05 (kod) |
+| Veri / günlük | DATA-21, DATA-23, DATA-24, BUG-04, BUG-06, BUG-07, BUG-08, eski DATA-20, TEST-16, TEST-24 |
+| Ağ / güncelleme / Linux | SEC-32, SEC-39, SEC-40 (kota), SEC-41, LEAK-11, LEAK-12, eski LEAK-07, TEST-14, TEST-18, TEST-20 |
+| Sorgulama / mantık | POLL-09…POLL-15, BUG-05, BUG-09, BUG-10, BUG-11, TEST-21 (kısmen), TEST-22, TEST-25 (kısmen), TEST-27 |
+| Betikler / paket | BUILD-04, SEC-42 (betik + uygulama içi yakalama), SEC-43, LEAK-13, TEST-28, BUG-13…BUG-22 |
+
+### Kısmen kalanlar
+
+- **HW-28**: uygulama ölüyken Acer servisi yolu için bekçi yok; tek seferlik `--cli` sabit hız yazması işaret bırakmıyor;
+  işaret kullanıcı başına. Oyun profili ve okul modu yazmaları işareti tutuyor, açılışta bir kez Otomatik yazılıyor.
+- **SEC-34**: adı elinde tutan yabancı süreç açılışı geciktirebiliyor (kabul edilen sınır; zorla almak iki fan döngüsü
+  riski taşır). Kanıta dayalı karar, sahipsiz adı devralma ve pipe PID doğrulaması kapandı.
+- **SEC-37**: günlük dosyasının DACL'i ve etiketi yazılıyor; veri klasörü yolunun işçiye komut satırı dışından
+  verilmesi kapsam dışı kaldı.
+- **Eski SEC-06**: otomatik donanım raporu artık `AutoUpdateCheck` anahtarına bağlı, uç nokta günlükte ve README'de
+  adlandırılıyor; ayrı bir opt-in ayarı eklenmedi (sahip kararı).
+- **SEC-40**: çağıran başına kota ve ret bütçesi eklendi; logind'in etkin oturum kullanıcısıyla karşılaştırma yapılmadı
+  (Linux'ta doğrulanamaz; polkit nihai denetim olarak kaldı).
+- **POLL-16**: `nvidia-smi` aralığı 8 saniyeye çıkarıldı ve kart uyku/erişilemezken hiç başlatılmıyor; NVML P/Invoke'a
+  taşınmadı (sahip kararı, bu makinede doğrulanamaz).
+- **TEST-21 / TEST-25**: dikişsiz WMI arka yüzleri ve xunit 2.9.3'te dinamik `Skip` olmadığı için üç makine bağımlı
+  test kaldı; `%TEMP%` altına ACE'li klasör açılamıyor (klasör güveni haklı olarak reddediyor), testler kullanıcı
+  profilinde kendi klasörlerini kullanıyor.
+- **DATA-22 / SEC-42**: pencere durum satırı ve eski örnek yakalamadaki aygıt adları sahibin kararına bırakıldı
+  (durum satırı eklendi; yayımlanmış örnek dosya geriye dönük yeniden yazılmadı, README'de not edildi).
+
+### Sahip kararı
+
+- **SEC-31**: tek dosyalık paket yerel kitaplıkları kullanıcının geçici klasöründen yüklüyor; düzeltme ya yayın
+  biçiminde (`IncludeNativeLibrariesForSelfExtract=false`, kitaplıklar exe'nin yanında) ya da bir kurulum
+  programında. Kodla güvenli biçimde kapatılamaz.
+- **SEC-38**: paket imzalama; README'ye "checksums, not signatures" notu eklendi.
+- **SEC-44**: `scripts/research` altındaki kişisel envanter; dosyalar değiştirilmedi.
+
+### Doğrulama
+
+- Her paket: `dotnet build NitroLite.sln -c Release -warnaserror` → 0 uyarı / 0 hata; tam test listesi 0 başarısız.
+- Son durum (temiz dışa aktarım, sahibin commit edilmemiş çalışma ağacı olmadan): 4503 geçen / 0 başarısız / 6 atlanan
+  (4509 toplam).
+- Gerçek donanımda denenmesi gerekenler: fan iadesi (çökme/öldürme/oturum kapanışı), Acer kanal doğrulaması,
+  Linux hwmon fanları, yükseltilmiş onarım betikleri, zamanlanmış görev reddi/düzenlemesi, Linux yardımcısının
+  birim sertleştirmesi ve `kill -TERM` davranışı.

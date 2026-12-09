@@ -10,6 +10,82 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+### Security
+
+- **The elevated repair scripts take their roots from Windows, not from the environment** (audit SEC-29, SEC-33). The
+  drive-store root is read through the known-folder API in the unelevated process and passed to the script as a
+  literal, and a service's image path is written only after the signed-image check and in quotes, so `HKCU\Environment`
+  can no longer point a SYSTEM service at a folder the user writes to.
+- **Folder trust is an allowlist and reads every parent folder** (audit SEC-35). Only the signed-in user, SYSTEM,
+  Administrators and TrustedInstaller may hold write rights; an ACL that cannot be read is untrusted, and a path under
+  the profile is no longer trusted by its name alone.
+- **The elevated autostart task is refused for a folder the signed-in user can write at medium integrity** (audit
+  SEC-30, a deliberate behaviour change). That task runs a file any process of the same user could replace without a
+  prompt, so the app now says why and the start falls back to the worker that asks for consent; an existing task that
+  points at such a folder is reported and, while the app is elevated, removed.
+- **The single-instance decision comes from evidence** — the pipe owner, the process list and an abandoned name — and
+  no longer from the existence of a mutex name (audit SEC-34), and a refused connection is logged without the account
+  names (audit SEC-36).
+- **A remote or user profile keeps `verified` only while it repeats the embedded record**: its model codes, its match
+  rules and its measured fan ceilings (audit SEC-32).
+- **The hardware diagnostic report follows the app's one network switch**, names its endpoint in the log and in the
+  README (old SEC-06); the three entries of the diagnostics archive are scrubbed (old DATA-20); the log file is created
+  with a descriptor that names only the user, SYSTEM and Administrators (audit SEC-37).
+- **The Linux helper keeps at most two unverified connections per caller, stops asking polkit after three refusals in
+  ten seconds, and its unit carries five hardening options** (audit SEC-40, SEC-41).
+
+### Fixed
+
+- **The fans are handed back after a crash or a kill** (audit HW-28, RACE-18): a note beside the settings records a
+  fixed speed before it is written, and the next start writes Automatic once before the card is read.
+- **A fixed speed re-checks the write gate inside it** (HW-29), a parked fan is not recorded as "no sensors" (HW-30),
+  the Linux fan readings carry a measured flag per fan (HW-31), and a rejected hand-back retries slowly with a single
+  warning (HW-32).
+- **A `--cli` command that changes the settings is refused while a window is open**, and its save is decided at the
+  moment of the write (DATA-21); a save or a log that cannot be written is shown instead of swallowed (DATA-22).
+- **Files an elevated run created carry a Medium label** and the files already there are relabelled once, so the next
+  normal run can still save (DATA-22); start-up sweeps the leftovers of a hard stop (DATA-23); the log counts the lines
+  it could not write and says so when it can write again (DATA-24).
+- **A restore no longer brings back the old machine's runtime state**, including the capabilities it had switched off
+  (BUG-04); a backup that only holds the launcher task can be restored (BUG-06); a preset that cannot be written does
+  not stay in the list (BUG-07) and a null element does not hide the others (BUG-08).
+- **An update download gives up after a minute without bytes and after an hour in total**, and a cancelled install says
+  so instead of looking like a failure (SEC-39).
+- **The Acer service channel is verified against the owning process** (image path, session, parent service) and the
+  check is repeated after a minute, up to six times, so a temporary answer does not keep the curve off for the session
+  (old SEC-05); an unverified channel is never used for a fan decision.
+- **The snapshot vendor list is derived from the lighting table** (BUG-09), the profile catalogue accepts the
+  battery-health control (BUG-10), and a short OpenRGB read-back is compared over the frames it did see (BUG-11).
+- **A game profile added by hand survives the keyword filter** (BUG-05); the battery card is refreshed after the read
+  it missed (RACE-19); the battery watchdog's dead game branch is gone (POLL-15).
+- **The polling paths cache what they already know**: the process name of a window, the running game's pid before the
+  whole process table, one process enumeration per sweep, the GPU engine counters over the buffer, a failed
+  design-capacity probe, the Linux key listener's wait and the NVIDIA query's interval (POLL-09…16).
+- **The window placement is saved on every close** (BUG-12); the close gate, the exit path and the Linux signal path are
+  testable by behaviour (TEST-15).
+- **The package definitions, the issue template and the developer scripts** (BUILD-04, SEC-42, SEC-43, LEAK-13,
+  BUG-13…BUG-22); the machine name is redacted on a word boundary, so `C:\Program Files\Acer` survives (old BUG-14
+  family).
+
+### Changed
+
+- The package definitions describe the last published release; they may lag the project by one unpublished release and
+  never run ahead of it.
+- The Linux NVIDIA query asks every eight seconds instead of every two, and starts no process while the card is away or
+  asleep.
+
+### Known limits (from the 2026-12-08 audit)
+
+- The handed-back fan state is recorded per user and by the window only: a one-shot `--cli` command that sets a fixed
+  speed does not record it, and a machine with the Acer service has no watchdog while the process is gone (HW-28).
+- A single-file package extracts its native libraries into the user's temp folder, which the folder trust cannot cover;
+  the fix is a packaging or installer change (SEC-31). Signing the release is a decision of its own (SEC-38), as is the
+  personal inventory in `scripts/research` (SEC-44).
+- A program that holds the single-instance name can still delay a start; forcing the name would risk two fan loops
+  (SEC-34).
+- The Linux NVIDIA reader still starts a process instead of calling NVML (POLL-16), and the Linux helper compares
+  callers by rate rather than against logind's active session (SEC-40).
+
 ## [1.4.4] - 2026-12-09
 
 > Not tried on the Nitro AN16-61 (issue #3) yet. On that machine, pick **Turbo** on the charger and attach
