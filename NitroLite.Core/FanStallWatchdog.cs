@@ -70,7 +70,12 @@ public sealed class FanStallWatchdog
     /// Feeds one poll. Returns a verdict when a stall has been confirmed and the cooldown allows another alert,
     /// and null otherwise.
     /// </summary>
-    public FanStallVerdict? Observe(int cpuTemperatureC, int gpuTemperatureC, int cpuFanRpm, int gpuFanRpm, DateTime nowUtc)
+    /// <param name="cpuFanRpm">
+    /// The processor fan's tachometer, or null when nothing measured it this poll. A null is not a reading of zero:
+    /// it is the absence of a reading, and that fan is not judged for this poll at all.
+    /// </param>
+    /// <param name="gpuFanRpm">The same, for the graphics fan.</param>
+    public FanStallVerdict? Observe(int cpuTemperatureC, int gpuTemperatureC, int? cpuFanRpm, int? gpuFanRpm, DateTime nowUtc)
     {
         _cpuStalledSince = Track(_cpuStalledSince, cpuTemperatureC, cpuFanRpm, nowUtc);
         _gpuStalledSince = Track(_gpuStalledSince, gpuTemperatureC, gpuFanRpm, nowUtc);
@@ -95,7 +100,9 @@ public sealed class FanStallWatchdog
         bool cpuFirst = cpu && (!gpu || cpuSince <= gpuSince);
 
         int temperatureC = cpuFirst ? cpuTemperatureC : gpuTemperatureC;
-        int fanRpm = cpuFirst ? cpuFanRpm : gpuFanRpm;
+
+        // Only a fan that was measured can be the target, so the null branch is never the one taken.
+        int fanRpm = cpuFirst ? cpuFanRpm ?? 0 : gpuFanRpm ?? 0;
         DateTime since = cpuFirst ? cpuSince : gpuSince;
 
         return new FanStallVerdict(target, temperatureC, fanRpm, nowUtc - since);
@@ -110,12 +117,16 @@ public sealed class FanStallWatchdog
         _hasAlerted = false;
     }
 
-    private static DateTime? Track(DateTime? since, int temperatureC, int fanRpm, DateTime nowUtc)
+    private static DateTime? Track(DateTime? since, int temperatureC, int? fanRpm, DateTime nowUtc)
     {
         // A dead sensor is not a cool machine, but it is also not evidence of a stalled fan: with no temperature
         // there is nothing to compare the fan against, so the timer is cleared rather than left running.
         if (temperatureC < HotTemperatureC) return null;
-        if (fanRpm >= StallRpm) return null;
+
+        // The same for a fan without a tachometer. Zero used to be passed in for it, and a hot die over a fan that
+        // read zero is exactly what a stall looks like — so a machine exposing one tachometer was reported as having
+        // a stopped fan for as long as its other die stayed hot.
+        if (fanRpm is not { } rpm || rpm >= StallRpm) return null;
         return since ?? nowUtc;
     }
 

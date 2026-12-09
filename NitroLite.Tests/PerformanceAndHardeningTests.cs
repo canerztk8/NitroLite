@@ -261,6 +261,29 @@ public class PerformanceAndHardeningTests
         Assert.Contains(Redaction.MachinePlaceholder, scrubbed, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("ace", @"D:\Games\Racer\save.json", @"D:\Games\Racer\save.json")]
+    [InlineData("ace", @"C:\Program Files\Acer\Acer Care Center\Service.exe", @"C:\Program Files\Acer\Acer Care Center\Service.exe")]
+    [InlineData("ace", @"D:\ace2\save.json", @"D:\ace2\save.json")]
+    [InlineData("ace", "/sys/module/ace_wmi/parameters", "/sys/module/ace_wmi/parameters")]
+    [InlineData("ace", "surface and interface", "surface and interface")]
+    [InlineData("ace", @"\\ace\share on ACE today", @"\\<machine>\share on <machine> today")]
+    [InlineData("cztrk", @"opened \\cztrk\share on cztrk", @"opened \\<machine>\share on <machine>")]
+    [InlineData("acer", @"C:\Program Files\Acer\Acer Care Center\Service.exe", @"C:\Program Files\Acer\Acer Care Center\Service.exe")]
+    [InlineData("acer", @"\\acer\backup", @"\\acer\backup")]
+    [InlineData("sys", @"C:\Windows\System32\drivers\acpi.sys and /sys/class/hwmon/hwmon0", @"C:\Windows\System32\drivers\acpi.sys and /sys/class/hwmon/hwmon0")]
+    [InlineData("dev", @"/dev/hidraw0 and C:\dev\app\NitroLite.exe", @"/dev/hidraw0 and C:\dev\app\NitroLite.exe")]
+    [InlineData("ab", "ab and ab", "ab and ab")]
+    [InlineData("", "anything", "anything")]
+    public void Redaction_ReplacesAShortMachineNameOnlyWhereItStandsAlone(string machine, string text, string expected)
+    {
+        // A machine called "ace" used to turn every path with those three letters in it (Racer, Acer, Surface)
+        // into a path nothing could open. The name goes only where it stands as a word of its own, as the account
+        // name does, and a name that is an ordinary word or a folder every machine has (acer, sys, dev) is not a
+        // name at all: it would rewrite the Acer program folder, every .sys driver and /dev for no privacy gain.
+        Assert.Equal(expected, Redaction.ScrubMachineName(text, machine));
+    }
+
     [Fact]
     public void Redaction_PassesNullAndEmptyThrough()
     {

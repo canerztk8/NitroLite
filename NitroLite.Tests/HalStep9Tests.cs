@@ -87,12 +87,13 @@ public class HalStep9Tests
     [Fact]
     public void Discovery_PlausibleAnswer_ConfirmsTheLayoutWithoutClaimingItWasMeasured()
     {
-        var layout = SensorDiscovery.Resolve(Answered(), SensorLayout.Default);
+        var result = SensorDiscovery.Resolve(Answered(), SensorLayout.Default);
 
-        Assert.NotNull(layout);
-        Assert.True(layout!.Supported);
+        Assert.Equal(SensorProbeVerdict.Confirmed, result.Verdict);
+        Assert.NotNull(result.Layout);
+        Assert.True(result.Layout!.Supported);
         // Confirmed live, but nobody compared it against a reference, so it is not "verified".
-        Assert.False(layout.Verified);
+        Assert.False(result.Layout.Verified);
     }
 
     [Fact]
@@ -100,29 +101,39 @@ public class HalStep9Tests
     {
         // The die temperature is the one reading every Acer gaming firmware answers. Without it the call is not
         // being served the way this build understands it.
-        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: null), SensorLayout.Default));
+        var result = SensorDiscovery.Resolve(Answered(cpuTemp: null), SensorLayout.Default);
+
+        Assert.Equal(SensorProbeVerdict.Refuted, result.Verdict);
+        Assert.Null(result.Layout);
     }
 
     [Fact]
     public void Discovery_ImplausibleCpuTemperature_IsRejected()
     {
-        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: 65535), SensorLayout.Default));
-        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: 0), SensorLayout.Default));
-        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: 200), SensorLayout.Default));
+        Assert.Equal(SensorProbeVerdict.Refuted, SensorDiscovery.Resolve(Answered(cpuTemp: 65535), SensorLayout.Default).Verdict);
+        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: 65535), SensorLayout.Default).Layout);
+        Assert.Equal(SensorProbeVerdict.Refuted, SensorDiscovery.Resolve(Answered(cpuTemp: 0), SensorLayout.Default).Verdict);
+        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: 0), SensorLayout.Default).Layout);
+        Assert.Equal(SensorProbeVerdict.Refuted, SensorDiscovery.Resolve(Answered(cpuTemp: 200), SensorLayout.Default).Verdict);
+        Assert.Null(SensorDiscovery.Resolve(Answered(cpuTemp: 200), SensorLayout.Default).Layout);
     }
 
     [Fact]
-    public void Discovery_BothFansAtZero_IsRejected()
+    public void Discovery_BothFansAtZero_DecidesNothing()
     {
-        // Either the machine is off or the firmware is answering a sentinel for ids it does not have. Neither is
-        // evidence that the layout is right.
-        Assert.Null(SensorDiscovery.Resolve(Answered(cpuRpm: 0, gpuRpm: 0), SensorLayout.Default));
+        // A fan that is parked and an id the firmware does not have answer the same. Neither is evidence that the
+        // layout is right, and neither is evidence that it is wrong: the verdict leaves the question open, so the
+        // caller asks again on a later sample instead of locking a machine that started cool out for the session.
+        var result = SensorDiscovery.Resolve(Answered(cpuRpm: 0, gpuRpm: 0), SensorLayout.Default);
+
+        Assert.Equal(SensorProbeVerdict.FansStopped, result.Verdict);
+        Assert.Null(result.Layout);
     }
 
     [Fact]
     public void Discovery_OneTachometerTurning_IsEnough()
     {
-        var layout = SensorDiscovery.Resolve(Answered(cpuRpm: 0, gpuRpm: 2409), SensorLayout.Default);
+        var layout = SensorDiscovery.Resolve(Answered(cpuRpm: 0, gpuRpm: 2409), SensorLayout.Default).Layout;
 
         Assert.NotNull(layout);
         Assert.True(layout!.Supported);
@@ -134,20 +145,21 @@ public class HalStep9Tests
         // A provider that answers the same word to every query is not measuring anything.
         var echoed = Answered(cpuTemp: 55, cpuRpm: 55, sys1: 55, gpuRpm: 55, gpuTemp: 55);
 
-        Assert.Null(SensorDiscovery.Resolve(echoed, SensorLayout.Default));
+        Assert.Equal(SensorProbeVerdict.Refuted, SensorDiscovery.Resolve(echoed, SensorLayout.Default).Verdict);
+        Assert.Null(SensorDiscovery.Resolve(echoed, SensorLayout.Default).Layout);
     }
 
     [Fact]
     public void Discovery_EmptyAnswer_IsRejected()
     {
-        Assert.Null(SensorDiscovery.Resolve(new Dictionary<string, int?>(), SensorLayout.Default));
+        Assert.Equal(SensorProbeVerdict.Refuted, SensorDiscovery.Resolve(new Dictionary<string, int?>(), SensorLayout.Default).Verdict);
     }
 
     [Fact]
     public void Discovery_KeepsTheCandidateSensorIds()
     {
         var candidate = new SensorLayout { CpuTempSensor = 1, GpuTempSensor = 10, Sys1TempSensor = 3, CpuFanRpmSensor = 2, GpuFanRpmSensor = 6 };
-        var layout = SensorDiscovery.Resolve(Answered(), candidate);
+        var layout = SensorDiscovery.Resolve(Answered(), candidate).Layout;
 
         Assert.NotNull(layout);
         Assert.Equal(1, layout!.CpuTempSensor);

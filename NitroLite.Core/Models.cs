@@ -167,6 +167,26 @@ public class MonitorData
     public bool IsFanRpmMeasured { get; set; }
 
     /// <summary>
+    /// True when <see cref="CpuFanSpeed"/> on its own is a tachometer reading; false when it was derived or nothing
+    /// measured this fan. Null when the backend does not report the fans separately, and then
+    /// <see cref="IsFanRpmMeasured"/> stands for this fan too.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A backend can answer for one fan and not the other: a Linux machine whose firmware exposes
+    /// <c>fan1_input</c> and no <c>fan2_input</c> has one measurement and one fan nobody read, in the same sample.
+    /// The stall watchdog judges the first and has to leave the second alone. Fed the whole sample as measured, with
+    /// the second fan's speed written as 0, it confirmed a stall under every hot die and put the machine into Eco.
+    /// </para>
+    /// </remarks>
+    [JsonIgnore]
+    public bool? IsCpuFanRpmMeasured { get; set; }
+
+    /// <summary>The same, for <see cref="GpuFanSpeed"/>.</summary>
+    [JsonIgnore]
+    public bool? IsGpuFanRpmMeasured { get; set; }
+
+    /// <summary>
     /// True when the sensor ids behind <see cref="CpuTemperature"/> were confirmed on this machine — by the profile
     /// table naming the model, or by the live probe answering plausibly.
     /// </summary>
@@ -189,6 +209,27 @@ public class MonitorData
     /// </remarks>
     [JsonIgnore]
     public bool IsTemperatureMeasured { get; set; } = true;
+
+    /// <summary>
+    /// False when the sample came over a channel whose owner could not be verified; null when the backend reads the
+    /// hardware itself and there is no peer to identify.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only a transport that talks to a process on the machine has an owner to check, and only this app's Acer client
+    /// does: it divides the samples it returns into "the process on the other end is a service binary under a
+    /// protected directory" and "somebody else, or nobody identifiable". A local program that wins the race for
+    /// 127.0.0.1:46933 answers the loopback protocol exactly like Acer's agent, so without this flag a fabricated
+    /// temperature would be indistinguishable from the firmware's own.
+    /// </para>
+    /// <para>
+    /// The page still shows the numbers. What the flag takes away is the claim that anything measured them: a backend
+    /// that answers false has already cleared <see cref="IsTemperatureMeasured"/> and the fan-rpm flags, and the fan
+    /// loop reads them to decide whether it may follow a number or has to hand the fans back to the firmware.
+    /// </para>
+    /// </remarks>
+    [JsonIgnore]
+    public bool? IsChannelVerified { get; set; }
 
     /// <summary>
     /// The processor's marketing name, filled by the platform monitor rather than by the Acer backend: the firmware
@@ -263,6 +304,21 @@ public class GameProfile
 
     /// <summary>This game's own curve anchors. Null means "follow the curve set on the fan card".</summary>
     public List<FanCurvePoint>? TargetFanCurvePoints { get; set; }
+
+    /// <summary>
+    /// True when the user added this game by hand — typed its name or picked its file — rather than the library scan
+    /// finding it. False for every profile a settings file written before the flag existed carries, and for the ones
+    /// the scan adds.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The scan does not offer a game whose name or folder contains a helper's keyword — <c>server</c>, <c>console</c>,
+    /// <c>crash</c> — so "Crash Bandicoot" or "Trials Fusion" can only be added by hand. The clean-up that runs when
+    /// the settings are loaded removes profiles with those keywords, and without this flag it removed the one the user
+    /// had just added: the game was accepted, and was gone at the next start.
+    /// </para>
+    /// </remarks>
+    public bool ManuallyAdded { get; set; }
 
     /// <summary>
     /// False when the recorded executable is gone (game uninstalled or moved). A profile without a path is

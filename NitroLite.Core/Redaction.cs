@@ -19,7 +19,9 @@ namespace NitroLite.Core;
 /// <para>
 /// The substitution is deliberately conservative. Only the profile segment is replaced, so the rest of the path stays
 /// readable, and the machine name is only replaced when it is long enough to be a name rather than a coincidence —
-/// a machine called <c>PC</c> would otherwise turn every occurrence of those two letters into a placeholder.
+/// a machine called <c>PC</c> would otherwise turn every occurrence of those two letters into a placeholder. The
+/// name is also replaced only where it stands as a word of its own: a machine called <c>ace</c> leaves <c>Racer</c>
+/// and <c>acer_wmi</c> alone, where a plain replace turned them into paths nothing could open.
 /// </para>
 /// </remarks>
 public static partial class Redaction
@@ -193,10 +195,38 @@ public static partial class Redaction
             return text;
         }
 
-        if (machine.Length < MinimumMachineNameLength) return text;
-
-        return text.Replace(machine, MachinePlaceholder, StringComparison.OrdinalIgnoreCase);
+        return ScrubMachineName(text, machine);
     }
+
+    /// <summary>
+    /// The text with <paramref name="machineName"/> replaced by <see cref="MachinePlaceholder"/>, wherever it stands
+    /// as a word of its own: whole word, case-insensitive, as for the account name. A plain replace turned a machine
+    /// called <c>ace</c> into a broken path wherever those letters occurred (<c>Racer</c>, <c>Acer</c>,
+    /// <c>acer_wmi</c>, <c>Surface</c>), and the paths in a log line are the ones a repair is replayed from.
+    /// </summary>
+    internal static string ScrubMachineName(string? text, string? machineName)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? string.Empty;
+
+        var machine = machineName?.Trim() ?? "";
+        if (machine.Length < MinimumMachineNameLength || CommonMachineNames.Contains(machine)) return text;
+
+        // Not inside a word, and not inside an existing placeholder.
+        var pattern = @"(?<![\p{L}\p{N}_<])" + Regex.Escape(machine) + @"(?![\p{L}\p{N}_>])";
+        return Regex.Replace(text, pattern, MachinePlaceholder, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    /// <summary>
+    /// Machine names that are ordinary words, brand names or folders every machine has. A name like that does not
+    /// say whose machine it is, and replacing it would rewrite the Acer program folder, every <c>.sys</c> driver,
+    /// <c>/sys</c>, <c>/dev</c> and <c>/home</c> for no privacy gain.
+    /// </summary>
+    private static readonly HashSet<string> CommonMachineNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "user", "admin", "administrator", "owner", "guest", "public", "default",
+        "acer", "nitro", "predator", "windows", "system",
+        "sys", "dev", "home", "tmp"
+    };
 
     /// <summary>Shortest account name that is replaced: a one- or two-letter name would mangle ordinary words.</summary>
     private const int MinimumUserNameLength = 3;

@@ -4,19 +4,143 @@ using System.Security.Principal;
 
 namespace NitroLite.Core;
 
+/// <summary>One access-control entry of a file or folder, reduced to what <see cref="DirectoryTrust"/> decides on.</summary>
+/// <param name="Sid">The account or group the entry is written for.</param>
+/// <param name="Rights">The rights it grants or denies.</param>
+/// <param name="Allow">True for an allow entry, false for a deny entry.</param>
+/// <param name="InheritOnly">
+/// True when the entry is a template for children of the folder rather than a right on the folder itself
+/// (<c>(IO)</c>).
+/// </param>
+/// <param name="IsInherited">True when the entry came down from a folder above rather than being written here.</param>
+internal readonly record struct AccessGrant(
+    string Sid, FileSystemRights Rights, bool Allow, bool InheritOnly, bool IsInherited = false);
+
+/// <summary>The owner and the access entries of one file or folder.</summary>
+/// <param name="OwnerSid">The owner. Null when it could not be read.</param>
+/// <param name="Grants">Every entry, explicit and inherited.</param>
+internal sealed record AccessSnapshot(string? OwnerSid, IReadOnlyList<AccessGrant> Grants);
+
+/// <summary>
+/// Reads the owner and the access entries of one path. Behind an interface so every rule in <see cref="DirectoryTrust"/>
+/// can be tested against entries this machine does not have: a grant for another account, an unreadable descriptor, an
+/// owner nobody expects.
+/// </summary>
+internal interface IAccessReader
+{
+    /// <summary>
+    /// The descriptor of the object at <paramref name="path"/>, or null when it cannot be read: the object does not
+    /// exist, the caller has no access to its descriptor, or the file system does not keep one.
+    /// </summary>
+    /// <param name="path">A full path.</param>
+    /// <param name="directory">True when the path is a folder.</param>
+    AccessSnapshot? Read(string path, bool directory);
+
+    /// <summary>
+    /// The SID of the account asking: the signed-in user, whose own write rights the helper question allows. Null
+    /// when it cannot be read, in which case no entry is allowed on the user's behalf.
+    /// </summary>
+    string? CurrentUserSid { get; }
+}
+
+/// <summary>The real reader: the file system's own answer.</summary>
+internal sealed class FileSystemAccessReader : IAccessReader
+{
+    /// <summary>Stateless, so one instance serves every caller.</summary>
+    public static readonly FileSystemAccessReader Instance = new();
+
+    private static readonly Lazy<string?> UserSid = new(ReadCurrentUserSid);
+
+    /// <inheritdoc />
+    public string? CurrentUserSid => UserSid.Value;
+
+    /// <summary>The signed-in user's SID, or null when it cannot be read (which keeps every entry untrusted).</summary>
+    private static string? ReadCurrentUserSid()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.User?.Value;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException
+                                      or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public AccessSnapshot? Read(string path, bool directory)
+    {
+        try
+        {
+            const AccessControlSections sections = AccessControlSections.Access | AccessControlSections.Owner;
+            FileSystemSecurity security = directory
+                ? new DirectoryInfo(path).GetAccessControl(sections)
+                : new FileInfo(path).GetAccessControl(sections);
+
+            var grants = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>()
+                .Select(rule => new AccessGrant(
+                    rule.IdentityReference.Value,
+                    rule.FileSystemRights,
+                    rule.AccessControlType == AccessControlType.Allow,
+                    (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0,
+                    rule.IsInherited))
+                .ToList();
+
+            var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            return new AccessSnapshot(owner?.Value, grants);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException
+                                      or InvalidOperationException or ArgumentException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+}
+
 /// <summary>
 /// Answers the one question that decides whether a directory is a safe home for an executable NitroLite is about to
-/// launch with an administrator token: who can drop a file into it.
+/// launch with an administrator token: who can change what is there.
 /// <para>
-/// The distinction that matters is not "protected" versus "not protected" — a portable or Scoop install lives under
-/// the user's own profile and has to keep working. It is whether <em>another</em> principal can plant a binary. A
-/// folder only the signed-in user can write to is the same trust boundary the user already sits behind; a folder
-/// <c>Users</c> or <c>Everyone</c> can write to is one where any local account, and any service running as one, can
-/// replace the executable between the moment it is checked and the moment it is launched.
+/// The answer comes from an allow list, not from a list of known-bad groups. Every entry that grants a change right
+/// on the executable, on its folder or on any folder above it has to be written for a principal this class trusts;
+/// one entry for anybody else makes the path untrusted. A list of bad groups answered "trusted" for a grant written
+/// for one specific account, a domain group or a service account, because none of those were on the list.
+/// </para>
+/// <para>
+/// Two questions are asked, by two separate methods, because they protect two different things:
+/// </para>
+/// <list type="bullet">
+/// <item>
+/// <see cref="IsExecutableTrusted(string)"/>: can <em>another account</em> change the executable? The signed-in user
+/// may: a portable or Scoop build lives under the user's own profile and has to keep working, and the user is the
+/// boundary that user already sits behind. This is the question the UAC-asking WMI helper is launched behind.
+/// </item>
+/// <item>
+/// <see cref="IsAdministratorOnly(string)"/>: can the signed-in user, <em>without an administrator token</em>, change
+/// the executable, replace it, or plant a file next to it? This is the question a sign-in task that runs the
+/// executable with an administrator token and no prompt is registered behind. There the user is one of the
+/// principals that must be kept out.
+/// </item>
+/// </list>
+/// <para>
+/// Both fail closed. A descriptor that cannot be read is not evidence that nothing is wrong, so it is a refusal; so
+/// is an owner nobody expects, because an owner can rewrite the permissions and then write whatever they like.
 /// </para>
 /// </summary>
 public static class DirectoryTrust
 {
+    /// <summary><c>NT AUTHORITY\SYSTEM</c>.</summary>
+    private const string SystemSid = "S-1-5-18";
+
+    /// <summary><c>BUILTIN\Administrators</c>.</summary>
+    private const string AdministratorsSid = "S-1-5-32-544";
+
+    /// <summary><c>NT SERVICE\TrustedInstaller</c>, the owner of the Windows system files.</summary>
+    private const string TrustedInstallerSid = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
     /// <summary><c>WinBuiltinUsersSid</c>: every local account, including the low-privilege ones.</summary>
     private const string UsersSid = "S-1-5-32-545";
 
@@ -60,42 +184,67 @@ public static class DirectoryTrust
         FileSystemRights.ChangePermissions;
 
     /// <summary>
-    /// <c>GENERIC_ALL</c>. <see cref="FileSystemRights"/> has no member for it, and an entry written by a tool rather
-    /// than through the Explorer dialog can carry it unmapped; it includes every right the masks here look for.
+    /// What makes a folder one where a file can be <em>planted</em> next to the executable: create files, create
+    /// subfolders, change attributes, delete. Only the stricter question (<see cref="IsAdministratorOnly(string)"/>)
+    /// asks this of the executable's own folder, and only of that folder. A principal who can add a file beside
+    /// NitroLite.exe can put a library or a configuration file there that the elevated process loads.
+    /// </summary>
+    private const FileSystemRights PlantingRights =
+        FileSystemRights.Write |
+        FileSystemRights.Delete |
+        FileSystemRights.DeleteSubdirectoriesAndFiles |
+        FileSystemRights.TakeOwnership |
+        FileSystemRights.ChangePermissions;
+
+    /// <summary>
+    /// <c>GENERIC_ALL</c>, <c>GENERIC_WRITE</c> and <c>GENERIC_READ</c>. <see cref="FileSystemRights"/> has no member
+    /// for them, and an entry written by a tool rather than through the Explorer dialog can carry them unmapped. They
+    /// are expanded to the specific rights they stand for before any mask is applied.
     /// </summary>
     private const FileSystemRights GenericAll = (FileSystemRights)0x10000000;
+    private const FileSystemRights GenericExecute = (FileSystemRights)0x20000000;
+    private const FileSystemRights GenericWrite = (FileSystemRights)0x40000000;
+    private const FileSystemRights GenericRead = unchecked((FileSystemRights)0x80000000);
 
-    private static bool GrantsRights(FileSystemAccessRule rule, FileSystemRights mask)
+    /// <summary>What <c>FILE_GENERIC_WRITE</c> stands for on a file system object.</summary>
+    private const FileSystemRights GenericWriteRights =
+        FileSystemRights.ReadPermissions |
+        FileSystemRights.WriteData |
+        FileSystemRights.WriteAttributes |
+        FileSystemRights.WriteExtendedAttributes |
+        FileSystemRights.AppendData |
+        FileSystemRights.Synchronize;
+
+    /// <summary>Who is on the allow list. The two meanings of this class differ in exactly one entry.</summary>
+    private enum TrustLevel
     {
-        if (rule.AccessControlType != AccessControlType.Allow) return false;
-        if ((rule.FileSystemRights & (mask | GenericAll)) == 0) return false;
-        if (rule.IdentityReference is not SecurityIdentifier sid) return false;
-        return sid.Value is UsersSid or EveryoneSid or AuthenticatedUsersSid or InteractiveSid;
+        /// <summary>The signed-in user, SYSTEM, Administrators and TrustedInstaller.</summary>
+        UserOrSystem,
+
+        /// <summary>SYSTEM, Administrators and TrustedInstaller. Not the signed-in user.</summary>
+        /// <remarks>
+        /// These are the three principals a medium-integrity process of the signed-in user cannot act as: the user's
+        /// own SID is not among them, and the Administrators group is deny-only in a filtered token.
+        /// </remarks>
+        AdministratorsOnly
     }
 
     /// <summary>
-    /// True when the executable itself is safe to launch with an administrator token: no principal wider than the
-    /// signed-in user may modify, delete or replace <em>this file</em>.
+    /// True when the executable itself is safe to launch with an administrator token <em>after the user has agreed</em>:
+    /// no principal other than the signed-in user, SYSTEM, Administrators and TrustedInstaller can modify, delete or
+    /// replace the file, its folder or any folder above it.
     /// <para>
-    /// This is deliberately a file-level check, not a directory-level one: what decides
-    /// the answer is the right a wider principal actually holds, and reading it from the file covers the ones the
-    /// file inherits from its folder as well as the ones written on the folder itself. Reading only the folder used
-    /// to refuse every portable install that was not under the profile or Program Files, which on those machines
-    /// meant the elevated WMI worker never started at all.
-    /// </para>
-    /// <para>
-    /// A portable install under the profile is trusted because no other local account can write there, and Program
-    /// Files is trusted because writing there needs an administrator. A folder created directly under a drive root
-    /// (for example <c>C:\WinTools</c>) is refused on a stock Windows: the drive root grants <c>Authenticated
+    /// A portable install under the profile is trusted because the entries there are written for the signed-in user.
+    /// Program Files is trusted because writing there needs an administrator. A folder created directly under a drive
+    /// root (for example <c>C:\WinTools</c>) is refused on a stock Windows: the drive root grants <c>Authenticated
     /// Users</c> modify to everything created beneath it, so the files in that folder are replaceable by any local
     /// account between this check and the launch of the elevated helper. The refusal message and the README say so,
     /// and send the user to a location where the answer is yes.
     /// </para>
     /// <para>
-    /// False only when a wider principal verifiably holds a replacing right on the file, on its folder, or on any
-    /// folder above it up to the volume root (see <see cref="IsExecutableTrusted(string?, out string?)"/>). When
-    /// neither exists yet, or the ACL cannot be read, the answer is true — an unreadable ACL is not evidence of a
-    /// hole, and refusing on it would break installs on machines with unusual inheritance.
+    /// False when any entry granting a change right is written for anybody else, when the owner of the file or of a
+    /// folder on the way to it is anybody else, or when any of it cannot be read. The profile is read like every
+    /// other path: a folder the user shared with another account is under the profile too.
     /// </para>
     /// </summary>
     public static bool IsExecutableTrusted(string? executablePath) => IsExecutableTrusted(executablePath, out _);
@@ -127,11 +276,54 @@ public static class DirectoryTrust
     /// <para>
     /// Inherit-only entries are skipped: they describe what children receive, not a right on the folder itself (the
     /// drive root's <c>Authenticated Users:(OI)(CI)(IO)(M)</c> is the example). The children that do receive it carry
-    /// it as an inherited entry of their own, which is read when the walk reaches them. A folder whose ACL cannot be
-    /// read is skipped rather than refused, for the same reason the rest of this class gives.
+    /// it as an inherited entry of their own, which is read when the walk reaches them.
     /// </para>
     /// </remarks>
-    public static bool IsExecutableTrusted(string? executablePath, out string? reason)
+    public static bool IsExecutableTrusted(string? executablePath, out string? reason) =>
+        IsTrusted(executablePath, TrustLevel.UserOrSystem, FileSystemAccessReader.Instance, out reason);
+
+    /// <summary>
+    /// True when nothing on the way to the executable can be changed by the signed-in user <em>without an
+    /// administrator token</em>: only SYSTEM, <c>BUILTIN\Administrators</c> and <c>TrustedInstaller</c> hold a change
+    /// right on the file, on its folder or on any folder above it, only they may add a file to the executable's own
+    /// folder, and only they own any of them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the question behind a launch that runs the executable with an administrator token and nobody to
+    /// approve it (the sign-in task). A folder the user can write to is not a home for such a launch: any process
+    /// running as the user at medium integrity can replace the file, or put a library beside it, and the next sign-in
+    /// runs that with the token. So here the signed-in user is one of the principals that must be kept out, and a
+    /// portable install under the profile is refused while <see cref="IsExecutableTrusted(string)"/> accepts it.
+    /// </para>
+    /// <para>
+    /// The question about folders above the executable's own is the narrower one, the same for both methods: can a
+    /// principal remove or re-permission the folder below? Adding a sibling folder replaces nothing. Counting the
+    /// right to create files on every ancestor would refuse every install, because a stock <c>C:\</c> grants
+    /// Authenticated Users the right to create folders in it.
+    /// </para>
+    /// </remarks>
+    public static bool IsAdministratorOnly(string? executablePath) => IsAdministratorOnly(executablePath, out _);
+
+    /// <summary>The same answer with the reason, in the shape <see cref="IsExecutableTrusted(string, out string?)"/>
+    /// gives it.</summary>
+    public static bool IsAdministratorOnly(string? executablePath, out string? reason) =>
+        IsTrusted(executablePath, TrustLevel.AdministratorsOnly, FileSystemAccessReader.Instance, out reason);
+
+    /// <summary>The rule with a scripted descriptor source, for the tests.</summary>
+    internal static bool IsExecutableTrusted(string? executablePath, IAccessReader reader, out string? reason) =>
+        IsTrusted(executablePath, TrustLevel.UserOrSystem, reader, out reason);
+
+    /// <summary>The rule with a scripted descriptor source, for the tests.</summary>
+    internal static bool IsAdministratorOnly(string? executablePath, IAccessReader reader, out string? reason) =>
+        IsTrusted(executablePath, TrustLevel.AdministratorsOnly, reader, out reason);
+
+    /// <summary>
+    /// The walk both questions share: the file, its folder, then every folder above it up to the root. The two
+    /// questions differ in who is on the allow list and in whether adding a file to the executable's own folder
+    /// counts; everything else is the same reading of the same descriptors.
+    /// </summary>
+    private static bool IsTrusted(string? executablePath, TrustLevel level, IAccessReader reader, out string? reason)
     {
         reason = null;
         if (string.IsNullOrWhiteSpace(executablePath))
@@ -139,116 +331,157 @@ public static class DirectoryTrust
             reason = "no executable path";
             return false;
         }
-        if (IsUnderUserProfile(executablePath)) return true;
 
-        FileInfo file;
+        string full;
         try
         {
-            file = new FileInfo(Path.GetFullPath(executablePath));
+            full = Path.GetFullPath(executablePath);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
                                       or System.Security.SecurityException)
         {
-            return true;
+            reason = "the path could not be resolved";
+            return false;
         }
 
-        try
+        string? userSid = level == TrustLevel.UserOrSystem ? reader.CurrentUserSid : null;
+
+        // The file. Its own entries are the ones that let a principal overwrite it in place.
+        var file = Read(reader, full, directory: false);
+        if (file == null)
         {
-            if (file.Exists)
-            {
-                var fileSecurity = file.GetAccessControl(AccessControlSections.Access);
-                foreach (FileSystemAccessRule rule in fileSecurity.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-                {
-                    if (GrantsRights(rule, ReplacingRights))
-                    {
-                        reason = Describe(file.FullName, rule, "can modify or replace the file");
-                        return false;
-                    }
-                }
-            }
+            reason = $"{full}: the file does not exist or its permissions could not be read";
+            return false;
         }
-        catch (Exception ex) when (IsUnreadableAcl(ex))
+        if (!IsAllowed(file.OwnerSid, level, userSid))
         {
-            // Unreadable is not evidence of a hole; the folders above are still checked.
+            reason = $"{full}: owned by {Describe(file.OwnerSid)}";
+            return false;
+        }
+        foreach (var grant in file.Grants)
+        {
+            if (GrantsRight(grant, ReplacingRights, level, userSid))
+            {
+                reason = Describe(full, grant, "can modify or replace the file");
+                return false;
+            }
         }
 
         // Deleting the file out from under the launcher is the other way to swap the binary, and that right lives on
         // the parent directory, not on the file. Creating new files in the folder is not enough to replace an existing
-        // one, so the directory check uses only the child-replacing subset. The same subset is then read on every
-        // folder further up, each of which could remove the folder below it, and each folder below the root is also
-        // checked for a right to delete, rename or re-permission itself.
-        DirectoryInfo? directory;
-        try
-        {
-            directory = file.Directory;
-        }
-        catch (Exception ex) when (IsUnreadableAcl(ex))
-        {
-            return true;
-        }
+        // one, so a folder is read with the child-replacing subset; the stricter question also reads the executable's
+        // own folder for the right to add a file beside it. Every folder above is read for the rights that would
+        // remove or re-permission the folder below it, and each folder below the root is also read for a right to
+        // delete, rename or re-permission itself.
+        string? directory = Path.GetDirectoryName(full);
+        bool immediate = true;
 
         while (directory != null)
         {
-            bool isRoot = directory.Parent == null;
-            try
+            var acl = Read(reader, directory, directory: true);
+            if (acl == null)
             {
-                if (directory.Exists)
+                reason = $"{directory}: the folder does not exist or its permissions could not be read";
+                return false;
+            }
+            if (!IsAllowed(acl.OwnerSid, level, userSid))
+            {
+                reason = $"{directory}: owned by {Describe(acl.OwnerSid)}";
+                return false;
+            }
+
+            bool isRoot = Path.GetDirectoryName(directory) == null;
+            bool planting = level == TrustLevel.AdministratorsOnly && immediate;
+            var mask = planting ? ReplacingChildRights | PlantingRights : ReplacingChildRights;
+            string what = planting ? "can change or add what is inside it" : "can delete or replace what is inside it";
+
+            foreach (var grant in acl.Grants)
+            {
+                // An inherit-only entry is a template for children, not a right on this folder.
+                if (grant.InheritOnly) continue;
+
+                if (GrantsRight(grant, mask, level, userSid))
                 {
-                    var dirSecurity = directory.GetAccessControl(AccessControlSections.Access);
-                    foreach (FileSystemAccessRule rule in dirSecurity.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-                    {
-                        // An inherit-only entry is a template for children, not a right on this folder.
-                        if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
+                    reason = Describe(directory, grant, what);
+                    return false;
+                }
 
-                        if (GrantsRights(rule, ReplacingChildRights))
-                        {
-                            reason = Describe(directory.FullName, rule, "can delete or replace what is inside it");
-                            return false;
-                        }
-
-                        // A volume root cannot be renamed or deleted, so DELETE on it means nothing.
-                        if (!isRoot && GrantsRights(rule, FileSystemRights.Delete))
-                        {
-                            reason = Describe(directory.FullName, rule, "can rename or delete the folder");
-                            return false;
-                        }
-                    }
+                // A volume root cannot be renamed or deleted, so DELETE on it means nothing.
+                if (!isRoot && GrantsRight(grant, FileSystemRights.Delete, level, userSid))
+                {
+                    reason = Describe(directory, grant, "can rename or delete the folder");
+                    return false;
                 }
             }
-            catch (Exception ex) when (IsUnreadableAcl(ex))
-            {
-                // One unreadable ancestor is not a reason to refuse, or to stop reading the ones above it.
-            }
 
-            directory = directory.Parent;
+            immediate = false;
+            directory = Path.GetDirectoryName(directory);
         }
 
         return true;
     }
 
-    private static bool IsUnreadableAcl(Exception ex) =>
-        ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException
-            or InvalidOperationException or ArgumentException or System.Security.SecurityException;
+    /// <summary>One descriptor, with a reader that throws treated like one that cannot read.</summary>
+    private static AccessSnapshot? Read(IAccessReader reader, string path, bool directory)
+    {
+        try
+        {
+            return reader.Read(path, directory);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException
+                                      or InvalidOperationException or ArgumentException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>True when <paramref name="sid"/> is one of the principals this question trusts.</summary>
+    private static bool IsAllowed(string? sid, TrustLevel level, string? userSid) =>
+        sid is SystemSid or AdministratorsSid or TrustedInstallerSid
+        || (level == TrustLevel.UserOrSystem && userSid != null && string.Equals(sid, userSid, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when the entry hands a right in <paramref name="mask"/> to a principal that is not on the allow list.</summary>
+    private static bool GrantsRight(AccessGrant grant, FileSystemRights mask, TrustLevel level, string? userSid)
+    {
+        if (!grant.Allow) return false;
+        if ((Expand(grant.Rights) & mask) == 0) return false;
+        return !IsAllowed(grant.Sid, level, userSid);
+    }
+
+    /// <summary>Replaces the generic rights with the specific rights they stand for.</summary>
+    private static FileSystemRights Expand(FileSystemRights rights)
+    {
+        var expanded = rights & ~(GenericAll | GenericExecute | GenericWrite | GenericRead);
+        if ((rights & GenericAll) != 0) expanded |= FileSystemRights.FullControl;
+        if ((rights & GenericWrite) != 0) expanded |= GenericWriteRights;
+        return expanded;
+    }
 
     /// <summary>"<c>path</c>: Authenticated Users (inherited) can …" — the principal by its well-known name.</summary>
-    private static string Describe(string path, FileSystemAccessRule rule, string what)
+    private static string Describe(string path, AccessGrant grant, string what)
     {
-        string who = rule.IdentityReference.Value switch
-        {
-            UsersSid => "Users",
-            EveryoneSid => "Everyone",
-            AuthenticatedUsersSid => "Authenticated Users",
-            InteractiveSid => "Interactive",
-            var other => other
-        };
-        string inherited = rule.IsInherited ? " (inherited)" : "";
-        return $"{path}: {who}{inherited} {what} ({rule.FileSystemRights})";
+        string inherited = grant.IsInherited ? " (inherited)" : "";
+        return $"{path}: {Describe(grant.Sid)}{inherited} {what} ({grant.Rights})";
     }
+
+    /// <summary>The name of a well-known principal, or its SID.</summary>
+    private static string Describe(string? sid) => sid switch
+    {
+        null => "an account that could not be read",
+        UsersSid => "Users",
+        EveryoneSid => "Everyone",
+        AuthenticatedUsersSid => "Authenticated Users",
+        InteractiveSid => "Interactive",
+        SystemSid => "SYSTEM",
+        AdministratorsSid => "Administrators",
+        TrustedInstallerSid => "TrustedInstaller",
+        var other => other
+    };
 
     /// <summary>
     /// True when <paramref name="path"/> sits under a folder the signed-in user owns: the profile, its roaming and
-    /// local halves, or the temp folder. Such a path is writable by the user and by nothing else, which is why it is
-    /// reported separately from the wider-principal checks rather than folded into them.
+    /// local halves, or the temp folder. Such a path is writable by the user, which is what the callers that only
+    /// need to know <em>that</em> ask; whether it is writable by anybody else is <see cref="IsExecutableTrusted(string)"/>.
     /// </summary>
     public static bool IsUnderUserProfile(string? path, IEnumerable<string>? userRoots = null)
     {

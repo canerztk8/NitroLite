@@ -10,8 +10,10 @@
 #
 # It is read-only. It writes nothing to /sys, needs no root, and installs nothing. It does not record serial numbers,
 # the machine UUID, MAC addresses, the host name, the user name or the home folder: the DMI serial files are never
-# read, the input device list drops its Uniq= lines and the names of USB and Bluetooth devices, and the finished file
-# has the home folder and any host or user name standing as a word of its own replaced (see the end of this script).
+# read, the input device list drops its Uniq= lines, the name of a USB or Bluetooth device is written as
+# `<USB device, name left out>` or `<Bluetooth device, name left out>` in the HID uevent and the input device list
+# alike, and the finished file has the home folder and any host or user name standing as a word of its own replaced
+# (see the end of this script).
 #
 # Usage:  sh nitrolite-capture.sh [output-file]
 
@@ -163,11 +165,27 @@ for d in /sys/class/powercap/intel-rapl:0 /sys/class/powercap/amd-rapl:0; do dir
 for d in /sys/class/hidraw/hidraw*; do
     [ -d "$d" ] || continue
     emit "@@ dir $d"
-    # The uevent's HID_UNIQ is a device serial on many dongles and pads, and HID_PHYS a bus path; only the ids and the
-    # name are needed to recognise a keyboard controller.
+    # The uevent's HID_UNIQ is a device serial on many dongles and pads, and HID_PHYS a bus path; a keyboard
+    # controller is recognised by its ids. The name of a USB or Bluetooth device is left out as it is in the input
+    # device list below (those are the devices a user renames): the bus is the first field of HID_ID, wherever that
+    # line stands in the file, so the kept lines are held back until it has been read.
     if [ -r "$d/device/uevent" ]; then
         emit "@@ file $d/device/uevent"
-        grep -E '^(DRIVER|HID_ID|HID_NAME)=' "$d/device/uevent" 2>/dev/null | sed 's/^/| /' >>"$TMP"
+        awk '
+            /^(DRIVER|HID_ID|HID_NAME)=/ {
+                line[++n] = $0
+                if ($0 ~ /^HID_ID=/) { bus = substr($0, 8, 4) }
+            }
+            END {
+                for (i = 1; i <= n; i++) {
+                    if (line[i] ~ /^HID_NAME=/ && (bus == "0003" || bus == "0005")) {
+                        print "HID_NAME=<" (bus == "0003" ? "USB" : "Bluetooth") " device, name left out>"
+                    } else {
+                        print line[i]
+                    }
+                }
+            }
+        ' "$d/device/uevent" 2>/dev/null | sed 's/^/| /' >>"$TMP"
     fi
     hex "$d/device/report_descriptor"
     node "/dev/${d##*/}"

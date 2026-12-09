@@ -143,6 +143,10 @@ public sealed class WmiWorkerLauncher : IDisposable
     /// folder is writable — and replaceable — by any local account. The README and the refusal message therefore
     /// send the user to the profile or to Program Files, where that grant does not apply.
     /// </para>
+    /// <para>
+    /// The answer fails closed. A location whose permissions cannot be read is refused: the old answer treated an
+    /// error as "nothing found" and started the helper anyway, which is the one outcome this check exists to prevent.
+    /// </para>
     /// </summary>
     public static bool IsTrustedHelperLocation(string executablePath)
     {
@@ -152,7 +156,8 @@ public sealed class WmiWorkerLauncher : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
-            return true;
+            AppLog.Warn("The helper location could not be checked", $"{executablePath}: {ex.Message}");
+            return false;
         }
     }
 

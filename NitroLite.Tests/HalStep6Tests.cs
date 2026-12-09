@@ -56,7 +56,10 @@ public class HalStep6Tests
             tempFilePath: () => tempPath ?? Path.Combine(Path.GetTempPath(), $"nitrolite-task-{Guid.NewGuid():N}.xml"),
             // The COM path is exercised by its own test; every other test here pins the schtasks fallback, so the
             // stub reports a failure and lets the service fall through.
-            registerTask: (_, _, _, _) => "the COM path is not exercised here");
+            registerTask: (_, _, _, _) => "the COM path is not exercised here",
+            // ExePath does not exist on a test machine, and the location gate now refuses a path whose permissions it
+            // cannot read. The gate has its own tests (PrivilegeHardeningTests); these cases are about other gates.
+            checkLocation: _ => AutoStartRefusal.None);
 
     // ------------------------------------------------------------------ 1. the task definition
 
@@ -380,10 +383,13 @@ public class HalStep6Tests
     public async Task WorkerLauncher_WhenNotElevated_AsksForRunas()
     {
         ProcessStartInfo? captured = null;
+        // ExePath does not exist on a test machine, and the launcher now refuses a location it cannot read; this
+        // case is about the prompt, so the location is answered with a script.
         using var launcher = new WmiWorkerLauncher(
             executablePath: ExePath,
             start: psi => { captured = psi; return null; },
-            isElevated: () => false);
+            isElevated: () => false,
+            isTrustedLocation: _ => true);
 
         Assert.False(launcher.IsElevated);
         Assert.Null(await launcher.StartAsync());

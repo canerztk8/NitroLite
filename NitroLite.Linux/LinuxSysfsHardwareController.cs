@@ -288,10 +288,11 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     // ---------------------------------------------------------------- telemetry
 
     /// <summary>
-    /// One sample from <c>hwmon</c>. <see cref="MonitorData.IsFanRpmMeasured"/> is true only when a real
-    /// <c>fan*_input</c> answered, because that is a tachometer and the stall watchdog may judge it. Without one the
-    /// speeds are derived from the fan percentage and the model's ceiling, and the watchdog stays in standby rather
-    /// than comparing a measurement against a restatement of what the app asked for.
+    /// One sample from <c>hwmon</c>. <see cref="MonitorData.IsFanRpmMeasured"/> is true only when both real
+    /// <c>fan*_input</c> nodes answered, because those are tachometers and the stall watchdog may judge them. A fan
+    /// without one has its speed derived from the fan percentage and the model's ceiling, and is marked as derived
+    /// on its own (<see cref="MonitorData.IsCpuFanRpmMeasured"/>), so the watchdog judges the fan that was measured
+    /// and leaves the other alone instead of comparing a measurement against a restatement of what the app asked for.
     /// </summary>
     public Task<MonitorData?> GetMonitorDataAsync()
     {
@@ -308,21 +309,25 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
             sample = LinuxHwmon.Sample(_hwmonBuffer);
         }
 
-        var measured = sample.HasMeasuredFanRpm;
         var (cpuPercent, gpuPercent) = ReadFanPercent();
+
+        // Each fan on its own. A machine whose firmware exposes fan1_input and not fan2_input has one tachometer
+        // and one fan nobody measured. Publishing the second as "measured 0 RPM" showed a stopped fan on the page
+        // and let the stall watchdog confirm a stall under every hot die, so it is derived like the speeds of a
+        // machine with no tachometers at all, and marked as derived for that fan alone.
+        int? cpuRpm = sample.CpuFanRpm;
+        int? gpuRpm = sample.GpuFanRpm;
 
         var data = new MonitorData
         {
             CpuTemperature = sample.CpuTemperatureC ?? 0,
             GpuTemperature = sample.GpuTemperatureC ?? 0,
             SysTemperature = sample.SysTemperatureC ?? 0,
-            CpuFanSpeed = measured
-                ? sample.CpuFanRpm ?? 0
-                : DeriveRpm(cpuPercent ?? 0, _caps.Profile.MaxCpuFanRpm),
-            GpuFanSpeed = measured
-                ? sample.GpuFanRpm ?? 0
-                : DeriveRpm(gpuPercent ?? 0, _caps.Profile.MaxGpuFanRpm),
-            IsFanRpmMeasured = measured,
+            CpuFanSpeed = cpuRpm ?? DeriveRpm(cpuPercent ?? 0, _caps.Profile.MaxCpuFanRpm),
+            GpuFanSpeed = gpuRpm ?? DeriveRpm(gpuPercent ?? 0, _caps.Profile.MaxGpuFanRpm),
+            IsCpuFanRpmMeasured = cpuRpm.HasValue,
+            IsGpuFanRpmMeasured = gpuRpm.HasValue,
+            IsFanRpmMeasured = cpuRpm.HasValue && gpuRpm.HasValue,
             Timestamp = DateTime.Now
         };
 

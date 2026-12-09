@@ -53,7 +53,10 @@ public sealed class WmiHardwareController : IHardwareController
     private WmiWorkerClient? _client;
     private bool _disposed;
 
-    /// <summary>Set once the live sensor probe has run, so an unverified layout is only tested once per session.</summary>
+    /// <summary>
+    /// Set once the live sensor probe has reached a decision, so an unverified layout is only tested until it does. An
+    /// answer that decides nothing (both fans stopped) leaves it unset, and the probe runs again on a later sample.
+    /// </summary>
     private bool _sensorProbeDone;
 
     /// <summary>The layout the live probe confirmed, or null when the machine did not answer plausibly.</summary>
@@ -125,7 +128,10 @@ public sealed class WmiHardwareController : IHardwareController
     /// <summary>The read-back policy, so the settings page can reset its counters.</summary>
     public ReadBackPolicy ReadBack => _readBack;
 
-    /// <summary>True once the live sensor probe has run in this session, whatever it decided.</summary>
+    /// <summary>
+    /// True once the live sensor probe has decided something in this session, whichever way. False while the machine
+    /// keeps answering with both fans stopped, which is not a decision.
+    /// </summary>
     public bool SensorProbeRan => _sensorProbeDone;
 
     /// <summary>The layout the live probe confirmed, or null. Reported so a bug report says what was discovered.</summary>
@@ -345,32 +351,47 @@ public sealed class WmiHardwareController : IHardwareController
         // the tachometer. A failed probe costs nothing: the readings still show, and the stall watchdog stays in
         // standby instead of judging a real die against a number that was never a speed.
         // The probe only counts as run once the worker actually answered: a dropped transport is not the machine
-        // saying "no", and recording it as such would leave the session without a tachometer for good.
+        // saying "no", and recording it as such would leave the session without a tachometer for good. And only once
+        // it has decided something. An answer with both fans at zero is a parked machine as easily as a wrong set of
+        // ids, so it decides nothing (SensorDiscovery): the probe stays open and the next sample asks again, instead
+        // of locking a machine that started cool out of its tachometer for the whole session.
+        JsonObject? data = null;
         if (!layout.Verified && !_sensorProbeDone)
         {
-            var (answered, discovered) = await ProbeSensorsAsync(layout).ConfigureAwait(false);
+            var (answered, probe, probed) = await ProbeSensorsAsync(layout).ConfigureAwait(false);
             if (answered)
             {
-                _discoveredSensors = discovered;
-                _sensorProbeDone = true;
+                // The probe asks for exactly what a sample asks for, so its answer is this sample's read. Reading
+                // again would be a second set of firmware calls for numbers the probe already has — on every
+                // sample, for as long as the fans stay parked.
+                data = probed;
+                if (probe.Verdict != SensorProbeVerdict.FansStopped)
+                {
+                    _discoveredSensors = probe.Layout;
+                    _sensorProbeDone = true;
+                }
             }
         }
 
         var tachometerConfirmed = layout.Verified || _discoveredSensors != null;
 
-        var response = await SendAsync(WmiWorkerCommand.ReadTelemetry, new JsonObject
+        if (data == null)
         {
-            ["cpuTempSensor"] = layout.CpuTempSensor,
-            ["cpuFanRpmSensor"] = layout.CpuFanRpmSensor,
-            ["sys1TempSensor"] = layout.Sys1TempSensor,
-            ["gpuFanRpmSensor"] = layout.GpuFanRpmSensor,
-            ["gpuTempSensor"] = layout.GpuTempSensor,
+            var response = await SendAsync(WmiWorkerCommand.ReadTelemetry, new JsonObject
+            {
+                ["cpuTempSensor"] = layout.CpuTempSensor,
+                ["cpuFanRpmSensor"] = layout.CpuFanRpmSensor,
+                ["sys1TempSensor"] = layout.Sys1TempSensor,
+                ["gpuFanRpmSensor"] = layout.GpuFanRpmSensor,
+                ["gpuTempSensor"] = layout.GpuTempSensor,
 
-            // Told to the worker so it can skip the percentage fallback it would otherwise read on every sample.
-            ["tachometerConfirmed"] = tachometerConfirmed
-        }).ConfigureAwait(false);
+                // Told to the worker so it can skip the percentage fallback it would otherwise read on every sample.
+                ["tachometerConfirmed"] = tachometerConfirmed
+            }).ConfigureAwait(false);
 
-        if (response is not { Ok: true } || response.Data is not JsonObject data) return null;
+            if (response is not { Ok: true } || response.Data is not JsonObject read) return null;
+            data = read;
+        }
 
         return BuildMonitorData(
             data, layout, snapshot?.MaxCpuFanRpm ?? 0, snapshot?.MaxGpuFanRpm ?? 0,
@@ -379,10 +400,11 @@ public sealed class WmiHardwareController : IHardwareController
 
     /// <summary>
     /// Asks the firmware for every sensor id in <paramref name="layout"/> and decides whether the answers describe a
-    /// real machine. <c>Answered</c> is false when no response arrived at all (no worker, or the pipe dropped); the
-    /// layout is the confirmed one, or null when the machine did not answer plausibly.
+    /// real machine. <c>Answered</c> is false when no response arrived at all (no worker, or the pipe dropped). The
+    /// result is the probe's verdict, with the confirmed layout or null; the answer itself is returned with it so the
+    /// caller can use it as the sample instead of reading the same sensors again.
     /// </summary>
-    private async Task<(bool Answered, SensorLayout? Layout)> ProbeSensorsAsync(SensorLayout layout)
+    private async Task<(bool Answered, SensorProbeResult Probe, JsonObject? Data)> ProbeSensorsAsync(SensorLayout layout)
     {
         var response = await SendAsync(WmiWorkerCommand.ReadTelemetry, new JsonObject
         {
@@ -393,9 +415,12 @@ public sealed class WmiHardwareController : IHardwareController
             ["gpuTempSensor"] = layout.GpuTempSensor
         }).ConfigureAwait(false);
 
-        if (response is null) return (false, null);
-        if (!response.Ok || response.Data is not JsonObject data) return (true, null);
-        if (data["sensors"] is not JsonObject sensors) return (true, null);
+        if (response is null) return (false, new SensorProbeResult(SensorProbeVerdict.Refuted, null), null);
+        if (!response.Ok || response.Data is not JsonObject data)
+            return (true, new SensorProbeResult(SensorProbeVerdict.Refuted, null), null);
+
+        // An answer without a sensor block is not a machine saying anything about these ids: the probe is over.
+        if (data["sensors"] is not JsonObject sensors) return (true, new SensorProbeResult(SensorProbeVerdict.Refuted, null), data);
 
         var answered = new Dictionary<string, int?>(StringComparer.Ordinal)
         {
@@ -406,7 +431,7 @@ public sealed class WmiHardwareController : IHardwareController
             [SensorDiscovery.GpuTemp] = ReadSensorValue(sensors, SensorDiscovery.GpuTemp)
         };
 
-        return (true, SensorDiscovery.Resolve(answered, layout));
+        return (true, SensorDiscovery.Resolve(answered, layout), data);
     }
 
     /// <summary>

@@ -137,7 +137,7 @@ MUX anahtarının NitroSense arayüzüne geri gelmesi için iki temiz yol bulunm
 Yönetici olarak açılmış bir PowerShell penceresinde:
 ```powershell
 # 1. Kayıt defterinde discrete_gpu_support değerini 1 yapın
-# Önce mevcut değer yazdırılır ve bir değişkende saklanır; değer hiç yoksa geri alma satırı onu siler.
+# Önce mevcut değer yazdırılır ve bir değişkende saklanır; değer hiç yoksa geri alma bloğu onu siler.
 $path = "HKLM:\SOFTWARE\OEM\AcerAgentService\AdvanceSettings"
 $previous = (Get-ItemProperty -Path $path -Name "discrete_gpu_support" -ErrorAction SilentlyContinue).discrete_gpu_support
 Write-Host "Mevcut discrete_gpu_support değeri: $(if ($null -eq $previous) { '(yok)' } else { $previous })"
@@ -150,7 +150,16 @@ Restart-Service -Name "AASSvc"
 # 3. NitroSense'i kapatıp tekrar açın
 Stop-Process -Name "NitroSense" -Force -ErrorAction SilentlyContinue
 
-# Geri alma (aynı PowerShell penceresinde): değer 1. adımdan önceki haline döner
+```
+
+Geri alma **ayrı bir bloktur**: ilk blok pencereye tek başına yapıştırıldığında düzeltme hemen geri alınmaz. Değeri eski haline döndürmek isterseniz aşağıdaki bloğu, ilk bloğun çalıştığı **aynı PowerShell penceresinde** çalıştırın (`$previous` ve `$path` oradadır; pencere kapatıldıysa blok hiçbir şey değiştirmeden durur ve değeri elle yazmanız gerekir).
+
+```powershell
+# Geri alma: değer 1. adımdan önceki haline döner
+if (-not (Get-Variable -Name previous -ErrorAction SilentlyContinue) -or
+    -not (Get-Variable -Name path -ErrorAction SilentlyContinue)) {
+    throw '$previous/$path bulunamadi: bu blok, duzeltme blogunun calistigi ayni PowerShell penceresinde calistirilmali.'
+}
 if ($null -eq $previous) {
     Remove-ItemProperty -Path $path -Name "discrete_gpu_support" -ErrorAction SilentlyContinue
 } else {
@@ -158,6 +167,7 @@ if ($null -eq $previous) {
 }
 Restart-Service -Name "AASSvc"
 ```
+
 Bu komutların ardından `SUPPORT_GPU_MODE` sorgusu `data: [ 1 ]` döndürecek ve NitroSense arayüzündeki MUX / GPU Modu anahtarı anında tekrar görünür hale gelecektir.
 
 ### Yöntem 2: BIOS Sıfırlama / Standart Mod Geçişi

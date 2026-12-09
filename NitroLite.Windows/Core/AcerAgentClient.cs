@@ -112,9 +112,11 @@ public class AcerAgentClient : IDisposable
     /// <summary>The one constructor, with the transport and its budgets injectable for the tests.</summary>
     internal AcerAgentClient(string host, int port, TimeSpan? connectTimeout = null,
         TimeSpan? handshakeTimeout = null, TimeSpan? requestTimeout = null,
-        Func<NitroLite.Core.Hardware.AcerRegistrySnapshot>? registry = null)
+        Func<NitroLite.Core.Hardware.AcerRegistrySnapshot>? registry = null,
+        NitroLite.Core.Hardware.IAcerServicePeer? peer = null)
     {
         _registry = registry ?? NitroLite.Core.Hardware.AcerRegistrySnapshot.Read;
+        _peer = peer ?? NitroLite.Core.Hardware.WindowsAcerServicePeer.Instance;
         _host = host;
         _port = port;
         if (connectTimeout is { } connect) _connectTimeout = connect;
@@ -134,6 +136,20 @@ public class AcerAgentClient : IDisposable
     public virtual bool IsConnected => _client?.Connected ?? false;
 
     private readonly Func<NitroLite.Core.Hardware.AcerRegistrySnapshot> _registry;
+
+    /// <summary>Identifies the owner of the loopback endpoint. Replaced in the tests, read in <see cref="VerifyPeer"/>.</summary>
+    private readonly NitroLite.Core.Hardware.IAcerServicePeer _peer;
+
+    /// <summary>
+    /// True when the process on the other end of the live socket was identified as a service process under a protected
+    /// directory. False covers both "somebody else is listening" and "the owner could not be identified": the app has
+    /// no reason to trust a peer it cannot name, so both are the same answer for every reader below.
+    /// </summary>
+    private bool _channelVerified;
+
+    /// <summary>One line about an unverified peer per client, not per reconnect.</summary>
+    private bool _peerVerdictLogged;
+
     private int _encryptedState; // 0 unread, 1 plaintext, 2 encrypted
 
     /// <summary>
@@ -294,6 +310,12 @@ public class AcerAgentClient : IDisposable
             await client.ConnectAsync(_host, _port, connectCts.Token).ConfigureAwait(false);
             _client = client;
             _stream = client.GetStream();
+
+            // The socket is up, but "up" only means something accepted the connection: a local program that wins the
+            // race for the port answers exactly like the service does, and a temperature it invents would steer a fan.
+            // The owner of the listening endpoint is identified on every connection, and the verdict travels with
+            // every sample this client produces (see MarkChannel).
+            VerifyPeer();
             return true;
         }
         catch
@@ -302,6 +324,58 @@ public class AcerAgentClient : IDisposable
             return false;
         }
     }
+
+    /// <summary>
+    /// Identifies the process listening on this client's endpoint and remembers whether it can be trusted. Never
+    /// throws: a peer that cannot be identified is an unverified channel, which is a state the rest of the app has an
+    /// answer for.
+    /// </summary>
+    private void VerifyPeer()
+    {
+        NitroLite.Core.Hardware.AgentPeerVerdict verdict;
+        try
+        {
+            verdict = _peer.VerifyListener(_port);
+        }
+        catch
+        {
+            verdict = NitroLite.Core.Hardware.AgentPeerVerdict.Unknown;
+        }
+
+        _channelVerified = verdict == NitroLite.Core.Hardware.AgentPeerVerdict.Verified;
+        if (_channelVerified || _peerVerdictLogged) return;
+
+        _peerVerdictLogged = true;
+        AppLog.Warn("The Acer service channel could not be verified",
+            verdict == NitroLite.Core.Hardware.AgentPeerVerdict.WrongOwner
+                ? $"the process listening on {_host}:{_port} is not a service binary under a protected directory; its readings are shown but not used for fan control"
+                : $"the owner of the process listening on {_host}:{_port} could not be identified; its readings are shown but not used for fan control");
+    }
+
+    /// <summary>
+    /// Marks where a sample came from, and takes away its right to steer a fan when the channel is unverified.
+    /// <para>
+    /// The numbers stay: a page that blanks them leaves the user with nothing to look at, and the finding is about
+    /// what the app <em>acts</em> on. What the sample loses is the claim that anything measured it — an unverified
+    /// peer can answer any temperature it likes, and the fan loop reads exactly that flag to decide whether it may
+    /// follow the number or has to hand the fans back to the firmware.
+    /// </para>
+    /// </summary>
+    private void MarkChannel(MonitorData? data)
+    {
+        if (data == null) return;
+
+        data.IsChannelVerified = _channelVerified;
+        data.Provenance["channel"] = _channelVerified ? "verified peer" : "unverified peer";
+
+        if (_channelVerified) return;
+
+        data.IsTemperatureMeasured = false;
+        data.IsFanRpmMeasured = false;
+        data.IsCpuFanRpmMeasured = false;
+        data.IsGpuFanRpmMeasured = false;
+    }
+
 
     /// <summary>
     /// What the service said, for the log: <c>(no reply)</c> when it said nothing, otherwise the reply on one line and
@@ -774,7 +848,9 @@ public class AcerAgentClient : IDisposable
             string? resp = _prefetchedMonitorResponse;
             _prefetchedMonitorResponse = null;
             resp ??= await SendRawAsync(PacketGetMonitorData, new { }, "GET_MONITOR_DATA").ConfigureAwait(false);
-            return ParseMonitorData(GetSuccessData(resp));
+            var data = ParseMonitorData(GetSuccessData(resp));
+            MarkChannel(data);
+            return data;
         }
         catch
         {

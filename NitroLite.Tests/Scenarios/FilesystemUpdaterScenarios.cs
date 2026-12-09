@@ -93,9 +93,17 @@ public class FilesystemUpdaterScenarios : IDisposable
             Add("NitroLite/../../Windows/System32/evil.dll", "surprise");
         }
 
-        Assert.Throws<InvalidDataException>(() => UpdateService.ExtractToStaging(zip));
-        Assert.False(File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "System32", "evil.dll")));
+        // The name is not on the package list, so the list refuses it and the path check is never reached; that
+        // check is asked on its own in PrivilegeHardeningTests. Had the entry been extracted, it would have landed
+        // two levels above the staging folder, which sits directly under %TEMP%.
+        var refused = Assert.Throws<InvalidDataException>(() => UpdateService.ExtractToStaging(zip));
+        Assert.Contains("Unexpected file in the package", refused.Message, StringComparison.Ordinal);
+
+        string escape = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "..", "Windows", "System32", "evil.dll"));
+        Assert.Equal(
+            Path.Combine(Path.GetDirectoryName(Path.GetTempPath().TrimEnd('\\'))!, "Windows", "System32", "evil.dll"),
+            escape);
+        Assert.False(File.Exists(escape));
     }
 
     [Fact]

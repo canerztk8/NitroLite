@@ -132,11 +132,20 @@ public sealed class ShellLabels
     public string AutoStartDisabled => Loc.T("Otomatik başlatma kapatıldı.");
     public string AutoStartFailed => Loc.T("Otomatik başlatma değiştirilemedi.");
 
+    // The sign-in task runs NitroLite with an administrator token and no prompt, so it is registered only for an
+    // install nobody but an administrator can change. Every refusal below says where that is: a folder under the
+    // profile is not one, which is why none of them sends the user to %LOCALAPPDATA%.
     public string AutoStartRefusedDownloadFolder => Loc.T(
-        "NitroLite İndirilenler ya da geçici bir klasörden çalışıyor, bu yüzden otomatik başlatmaya eklenmiyor. NitroLite'ı Program Files'a ya da %LOCALAPPDATA%\\NitroLite klasörüne taşıyıp tekrar deneyin.");
+        "NitroLite İndirilenler ya da geçici bir klasörden çalışıyor, bu yüzden UAC'siz otomatik başlatmaya eklenmiyor. NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurup tekrar deneyin.");
 
     public string AutoStartRefusedWritableFolder => Loc.T(
-        "NitroLite başka hesapların değiştirebileceği bir klasörde, bu yüzden otomatik başlatmaya eklenmiyor. NitroLite'ı Program Files'a ya da %LOCALAPPDATA%\\NitroLite klasörüne taşıyıp tekrar deneyin.");
+        "NitroLite başka hesapların değiştirebileceği bir klasörde, bu yüzden UAC'siz otomatik başlatmaya eklenmiyor. NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurup tekrar deneyin.");
+
+    public string AutoStartRefusedUserWritableFolder => Loc.T(
+        "NitroLite, hesabınızın değiştirebileceği bir klasörden çalışıyor. Bu tür bir klasördeki dosyalar UAC'siz otomatik başlatılamaz: NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun. O zamana kadar NitroLite her açılışta yönetici onayı ister.");
+
+    public string AutoStartRegistrationUntrusted => Loc.T(
+        "Oturum açılışında NitroLite'ı yönetici olarak başlatan bir kayıt duruyor. NitroLite'ın klasörü hesabınız tarafından değiştirilebildiği ya da denetlenemediği için bu kayıt güvenilmez sayılıyor. Kaydı kaldırmak için anahtarı kapatın (yönetici onayı gerekir). UAC'siz otomatik başlatma için NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun.");
 
     public string AutoRefreshRate => Loc.T("Pilde otomatik 60 Hz'e düşür");
     public string RefreshRateLowered => Loc.T("Pil gücünde panel 60 Hz'e düşürüldü.");
@@ -245,6 +254,14 @@ public sealed class ShellLabels
     /// <summary>Shown when the temperature reading was lost (or stopped updating) and the fans went back to automatic.</summary>
     public string FanTemperatureLostHandedBack =>
         Loc.T("Sıcaklık okunamıyor; fanlar otomatik moda geri verildi.");
+
+    /// <summary>
+    /// Shown when the process on the other end of the Acer service port could not be verified, so its temperatures are
+    /// displayed but not treated as measured and the fans went back to automatic. A separate sentence from
+    /// <see cref="FanTemperatureLostHandedBack"/> because nothing was lost here: the reading arrived and was refused.
+    /// </summary>
+    public string FanChannelUnverifiedHandedBack =>
+        Loc.T("Acer servis kanalının sahibi doğrulanamadı; sıcaklık ölçülmüş sayılmıyor, fanlar otomatik moda geri verildi.");
 
     /// <summary>Shown by a copy in a second user session, which leaves the hardware to the first one.</summary>
     public string SecondSessionReadOnly =>

@@ -54,6 +54,7 @@ public sealed class SingleInstanceGuard : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly bool _standalone;
     private readonly long _startedAtTicks = DateTime.UtcNow.Ticks;
+    private readonly string _pipeName;
     private NamedPipeServerStream? _server;
     private Task? _listener;
     private Timer? _wakeWatch;
@@ -61,13 +62,14 @@ public sealed class SingleInstanceGuard : IDisposable
     private bool _disposed;
 
     private SingleInstanceGuard(Mutex? mutex, FileStream? lockFile, bool isFirst, bool standalone = false,
-        bool ownsMachineWide = false)
+        bool ownsMachineWide = false, string? pipeName = null)
     {
         _mutex = mutex;
         _lockFile = lockFile;
         _standalone = standalone;
         IsFirstInstance = isFirst;
         OwnsMachineWide = ownsMachineWide;
+        _pipeName = pipeName ?? PipeName;
     }
 
     /// <summary>True when this process is the one that owns the machine's NitroLite.</summary>
@@ -145,53 +147,106 @@ public sealed class SingleInstanceGuard : IDisposable
         }
 
         if (OperatingSystem.IsWindows())
+            return Acquire(MutexName, MutexNameFallback, PipeName, WindowsSingleInstancePlatform.Instance);
+
+        return AcquireWithLockFile();
+    }
+
+    /// <summary>
+    /// Takes the slot under the given names, asking <paramref name="platform"/> what is on the machine. The names are
+    /// parameters so a test can take a slot of its own instead of the real one, and the platform is a parameter so a
+    /// test can describe machines this one is not: a squatter on the name, a copy in another session, a process list
+    /// that cannot be read.
+    /// </summary>
+    internal static SingleInstanceGuard Acquire(
+        string machineWideName, string sessionName, string pipeName, ISingleInstancePlatform platform)
+    {
+        bool refusedByAnotherSession = false;
+
+        foreach (var name in new[] { machineWideName, sessionName })
         {
-            bool refusedByAnotherSession = false;
+            bool machineWide = string.Equals(name, machineWideName, StringComparison.Ordinal);
 
-            foreach (var name in new[] { MutexName, MutexNameFallback })
+            try
             {
-                try
-                {
-                    var mutex = CreateMutex(name, out bool createdNew);
-                    if (createdNew)
-                    {
-                        return new SingleInstanceGuard(mutex, null, isFirst: true,
-                            ownsMachineWide: OwnsMachineWideFor(name, refusedByAnotherSession));
-                    }
+                var (mutex, createdNew) = platform.OpenMutex(name);
 
-                    // Somebody else owns it. This process is the second launch.
+                if (createdNew)
+                {
+                    return new SingleInstanceGuard(mutex, null, isFirst: true, pipeName: pipeName,
+                        ownsMachineWide: OwnsMachineWideFor(name, machineWideName, refusedByAnotherSession));
+                }
+
+                // The name exists. Its existence alone says nothing about a running copy: a crash leaves the kernel
+                // object behind for as long as anything holds a handle, and any program can create a mutex with this
+                // name. What decides is whether a NitroLite window is actually running, and the pipe answers it best.
+                var decision = DecideSlot(ReadEvidence(platform, pipeName));
+
+                if (decision == SlotDecision.SecondInstance)
+                {
                     mutex.Dispose();
-                    return new SingleInstanceGuard(null, null, isFirst: false);
+                    return new SingleInstanceGuard(null, null, isFirst: false, pipeName: pipeName);
                 }
-                catch (UnauthorizedAccessException)
-                {
-                    // Refused on the machine-wide name. Two very different owners look identical here: an ELEVATED
-                    // NitroLite in this same session (the auto-start task; its mutex carries the administrator DACL a
-                    // normal launch cannot open), or a copy in another user's session. The first must be treated as
-                    // "already running" — otherwise this launch takes the per-session name and becomes a second full
-                    // instance with a second fan loop on the same desktop — and the wake file brings it forward.
-                    if (string.Equals(name, MutexName, StringComparison.Ordinal) && IsAnotherCopyInThisSession())
-                    {
-                        return new SingleInstanceGuard(null, null, isFirst: false);
-                    }
 
-                    // Another user's session: the per-session name is tried next, so two users logged on at once each
-                    // get their own window instead of the second one silently refusing to start.
+                if (decision == SlotDecision.OtherSession && machineWide)
+                {
+                    // Another user's session owns the machine-wide slot. The per-session name belongs to this session
+                    // alone, so the next pass takes it and this copy runs without the hardware writes.
+                    mutex.Dispose();
                     refusedByAnotherSession = true;
+                    continue;
                 }
-                catch (Exception ex)
-                {
-                    AppLog.Warn("The single-instance lock could not be acquired", $"{name}: {ex.Message}");
-                }
-            }
 
-            // Both names were refused, so another session owns the machine-wide slot and the per-session one too.
-            // When neither name could be used for another reason nobody else is known to own the machine, so this copy
-            // is treated as the owner.
-            return new SingleInstanceGuard(null, null, isFirst: !refusedByAnotherSession,
-                ownsMachineWide: !refusedByAnotherSession);
+                if (TryTakeOverName(mutex))
+                {
+                    return new SingleInstanceGuard(mutex, null, isFirst: true, pipeName: pipeName,
+                        ownsMachineWide: OwnsMachineWideFor(name, machineWideName, refusedByAnotherSession));
+                }
+
+                // The name is held right now. A mutex is released only when its owning thread ends, so a held name
+                // means a live owner: one the process list did not show (it lags a launch by a moment, and the WMI
+                // query is a snapshot), or a program that took the name. Both are doubt, and doubt stays on the
+                // second-instance side, because a second window is a second fan loop on the same fans while a launch
+                // that exits has at least asked the running copy to come forward.
+                mutex.Dispose();
+                AppLog.Warn("The single-instance lock is held and its owner could not be identified", name);
+                return new SingleInstanceGuard(null, null, isFirst: false, pipeName: pipeName);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // The name exists and this process may not even open it. Two very different owners look identical
+                // here: an ELEVATED NitroLite in this same session (the auto-start task; its mutex carries the
+                // administrator DACL and the high integrity label a normal launch cannot open), or a copy in another
+                // user's session. The first must be treated as "already running" — otherwise this launch takes the
+                // per-session name and becomes a second full instance with a second fan loop on the same desktop — and
+                // the wake file brings it forward.
+                var decision = DecideSlot(ReadEvidence(platform, pipeName));
+
+                if (decision == SlotDecision.SecondInstance)
+                    return new SingleInstanceGuard(null, null, isFirst: false, pipeName: pipeName);
+
+                if (decision == SlotDecision.OtherSession && machineWide) refusedByAnotherSession = true;
+
+                // Nothing of ours is running and the name cannot be taken over from here (a leftover with a DACL this
+                // process is not in, or a name another program took). It cannot be owned, so the next name is tried and
+                // the copy that ends up with none still starts: refusing to start leaves the user with no window at all.
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The single-instance lock could not be acquired", $"{name}: {ex.Message}");
+            }
         }
 
+        // Neither name could be held: another session owns the machine-wide slot, and this session's own name was
+        // refused as well. The window still has to appear — a user who clicked the icon twice gets a copy that
+        // reports itself, not one that silently exits — and `OwnsMachineWide` keeps it out of the hardware.
+        return new SingleInstanceGuard(null, null, isFirst: true, pipeName: pipeName,
+            ownsMachineWide: !refusedByAnotherSession);
+    }
+
+    /// <summary>The slot on a platform without a mutex: a lock file the operating system enforces.</summary>
+    private static SingleInstanceGuard AcquireWithLockFile()
+    {
         try
         {
             var path = AppPaths.GetDataFile("nitrolite.lock");
@@ -237,66 +292,6 @@ public sealed class SingleInstanceGuard : IDisposable
         }
     }
 
-    /// <summary>
-    /// Opens the named mutex, or creates it with a DACL that grants the current user <c>Synchronize | Modify</c> and
-    /// nobody else anything. The user SID is the same in the elevated and the normal token, so another copy of the same
-    /// user can open it.
-    /// </summary>
-    /// <remarks>
-    /// An existing mutex is opened first, asking only for the two rights the DACL grants. <see cref="MutexAcl.Create"/>
-    /// on an existing name asks for full control, which this DACL deliberately does not give, so calling it first made
-    /// every second launch fail with "access denied" and fall through to the per-session name. A creation that loses a
-    /// race to another launch is answered the same way: open again. An elevated owner still refuses a normal launch
-    /// (its High integrity label blocks the write right); that surfaces as <see cref="UnauthorizedAccessException"/> and
-    /// the caller decides with <see cref="DecideRefusedGlobal"/>. Falls back to the default DACL if the explicit one
-    /// cannot be built.
-    /// </remarks>
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static Mutex CreateMutex(string name, out bool createdNew)
-    {
-        // The rights the current user gets on the mutex, and the rights an existing one is opened with.
-        const System.Security.AccessControl.MutexRights UserMutexRights =
-            System.Security.AccessControl.MutexRights.Synchronize | System.Security.AccessControl.MutexRights.Modify;
-
-        System.Security.AccessControl.MutexSecurity? security = null;
-        try
-        {
-            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            if (identity.User is { } user)
-            {
-                security = new System.Security.AccessControl.MutexSecurity();
-                security.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(
-                    user, UserMutexRights, System.Security.AccessControl.AccessControlType.Allow));
-            }
-        }
-        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException
-                                      or InvalidOperationException or ArgumentException)
-        {
-            security = null;
-        }
-
-        if (security == null) return new Mutex(initiallyOwned: true, name, out createdNew);
-
-        for (int attempt = 0; ; attempt++)
-        {
-            // Throws UnauthorizedAccessException when the mutex exists and this process may not open it.
-            if (MutexAcl.TryOpenExisting(name, UserMutexRights, out var existing))
-            {
-                createdNew = false;
-                return existing;
-            }
-
-            try
-            {
-                return MutexAcl.Create(initiallyOwned: true, name, out createdNew, security);
-            }
-            catch (UnauthorizedAccessException) when (attempt == 0)
-            {
-                // Another launch created it between the open and the create; open it on the next pass.
-            }
-        }
-    }
-
     /// <summary>What a refused machine-wide name means for this launch.</summary>
     public enum RefusalDecision
     {
@@ -321,37 +316,6 @@ public sealed class SingleInstanceGuard : IDisposable
         "--fix-lighting", "--fix-services", "--restore-mux", "--optimize-pc", "--restore-optimize", "--uninstall-cleanup"
     ];
 
-    /// <summary>
-    /// Decides what a refused <c>Global\</c> name means, from the process list. Pure, so every rule is testable.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A process counts as a running window when it is in this session, is not this process and not its parent (a
-    /// Scoop or WinGet shim carries the same name and waits for its child), and its command line does not carry a
-    /// non-window flag. A command line that could not be read (an elevated process seen from a normal one) counts: the
-    /// elevated auto-start window is exactly the case this exists for.
-    /// </para>
-    /// <para>
-    /// It fails safe. A list that could not be read (<paramref name="processes"/> null) answers
-    /// <see cref="RefusalDecision.AlreadyRunning"/>: a launch that brings nothing forward is a click the user repeats,
-    /// a second full instance is a second fan loop writing the same EC.
-    /// </para>
-    /// </remarks>
-    public static RefusalDecision DecideRefusedGlobal(
-        IReadOnlyList<SessionProcess>? processes, int selfId, int selfSessionId, int parentId)
-    {
-        if (processes == null) return RefusalDecision.AlreadyRunning;
-
-        foreach (var p in processes)
-        {
-            if (p.Id == selfId || p.Id == parentId || p.SessionId != selfSessionId) continue;
-            if (IsNonWindowCommandLine(p.CommandLine)) continue;
-            return RefusalDecision.AlreadyRunning;
-        }
-
-        return RefusalDecision.OtherSession;
-    }
-
     /// <summary>True when a command line carries one of <see cref="NonWindowFlags"/> as an argument.</summary>
     public static bool IsNonWindowCommandLine(string? commandLine)
     {
@@ -366,81 +330,184 @@ public sealed class SingleInstanceGuard : IDisposable
         return false;
     }
 
-    /// <summary>The refusal decision for the real machine.</summary>
-    private static bool IsAnotherCopyInThisSession()
+    /// <summary>
+    /// Decides what a refused machine-wide name means, from the process list. Pure, so every rule is testable.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A process counts as a running window when it is in this session, is not this process and not its parent (a
+    /// Scoop or WinGet shim carries the same name and waits for its child), and its command line does not carry a
+    /// non-window flag. A command line that could not be read (an elevated process seen from a normal one) counts: the
+    /// elevated auto-start window is exactly the case this exists for.
+    /// </para>
+    /// <para>
+    /// It fails safe. A list that could not be read (<paramref name="processes"/> null) answers
+    /// <see cref="RefusalDecision.AlreadyRunning"/>: a launch that brings nothing forward is a click the user repeats,
+    /// a second full instance is a second fan loop writing the same EC.
+    /// </para>
+    /// <para>
+    /// Kept as the named form of <see cref="DescribeWindows"/> so there is one definition of "a NitroLite window" and
+    /// not two that can drift apart.
+    /// </para>
+    /// </remarks>
+    public static RefusalDecision DecideRefusedGlobal(
+        IReadOnlyList<SessionProcess>? processes, int selfId, int selfSessionId, int parentId)
     {
-        try
+        var windows = DescribeWindows(processes, processName: null, selfId, selfSessionId, parentId);
+
+        return windows.ProcessesReadable && !windows.WindowInThisSession
+            ? RefusalDecision.OtherSession
+            : RefusalDecision.AlreadyRunning;
+    }
+    /// <summary>
+    /// Decides what this launch is, from the evidence alone, so every rule can be tested without a real second copy.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A mutex that exists is not a running copy. Any program can create a mutex with this name, and a copy that
+    /// crashed leaves the kernel object behind for as long as something holds a handle to it. Taking "the name exists"
+    /// for "NitroLite is running" meant the user clicked the icon and nothing appeared, for a reason they could not
+    /// see; the launch was the one that exited. The reverse mistake is worse — two windows are two fan loops writing
+    /// the same EC — so every uncertain answer here stays on the second-instance side.
+    /// </para>
+    /// <para>
+    /// The pipe is the strongest evidence: only a window that called <see cref="Listen"/> serves it, and the probe
+    /// asks the kernel which process serves it. It is blind to an elevated owner (the pipe carries a high integrity
+    /// label, so the probe is refused), which the process list covers: a window of this session that is not a helper
+    /// or a shim counts even when its command line cannot be read.
+    /// </para>
+    /// </remarks>
+    internal static SlotDecision DecideSlot(SlotEvidence evidence)
+    {
+        if (evidence.PipeServedInThisSession == true) return SlotDecision.SecondInstance;
+
+        // A process list that could not be read is not evidence of absence: refusing to start is a click the user
+        // repeats, a second full instance is a second fan loop on the same fans.
+        if (!evidence.ProcessesReadable) return SlotDecision.SecondInstance;
+
+        if (evidence.WindowInThisSession) return SlotDecision.SecondInstance;
+        if (evidence.WindowInOtherSession) return SlotDecision.OtherSession;
+        return SlotDecision.FirstInstance;
+    }
+
+    /// <summary>Which sessions hold a NitroLite window, from a process list.</summary>
+    /// <remarks>
+    /// A process counts when it is not this one, not the shim that started it, carries no helper flag, and is not a
+    /// shared host without NitroLite on its command line. A command line that could not be read counts: the elevated
+    /// window this decision exists for is exactly the one whose command line a normal launch cannot read.
+    /// </remarks>
+    internal static WindowEvidence DescribeWindows(
+        IReadOnlyList<SessionProcess>? processes, string? processName, int selfId, int selfSessionId, int parentId)
+    {
+        if (processes == null) return new WindowEvidence(ProcessesReadable: false, false, false);
+
+        bool here = false, other = false;
+
+        foreach (var p in processes)
         {
-            using var self = System.Diagnostics.Process.GetCurrentProcess();
-            var (processes, parentId) = ReadSessionProcesses(self.Id, self.ProcessName);
-            return DecideRefusedGlobal(processes, self.Id, self.SessionId, parentId) == RefusalDecision.AlreadyRunning;
+            if (p.Id == selfId || p.Id == parentId) continue;
+            if (IsNonWindowCommandLine(p.CommandLine)) continue;
+            if (IsSharedHostProcess(processName, p)) continue;
+
+            if (p.SessionId == selfSessionId) here = true;
+            else other = true;
         }
-        catch (Exception ex)
-        {
-            // Fail safe: see DecideRefusedGlobal.
-            AppLog.Warn("The process list could not be read for the single-instance check", ex.Message);
-            return true;
-        }
+
+        return new WindowEvidence(ProcessesReadable: true, here, other);
     }
 
     /// <summary>
-    /// The processes of this executable's name with their command lines (WMI), and this process's parent id. Falls back
-    /// to the plain process list without command lines when WMI does not answer; null when neither can be read.
+    /// True when the process is only a host for other programs — a <c>dotnet run</c>, a test host — and its command
+    /// line does not name NitroLite. Such a process is never a NitroLite window, and counting it would make every
+    /// sibling of a test run look like a second copy.
     /// </summary>
-    private static (IReadOnlyList<SessionProcess>? Processes, int ParentId) ReadSessionProcesses(int selfId, string processName)
+    private static bool IsSharedHostProcess(string? processName, SessionProcess process)
     {
-#if WINDOWS
-        if (OperatingSystem.IsWindows())
+        if (string.IsNullOrEmpty(processName)) return false;
+
+        if (!processName.Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            && !processName.StartsWith("testhost", StringComparison.OrdinalIgnoreCase)
+            && !processName.StartsWith("vstest", StringComparison.OrdinalIgnoreCase))
         {
-            try
-            {
-                var list = new List<SessionProcess>();
-                int parentId = 0;
-                var name = processName.Replace("'", "", StringComparison.Ordinal) + ".exe";
-                using var searcher = new System.Management.ManagementObjectSearcher(
-                    @"root\cimv2",
-                    $"SELECT ProcessId, ParentProcessId, SessionId, CommandLine FROM Win32_Process WHERE Name = '{name}'",
-                    new System.Management.EnumerationOptions { ReturnImmediately = true, Timeout = TimeSpan.FromSeconds(3) });
-                using var results = searcher.Get();
-                foreach (System.Management.ManagementObject item in results)
-                {
-                    using (item)
-                    {
-                        int id = Convert.ToInt32(item["ProcessId"], System.Globalization.CultureInfo.InvariantCulture);
-                        int session = Convert.ToInt32(item["SessionId"], System.Globalization.CultureInfo.InvariantCulture);
-                        if (id == selfId)
-                            parentId = Convert.ToInt32(item["ParentProcessId"], System.Globalization.CultureInfo.InvariantCulture);
-                        list.Add(new SessionProcess(id, session, item["CommandLine"] as string));
-                    }
-                }
-
-                return (list, parentId);
-            }
-            catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException
-                                          or UnauthorizedAccessException or InvalidCastException or FormatException
-                                          or OverflowException)
-            {
-                AppLog.Warn("The process command lines could not be read for the single-instance check", ex.Message);
-            }
+            return false;
         }
-#endif
 
+        return process.CommandLine == null
+            || process.CommandLine.IndexOf("NitroLite", StringComparison.OrdinalIgnoreCase) < 0;
+    }
+
+    /// <summary>
+    /// True when the pipe is served by a NitroLite window of this session, false when nobody serves it or the server is
+    /// not ours, and null when it cannot be told — an elevated owner, or a process list without the server in it.
+    /// </summary>
+    /// <remarks>
+    /// The server is looked up in the process list rather than trusted on its own: a pipe name any process can take is
+    /// not allowed to be a way to keep the user's window from appearing.
+    /// </remarks>
+    internal static bool? PipeServedInThisSession(PipeProbe probe, IReadOnlyList<SessionProcess>? processes, int selfId)
+    {
+        if (!probe.Exists) return false;
+        if (probe.Refused || probe.ProcessId <= 0 || probe.ProcessId == selfId) return null;
+
+        if (processes == null) return null;
+
+        foreach (var p in processes)
+        {
+            if (p.Id == probe.ProcessId) return !IsNonWindowCommandLine(p.CommandLine);
+        }
+
+        return false;
+    }
+
+    /// <summary>Gathers the evidence for one launch. Never throws: a failed read is "could not tell", not "nothing".</summary>
+    internal static SlotEvidence ReadEvidence(ISingleInstancePlatform platform, string pipeName)
+    {
+        ProcessSnapshot snapshot;
         try
         {
-            var processes = System.Diagnostics.Process.GetProcessesByName(processName);
-            try
-            {
-                return (processes.Select(p => new SessionProcess(p.Id, p.SessionId, null)).ToList(), 0);
-            }
-            finally
-            {
-                foreach (var p in processes) p.Dispose();
-            }
+            snapshot = platform.ReadProcesses();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
-                                      or NotSupportedException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
-            return (null, 0);
+            AppLog.Warn("The process list could not be read for the single-instance check", ex.Message);
+            snapshot = new ProcessSnapshot(null, 0);
+        }
+
+        var windows = DescribeWindows(
+            snapshot.Processes, platform.ProcessName, platform.SelfId, platform.SelfSessionId, snapshot.ParentId);
+
+        bool? piped;
+        try
+        {
+            piped = PipeServedInThisSession(platform.ProbePipe(pipeName), snapshot.Processes, platform.SelfId);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The single-instance pipe could not be probed", ex.Message);
+            piped = null;
+        }
+
+        return new SlotEvidence(windows.ProcessesReadable, windows.WindowInThisSession, windows.WindowInOtherSession,
+            piped);
+    }
+
+    /// <summary>
+    /// Takes a mutex that exists but that nobody is holding, which is what a crashed copy leaves behind.
+    /// </summary>
+    private static bool TryTakeOverName(Mutex mutex)
+    {
+        try
+        {
+            return mutex.WaitOne(0);
+        }
+        catch (AbandonedMutexException)
+        {
+            // The previous owner died while holding it. The wait hands it to this process, so it is ours now.
+            return true;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            return false;
         }
     }
 
@@ -451,32 +518,18 @@ public sealed class SingleInstanceGuard : IDisposable
     public static bool IsAnotherInstanceRunning()
     {
         if (OperatingSystem.IsWindows())
-        {
-            foreach (var name in new[] { MutexName, MutexNameFallback })
-            {
-                try
-                {
-                    if (Mutex.TryOpenExisting(name, out var existing))
-                    {
-                        existing.Dispose();
-                        return true;
-                    }
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // It exists; this process just may not open it (elevated owner or another session).
-                    if (string.Equals(name, MutexName, StringComparison.Ordinal) && IsAnotherCopyInThisSession())
-                        return true;
-                }
-                catch (Exception ex) when (ex is IOException or WaitHandleCannotBeOpenedException)
-                {
-                    // Not there, or the name is unusable here.
-                }
-            }
+            return IsAnotherInstanceRunning(PipeName, WindowsSingleInstancePlatform.Instance);
 
-            return false;
-        }
+        return IsLockFileHeld();
+    }
 
+    /// <summary>The same question against a described machine, for a test.</summary>
+    internal static bool IsAnotherInstanceRunning(string pipeName, ISingleInstancePlatform platform) =>
+        DecideSlot(ReadEvidence(platform, pipeName)) != SlotDecision.FirstInstance;
+
+    /// <summary>True when the per-user lock file is held by a running copy.</summary>
+    private static bool IsLockFileHeld()
+    {
         try
         {
             var path = AppPaths.GetDataFile("nitrolite.lock");
@@ -501,7 +554,11 @@ public sealed class SingleInstanceGuard : IDisposable
     /// allowed to write.
     /// </summary>
     public static bool OwnsMachineWideFor(string acquiredName, bool refusedByAnotherSession) =>
-        string.Equals(acquiredName, MutexName, StringComparison.Ordinal) || !refusedByAnotherSession;
+        OwnsMachineWideFor(acquiredName, MutexName, refusedByAnotherSession);
+
+    /// <summary>The same question for a slot taken under any name, which is what a test takes.</summary>
+    internal static bool OwnsMachineWideFor(string acquiredName, string machineWideName, bool refusedByAnotherSession) =>
+        string.Equals(acquiredName, machineWideName, StringComparison.Ordinal) || !refusedByAnotherSession;
 
     /// <summary>True when <see cref="AllowSecondInstanceVariable"/> asks for a copy that owns no slot.</summary>
     private static bool IsSecondInstanceAllowed()
@@ -534,7 +591,7 @@ public sealed class SingleInstanceGuard : IDisposable
                     // CurrentUserOnly: the signal is a wake-up, not a message, but a pipe any local account can
                     // write to is still a way to make the window jump to the front at will.
                     _server = new NamedPipeServerStream(
-                        PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+                        _pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                     await _server.WaitForConnectionAsync(_stop.Token).ConfigureAwait(false);
@@ -607,26 +664,34 @@ public sealed class SingleInstanceGuard : IDisposable
     /// first instance picks up within a second. A launch that does nothing at all is the one outcome worth avoiding:
     /// the user clicked the icon and has to be given a window.
     /// </remarks>
-    public static bool SignalExistingInstance()
-    {
-        var piped = false;
+    public static bool SignalExistingInstance() => SignalExistingInstance(PipeName);
 
-        try
-        {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            client.Connect(1500);
-            client.WriteByte(1);
-            client.Flush();
-            piped = true;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The running window could not be reached through the pipe", ex.Message);
-        }
+    /// <summary>The same signal on a named pipe of the caller's choosing, which is what a test uses.</summary>
+    internal static bool SignalExistingInstance(string pipeName)
+    {
+        var piped = TrySignalThroughPipe(pipeName);
 
         // Both are sent when the pipe worked: the wake file is one tick behind, so a request that lands just as the
         // pipe closes still arrives, and a duplicate wake is a window that was already coming forward.
         return PostWakeRequest() || piped;
+    }
+
+    /// <summary>Writes the one byte that asks the listening copy to come forward. False when nobody answered.</summary>
+    internal static bool TrySignalThroughPipe(string pipeName)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
+            client.Connect(1500);
+            client.WriteByte(1);
+            client.Flush();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The running window could not be reached through the pipe", ex.Message);
+            return false;
+        }
     }
 
     /// <summary>
@@ -726,4 +791,266 @@ public sealed class SingleInstanceGuard : IDisposable
         _lockFile?.Dispose();
         _stop.Dispose();
     }
+}
+
+/// <summary>What the machine shows about who holds a slot, as far as the decision needs it.</summary>
+internal readonly record struct SlotEvidence(
+    bool ProcessesReadable, bool WindowInThisSession, bool WindowInOtherSession, bool? PipeServedInThisSession);
+
+/// <summary>Which sessions hold a NitroLite window, and whether the list could be read at all.</summary>
+internal readonly record struct WindowEvidence(
+    bool ProcessesReadable, bool WindowInThisSession, bool WindowInOtherSession);
+
+/// <summary>The processes of this executable's name, and this process's parent id.</summary>
+internal readonly record struct ProcessSnapshot(IReadOnlyList<SingleInstanceGuard.SessionProcess>? Processes, int ParentId);
+
+/// <summary>What this launch is, from the evidence.</summary>
+internal enum SlotDecision
+{
+    /// <summary>A NitroLite window is running: bring it forward instead of starting a second one.</summary>
+    SecondInstance,
+
+    /// <summary>Only another user's session has a copy: take this session's name and run without the hardware.</summary>
+    OtherSession,
+
+    /// <summary>Nothing of ours is running: this launch owns the slot.</summary>
+    FirstInstance
+}
+
+/// <summary>What a probe of the single-instance pipe found.</summary>
+internal readonly record struct PipeProbe(bool Exists, int ProcessId, bool Refused)
+{
+    /// <summary>No pipe of that name is open: nothing of ours is listening.</summary>
+    public static PipeProbe None => new(false, 0, false);
+
+    /// <summary>A pipe exists but this process may not open it: an elevated owner, or another account.</summary>
+    public static PipeProbe Denied => new(true, 0, true);
+
+    /// <summary>A pipe exists, served by <paramref name="processId"/> or by a process the probe could not name (0).</summary>
+    public static PipeProbe ServedBy(int processId) => new(true, processId, false);
+}
+
+/// <summary>
+/// The machine as the single-instance decision sees it: the mutex names this process can open, the processes of this
+/// executable's name, and who serves the pipe.
+/// </summary>
+/// <remarks>
+/// An interface because each of those has a case only a scripted test can produce — a program that squats on the name,
+/// a copy in another user's session, a process list that cannot be read, an elevated owner whose pipe cannot be
+/// opened — and getting this wrong in the permissive direction is two windows, two telemetry loops and two fan curves
+/// writing the same EC.
+/// </remarks>
+internal interface ISingleInstancePlatform
+{
+    /// <summary>This process's id.</summary>
+    int SelfId { get; }
+
+    /// <summary>This process's terminal session, which is what "another user is logged on" means here.</summary>
+    int SelfSessionId { get; }
+
+    /// <summary>This executable's process name, without the extension.</summary>
+    string ProcessName { get; }
+
+    /// <summary>Opens <paramref name="name"/>, or creates it when it does not exist.</summary>
+    /// <exception cref="UnauthorizedAccessException">The name exists and this process may not open it.</exception>
+    (Mutex Mutex, bool CreatedNew) OpenMutex(string name);
+
+    /// <summary>The processes of this executable's name, and the parent id; a null list when they cannot be read.</summary>
+    ProcessSnapshot ReadProcesses();
+
+    /// <summary>Who serves the pipe, if anyone.</summary>
+    PipeProbe ProbePipe(string pipeName);
+}
+
+/// <summary>The real machine, with the Windows calls the single-instance decision needs.</summary>
+/// <remarks>
+/// The probe opens the pipe as a client and closes it without writing a byte. That is the only way the kernel answers
+/// "who serves this pipe", because <c>GetNamedPipeServerProcessId</c> needs a handle to the pipe. The listening copy
+/// reads zero bytes, which it already treats as "a client that asked for nothing", so a probe is not a wake-up.
+/// </remarks>
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+internal sealed class WindowsSingleInstancePlatform : ISingleInstancePlatform
+{
+    /// <summary>The machine. Stateless apart from the cached identity of this process.</summary>
+    public static readonly WindowsSingleInstancePlatform Instance = new();
+
+    private const uint GenericWrite = 0x40000000;
+    private const uint OpenExistingPipe = 3;
+    private const int ErrorAccessDenied = 5;
+    private const int ErrorPipeBusy = 231;
+
+    private static readonly Lazy<(int Id, int SessionId, string Name)> Self = new(() =>
+    {
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        return (self.Id, self.SessionId, self.ProcessName);
+    });
+
+    public int SelfId => Self.Value.Id;
+
+    public int SelfSessionId => Self.Value.SessionId;
+
+    public string ProcessName => Self.Value.Name;
+
+    /// <summary>
+    /// Opens the named mutex, or creates it with a DACL that grants the current user <c>Synchronize | Modify</c> and
+    /// nobody else anything. The user SID is the same in the elevated and the normal token, so another copy of the same
+    /// user can open it.
+    /// </summary>
+    /// <remarks>
+    /// An existing mutex is opened first, asking only for the two rights the DACL grants. <see cref="MutexAcl.Create"/>
+    /// on an existing name asks for full control, which this DACL deliberately does not give, so calling it first made
+    /// every second launch fail with "access denied" and fall through to the per-session name. A creation that loses a
+    /// race to another launch is answered the same way: open again. An elevated owner still refuses a normal launch
+    /// (its High integrity label blocks the write right); that surfaces as <see cref="UnauthorizedAccessException"/> and
+    /// the callers decide with <see cref="SingleInstanceGuard.DecideSlot"/>. Falls back to the default DACL if the
+    /// explicit one cannot be built.
+    /// </remarks>
+    public (Mutex Mutex, bool CreatedNew) OpenMutex(string name)
+    {
+        // The rights the current user gets on the mutex, and the rights an existing one is opened with.
+        const System.Security.AccessControl.MutexRights UserMutexRights =
+            System.Security.AccessControl.MutexRights.Synchronize | System.Security.AccessControl.MutexRights.Modify;
+
+        System.Security.AccessControl.MutexSecurity? security = null;
+        try
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (identity.User is { } user)
+            {
+                security = new System.Security.AccessControl.MutexSecurity();
+                security.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(
+                    user, UserMutexRights, System.Security.AccessControl.AccessControlType.Allow));
+            }
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException
+                                      or InvalidOperationException or ArgumentException)
+        {
+            security = null;
+        }
+
+        if (security == null)
+        {
+            var plain = new Mutex(initiallyOwned: true, name, out bool plainCreatedNew);
+            return (plain, plainCreatedNew);
+        }
+
+        for (int attempt = 0; ; attempt++)
+        {
+            // Throws UnauthorizedAccessException when the mutex exists and this process may not open it.
+            if (MutexAcl.TryOpenExisting(name, UserMutexRights, out var existing))
+            {
+                return (existing, false);
+            }
+
+            try
+            {
+                return (MutexAcl.Create(initiallyOwned: true, name, out bool createdNew, security), createdNew);
+            }
+            catch (UnauthorizedAccessException) when (attempt == 0)
+            {
+                // Another launch created it between the open and the create; open it on the next pass.
+            }
+        }
+    }
+
+    /// <summary>
+    /// The processes of this executable's name with their command lines (WMI), and this process's parent id. Falls back
+    /// to the plain process list without command lines when WMI does not answer; null when neither can be read.
+    /// </summary>
+    public ProcessSnapshot ReadProcesses()
+    {
+        var self = Self.Value;
+
+#if WINDOWS
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                var list = new List<SingleInstanceGuard.SessionProcess>();
+                int parentId = 0;
+                var name = self.Name.Replace("'", "", StringComparison.Ordinal) + ".exe";
+                using var searcher = new System.Management.ManagementObjectSearcher(
+                    @"root\cimv2",
+                    $"SELECT ProcessId, ParentProcessId, SessionId, CommandLine FROM Win32_Process WHERE Name = '{name}'",
+                    new System.Management.EnumerationOptions { ReturnImmediately = true, Timeout = TimeSpan.FromSeconds(3) });
+                using var results = searcher.Get();
+                foreach (System.Management.ManagementObject item in results)
+                {
+                    using (item)
+                    {
+                        int id = Convert.ToInt32(item["ProcessId"], System.Globalization.CultureInfo.InvariantCulture);
+                        int session = Convert.ToInt32(item["SessionId"], System.Globalization.CultureInfo.InvariantCulture);
+                        if (id == self.Id)
+                            parentId = Convert.ToInt32(item["ParentProcessId"], System.Globalization.CultureInfo.InvariantCulture);
+                        list.Add(new SingleInstanceGuard.SessionProcess(id, session, item["CommandLine"] as string));
+                    }
+                }
+
+                return new ProcessSnapshot(list, parentId);
+            }
+            catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException
+                                          or UnauthorizedAccessException or InvalidCastException or FormatException
+                                          or OverflowException)
+            {
+                AppLog.Warn("The process command lines could not be read for the single-instance check", ex.Message);
+            }
+        }
+#endif
+
+        try
+        {
+            var processes = System.Diagnostics.Process.GetProcessesByName(self.Name);
+            try
+            {
+                // Without WMI there is no parent id on .NET itself. The parent is excluded for the shim that
+                // starts this copy and waits; this fallback path only runs when WMI did not answer at all, which does
+                // not happen on a supported Windows build.
+                var list = processes.Select(p => new SingleInstanceGuard.SessionProcess(p.Id, p.SessionId, null)).ToList();
+                return new ProcessSnapshot(list, ParentId: 0);
+            }
+            finally
+            {
+                foreach (var p in processes) p.Dispose();
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                                      or NotSupportedException or UnauthorizedAccessException)
+        {
+            return new ProcessSnapshot(null, 0);
+        }
+    }
+
+    public PipeProbe ProbePipe(string pipeName)
+    {
+        using var handle = CreateFile(@"\\.\pipe\" + pipeName, GenericWrite, 0, IntPtr.Zero, OpenExistingPipe, 0,
+            IntPtr.Zero);
+
+        if (handle.IsInvalid)
+        {
+            int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            return error switch
+            {
+                ErrorAccessDenied => PipeProbe.Denied,
+                // Every instance is busy, so somebody serves the name; which process it is cannot be told here, and the
+                // decision treats an unnamed server as "could not tell".
+                ErrorPipeBusy => PipeProbe.ServedBy(0),
+                _ => PipeProbe.None
+            };
+        }
+
+        return GetNamedPipeServerProcessId(handle, out uint serverProcessId)
+            ? PipeProbe.ServedBy((int)serverProcessId)
+            : PipeProbe.ServedBy(0);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true,
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(
+        string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes, uint creationDisposition,
+        uint flagsAndAttributes, IntPtr templateFile);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeServerProcessId(
+        Microsoft.Win32.SafeHandles.SafeFileHandle pipe, out uint serverProcessId);
 }
