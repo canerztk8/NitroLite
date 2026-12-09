@@ -179,7 +179,30 @@ public class HardwareIdentityTests
     [Fact]
     public void HardwareReport_TextCarriesTheSectionsAndNoSerialNumber()
     {
-        var text = HardwareReport.BuildText();
+        // What SMBIOS answers on a Nitro, with the serial number in every class that carries one. The report is
+        // built from the identity the probe makes of these rows, so the test does not depend on the machine it
+        // runs on — and would not pass on it by accident either, as it did when the rows were the machine's own.
+        var identity = SmbiosProbe.Read(select =>
+            select.Contains("Win32_ComputerSystem", StringComparison.Ordinal)
+                ? new[]
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["Manufacturer"] = "Acer", ["Model"] = "Nitro AN16-41", ["IdentifyingNumber"] = "NBQLJTEST01"
+                    }
+                }
+                : select.Contains("Win32_BIOS", StringComparison.Ordinal)
+                    ? new[]
+                    {
+                        new Dictionary<string, object?>
+                        {
+                            ["Manufacturer"] = "INSYDE Corp.", ["SMBIOSBIOSVersion"] = "INSYDE Corp. V1.27",
+                            ["SerialNumber"] = "NBQLJTEST01"
+                        }
+                    }
+                    : Array.Empty<IReadOnlyDictionary<string, object?>>());
+
+        var text = HardwareReport.BuildText(identity: identity);
         Assert.Contains("NitroLite hardware report", text);
         Assert.Contains("DEVICE", text);
         Assert.Contains("ACER SERVICES", text);

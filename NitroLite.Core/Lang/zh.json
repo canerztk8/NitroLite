@@ -909,6 +909,8 @@
   "Erişim izni zaten verildi, ancak bu masaüstü Nitro tuşunun aygıtını kullanıcıya açmıyor; düğmeye yeniden basmak bunu değiştirmez.": "访问权限已经授予，但此桌面没有将 Nitro 键的设备分配给用户；再次点击该按钮也不会改变这一点。",
   "Bilinmeyen seçenek yok sayıldı: {0}": "已忽略未知选项：{0}",
   "NitroLite açık; çalışan pencere bu ayarı bir sonraki döngüsünde değiştirebilir.": "NitroLite 已打开；正在运行的窗口可能会在下一个周期更改此设置。",
+  "NitroLite açık; bu komut ayarları değiştirdiği için çalıştırılmadı. NitroLite'i kapatıp yeniden deneyin.": "NitroLite 已打开；此命令会更改设置，因此未运行。请关闭 NitroLite 后重试。",
+  "Ayarlar kaydedilemedi: {0}": "无法保存设置：{0}",
   "Geri alınacak onarım kaydı yok: {0}": "没有可撤销的修复记录：{0}",
   "Onarım geri alınamadı: {0}": "无法撤销修复：{0}",
   "Onarım öncesi ayarlar geri yüklendi.": "已恢复修复前的设置。",

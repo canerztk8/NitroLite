@@ -96,6 +96,9 @@ public class RgbProfileService
             if (existing?.IsBuiltIn == true)
                 throw new ArgumentException(Loc.T("Fabrika profili adı kullanılamaz; farklı bir profil adı seçin."), nameof(name));
 
+            // What the list held before this call. A write that fails puts it back, as DeletePreset does: the list
+            // is what the next save writes to the file, so a preset that was never saved must not stay in it.
+            RgbPreset? before = existing == null ? null : Clone(existing);
             RgbPreset preset;
             if (existing != null)
             {
@@ -121,10 +124,37 @@ public class RgbProfileService
 
             if (!Persist())
             {
+                // The file still holds what it held before the call, and so does the list: a new preset is taken
+                // out again, an existing one gets its previous values back.
+                if (before == null) _presets.Remove(preset);
+                else Copy(before, existing!);
+
                 // Surface the failure (the UI shows it) instead of claiming the preset was saved.
                 throw new IOException(Loc.T("Profil dosyası diske yazılamadı."));
             }
         }
+    }
+
+    private static RgbPreset Clone(RgbPreset preset) => new()
+    {
+        Name = preset.Name,
+        Effect = preset.Effect,
+        Brightness = preset.Brightness,
+        Speed = preset.Speed,
+        Direction = preset.Direction,
+        Color = preset.Color,
+        LEDs = new List<string>(preset.LEDs),
+        IsBuiltIn = preset.IsBuiltIn
+    };
+
+    private static void Copy(RgbPreset from, RgbPreset to)
+    {
+        to.Effect = from.Effect;
+        to.Brightness = from.Brightness;
+        to.Speed = from.Speed;
+        to.Direction = from.Direction;
+        to.Color = from.Color;
+        to.LEDs = new List<string>(from.LEDs);
     }
 
     /// <summary>Deletes a user preset. Returns false when it does not exist or could not be written to disk.</summary>
@@ -285,7 +315,9 @@ public class RgbProfileService
                     var custom = JsonSerializer.Deserialize<List<RgbPreset>>(json);
                     if (custom != null)
                     {
-                        foreach (var c in custom.Where(x => !x.IsBuiltIn))
+                        // A null element is a gap in the file, not the end of it: it used to throw on the first
+                        // one and set the whole file aside, taking every preset after the gap with it.
+                        foreach (var c in custom.Where(x => x is { IsBuiltIn: false }))
                         {
                             // A preset with no name cannot be selected, renamed or deleted, and every lookup
                             // compares names: it would throw on the first GetPresets() call.

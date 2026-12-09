@@ -46,17 +46,21 @@ public static class DiagnosticsBundle
         string? logText = null,
         DateTime? now = null)
     {
+        // Every entry is scrubbed on its way in, whatever built it: the system summary and the capability JSON
+        // quote paths and a probe error, the hardware report names the keyboard and the drivers, and none of the
+        // three is written with a public issue in mind. The log and the settings file are scrubbed below, where
+        // they are read.
         var entries = new List<DiagnosticsEntry>
         {
-            new("system.txt", BuildSystemText(snapshot, now)),
-            new("hardware-report.txt", HardwareReport.BuildText(capabilities)),
-            new("capabilities.json", BuildCapabilitiesJson(snapshot, capabilities))
+            new("system.txt", Redaction.Scrub(BuildSystemText(snapshot, now))),
+            new("hardware-report.txt", Redaction.Scrub(HardwareReport.BuildText(capabilities))),
+            new("capabilities.json", Redaction.ScrubJson(BuildCapabilitiesJson(snapshot, capabilities)))
         };
 
         // A missing log or settings file is normal on a fresh install; an empty placeholder would only make the
         // archive look complete when it is not, so the entry is simply left out.
-        if (!string.IsNullOrWhiteSpace(logText)) entries.Add(new(LogFileName, logText!));
-        if (!string.IsNullOrWhiteSpace(settingsJson)) entries.Add(new(SettingsFileName, settingsJson!));
+        if (!string.IsNullOrWhiteSpace(logText)) entries.Add(new(LogFileName, Redaction.Scrub(logText)));
+        if (!string.IsNullOrWhiteSpace(settingsJson)) entries.Add(new(SettingsFileName, Redaction.ScrubJson(settingsJson)));
 
         return entries;
     }

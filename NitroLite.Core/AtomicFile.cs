@@ -82,7 +82,8 @@ public static class AtomicFile
     }
 
     /// <summary>
-    /// Writes <paramref name="contents"/> to <paramref name="tmp"/> so nothing is left in a cache.
+    /// Writes <paramref name="contents"/> to <paramref name="tmp"/> so nothing is left in a cache, and hands the
+    /// closed file to the platform's protection before the rename makes it the file the user reads.
     /// </summary>
     private static void WriteTemporary(string tmp, string contents)
     {
@@ -109,6 +110,30 @@ public static class AtomicFile
             // After the writer has handed everything to the stream, and before the move: this is the call that
             // makes the content survive a power cut.
             stream.Flush(flushToDisk: true);
+        }
+
+        ProtectTemporary(tmp);
+    }
+
+    /// <summary>
+    /// Labels the temporary file the way the platform wants the target labelled (<see cref="IUserDataFileProtection"/>):
+    /// an elevated process creates it with a High label, the rename keeps the label, and the window could no longer
+    /// write the settings afterwards. The file is closed first, because the protection opens it again.
+    /// </summary>
+    /// <remarks>
+    /// A failure is logged and does not stop the write: settings that the window may have to save again by hand are
+    /// still better than settings that were never saved.
+    /// </remarks>
+    private static void ProtectTemporary(string tmp)
+    {
+        try
+        {
+            var error = UserDataFileProtection.Current.ProtectFile(tmp);
+            if (error != null) AppLog.Warn("The temporary file could not be protected", $"{tmp}: {error}");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The temporary file could not be protected", $"{tmp}: {ex.Message}");
         }
     }
 

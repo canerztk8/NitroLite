@@ -909,6 +909,8 @@
   "Erişim izni zaten verildi, ancak bu masaüstü Nitro tuşunun aygıtını kullanıcıya açmıyor; düğmeye yeniden basmak bunu değiştirmez.": "El acceso ya se concedió, pero este escritorio no entrega al usuario el dispositivo de la tecla Nitro; volver a pulsar el botón no lo cambiará.",
   "Bilinmeyen seçenek yok sayıldı: {0}": "Opción desconocida ignorada: {0}",
   "NitroLite açık; çalışan pencere bu ayarı bir sonraki döngüsünde değiştirebilir.": "NitroLite está abierto; la ventana en ejecución puede cambiar este ajuste en su próximo ciclo.",
+  "NitroLite açık; bu komut ayarları değiştirdiği için çalıştırılmadı. NitroLite'i kapatıp yeniden deneyin.": "NitroLite está abierto; este comando cambia los ajustes, por lo que no se ejecutó. Cierre NitroLite e inténtelo de nuevo.",
+  "Ayarlar kaydedilemedi: {0}": "No se pudieron guardar los ajustes: {0}",
   "Geri alınacak onarım kaydı yok: {0}": "No hay registro de reparación que deshacer: {0}",
   "Onarım geri alınamadı: {0}": "No se pudo deshacer la reparación: {0}",
   "Onarım öncesi ayarlar geri yüklendi.": "Se restauraron los ajustes anteriores a la reparación.",

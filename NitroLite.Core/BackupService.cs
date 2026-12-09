@@ -241,6 +241,12 @@ public static class BackupService
         bool schoolModeDropped = restored.SchoolModeEnabled;
         restored.SchoolModeEnabled = false;
 
+        // The same holds for everything else that records what the machine the backup was made on was in the middle
+        // of. Each is an instruction to put something back later — a fan and a mode after a game, a panel rate on
+        // the adapter, a GPU mode that was asked for — and on a machine that was never changed there is nothing to
+        // put back, only a change the restore would make for no reason.
+        DropRuntimeState(restored);
+
         var result = new BackupResult { Success = true };
         var gameProfilesLabel = Loc.T("Oyun profilleri");
         switch (gameProfiles)
@@ -299,6 +305,26 @@ public static class BackupService
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Clears the settings that only mean something on the machine the backup was made on: what that machine was
+    /// about to put back, and what it had counted while trying. Preferences, the mode the user chose last included,
+    /// are left as they are.
+    /// </summary>
+    private static void DropRuntimeState(AppSettings settings)
+    {
+        settings.GameSessionRecovery = null;
+        settings.RefreshRateBeforeBattery = null;
+        settings.RequestedGpuMode = null;
+        settings.GpuModeRequestedAt = null;
+        settings.StartupRestoreSessionLogonUtc = null;
+
+        // How many sessions in a row each capability failed there says nothing about this machine, and enough of
+        // them would have a capability switched off here before it was ever tried.
+        settings.CapabilitySessionFailures.Clear();
+
+        AppLog.Info("Runtime state was not restored", "game session, panel rate before battery, GPU mode request, sign-in session and capability failure counts stay on the machine the backup was made on");
     }
 
     private enum PartOutcome { Skipped, Restored, Failed }
