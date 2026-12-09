@@ -410,6 +410,21 @@
                     FontSize="11" Command="{Binding StartDirectWmiCommand}" />
           </Grid>
 
+          <!--
+            The MCP listener. Off by default and unrelated to the standard-input server an agent spawns itself: that one
+            needs no setting, because the spawn is the permission and only the client that started the process can talk
+            to it. This switch is the one that opens a socket, so it stays off until someone asks for it, binds loopback
+            only, and demands a token.
+          -->
+          <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
+            <TextBlock Classes="rowtitle" Text="{Binding Labels.McpNetworkEnabled}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Labels.McpNetworkEnabledHint}"
+                       Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <ToggleButton Grid.Column="2" Classes="toggle" IsChecked="{Binding McpNetworkEnabled}"
+                          AutomationProperties.Name="{Binding Labels.McpNetworkEnabled}"
+                          VerticalAlignment="Center" />
+          </Grid>
+
           <TextBlock Classes="hint" Text="{Binding Labels.NoBackend}" Margin="0,8,0,0"
                      IsVisible="{Binding ShowNoBackendBanner}" />
         </StackPanel>

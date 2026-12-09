@@ -157,7 +157,8 @@ public static class CliTaskRunner
         "--cli", "--autostart", "--minimized", "--restart", "--hardware-report", "--linux-capture",
         "--linux-helper", "--linux-selftest", "--wmi-worker", "--pipe", "--parent-pid", "--pssvc-sensors",
         "--agent-capabilities",
-        "--mode", "--fan", "--profile", "--yes", "-y", "--force", "--socket"
+        "--mode", "--fan", "--profile", "--yes", "-y", "--force", "--socket",
+        "--mcp", "--mcp-listen", "--mcp-port"
     ];
 
     /// <summary>The flags on the line that nothing reads. Values (anything not starting with '-') are not flags.</summary>

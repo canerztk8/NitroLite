@@ -96,6 +96,14 @@ internal static class Program
             AppLog.Warn("Unknown command-line option ignored", unknown);
         }
 
+        // The MCP server an agent spawns. Before the single-instance guard for the same reason the one-shot commands
+        // are: it has no window, it must run while the window is open, and it holds no window slot. It is a long-lived
+        // process, so it ends when its client closes stdin, not after one write.
+        if (McpHost.IsMcpCommand(args))
+        {
+            return McpHost.Run(args);
+        }
+
         // The one-shot commands. Each of these talks to the hardware and exits without a window, so a script or a
         // shortcut can repair a machine without a user in front of it. Both spellings arrive here: --cli <command>
         // and the legacy --fix-lighting / --optimize-pc flags that older shortcuts and scripts still use.
@@ -305,7 +313,7 @@ internal static class Program
     }
 
     /// <summary>The model profile for the machine the CLI run is on, or null when it cannot be matched.</summary>
-    private static ModelProfile? MatchProfile(IPlatformSnapshot? platform)
+    internal static ModelProfile? MatchProfile(IPlatformSnapshot? platform)
     {
         try
         {
