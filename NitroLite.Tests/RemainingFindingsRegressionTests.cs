@@ -3,7 +3,8 @@ using System.Text.Json;
 using NitroLite.Core;
 using Xunit;
 
-[assembly: CollectionBehavior(DisableTestParallelization = true)]
+// The collection behaviour that turns parallelism off lives in TestIsolation.cs, next to the reason for it: it is a
+// property of the suite, and this file is not the suite.
 
 namespace NitroLite.Tests;
 

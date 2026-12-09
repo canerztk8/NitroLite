@@ -1,3 +1,5 @@
+using NitroLite.Core.Hardware.Lighting;
+
 namespace NitroLite.Core.Hardware.Snapshot;
 
 /// <summary>
@@ -13,13 +15,21 @@ namespace NitroLite.Core.Hardware.Snapshot;
 /// the vendor filter is narrow enough.
 /// </para>
 /// <para>
-/// The vendors are the three that ship in Nitro and Predator chassis: ITE Tech (<c>0x048D</c>), Sonix
-/// (<c>0x0C45</c>) and Chicony (<c>0x04F2</c>). Their lighting lives on a vendor-defined page in the
-/// <c>0xFF00</c>–<c>0xFF05</c> range, which is the range the RGB tools in the wild read.
+/// The vendors are the controllers <see cref="HidLightingControllers.All"/> already names — ITE Tech
+/// (<c>0x048D</c>), Sonix (<c>0x0C45</c>), Chicony (<c>0x04F2</c>), ENE (<c>0x0CF2</c>), Acer's own EC HID
+/// (<c>0x1025</c>), Sunrex and Darfon — taken from that table rather than repeated here, so a controller the light
+/// path learns about is a controller the capture reads and the two cannot drift apart. Their lighting lives on a
+/// vendor-defined page in the <c>0xFF00</c>–<c>0xFF05</c> range, which is the range the RGB tools in the wild read.
 /// </para>
 /// </remarks>
 public static class HidSnapshotFilter
 {
+    /// <summary>
+    /// The vendor ids a capture may open, derived from the lighting-controller table so the two lists cannot disagree.
+    /// The ENE KB5130 (<c>0x0CF2</c>) was missing here and is the one controller with a documented, writable frame.
+    /// </summary>
+    public static IReadOnlySet<int> EligibleVendors { get; } =
+        HidLightingControllers.All.Select(controller => controller.VendorId).ToHashSet();
     /// <summary>Usage page of a keyboard collection: <c>Generic Desktop</c>, usage <c>Keyboard</c>.</summary>
     public const int GenericDesktopPage = 0x01;
 
@@ -55,7 +65,7 @@ public static class HidSnapshotFilter
         if (IsStandardInputPage(usagePage)) return false;
         if (IsStandardKeyboardInterface(usagePage, usage)) return false;
         if (!IsLightingUsagePage(usagePage)) return false;
-        return vendorId is 0x048D or 0x0C45 or 0x04F2;
+        return EligibleVendors.Contains(vendorId);
     }
 
     /// <summary>The entry key for one interface: <c>048D:C985/page0xFF00/usage0x0001</c>.</summary>

@@ -38,43 +38,36 @@ public sealed class AuditG3SecurityTests : IDisposable
     // ---------------------------------------------------------------- a: every ancestor of an elevated executable
 
     /// <summary>
-    /// ProgramData\NitroLiteTrustTest-*\app\NitroLite.exe, with one extra rule written on the grandparent only. The
-    /// rule does not inherit, so the file and its own folder are as clean as the ProgramData default makes them: the
-    /// only hole is the one on the grandparent, which is what the old file-and-parent check could not see.
+    /// A private folder with <c>app\NitroLite.exe</c> in it and one extra rule written on the grandparent only. The rule
+    /// does not inherit, so the file and its own folder are as clean as a freshly created folder makes them: the only
+    /// hole is the one on the grandparent, which is what the old file-and-parent check could not see.
     /// </summary>
+    /// <remarks>
+    /// The tree used to be created under ProgramData, which made the "clean before the rule" assertion a statement about
+    /// that folder's stock inheritance rather than about the rule, and left an Authenticated-Users-writable executable
+    /// behind if the run was killed. It lives under the temp path now, owned by this test, and the cleanup is the scope's
+    /// <see cref="IDisposable"/> rather than three swallowed deletes.
+    /// </remarks>
     private static bool TrustWithGrandparentRule(FileSystemRights rights, out string? reason)
     {
-        string grandparent = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "NitroLiteTrustTest-" + Guid.NewGuid().ToString("N"));
-        string parent = Path.Combine(grandparent, "app");
-        string exe = Path.Combine(parent, "NitroLite.exe");
-        try
-        {
-            Directory.CreateDirectory(parent);
-            File.WriteAllText(exe, "MZ");
+        using var grandparent = new TempFolder(
+            "NitroLiteTrustTest", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        string exe = grandparent.Write("app/NitroLite.exe");
 
-            // Clean before the rule: the same layout without it is trusted, so the refusal below is the rule's doing.
-            Assert.True(DirectoryTrust.IsExecutableTrusted(exe, out var cleanReason), cleanReason);
+        // Clean before the rule: the same layout without it is trusted, so the refusal below is the rule's doing.
+        Assert.True(DirectoryTrust.IsExecutableTrusted(exe, out var cleanReason), cleanReason);
 
-            var info = new DirectoryInfo(grandparent);
-            var security = info.GetAccessControl(AccessControlSections.Access);
-            security.AddAccessRule(new FileSystemAccessRule(
-                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-                rights,
-                InheritanceFlags.None,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            info.SetAccessControl(security);
+        var info = new DirectoryInfo(grandparent.Path);
+        var security = info.GetAccessControl(AccessControlSections.Access);
+        security.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            rights,
+            InheritanceFlags.None,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        info.SetAccessControl(security);
 
-            return DirectoryTrust.IsExecutableTrusted(exe, out reason);
-        }
-        finally
-        {
-            try { File.Delete(exe); } catch { }
-            try { Directory.Delete(parent); } catch { }
-            try { Directory.Delete(grandparent); } catch { }
-        }
+        return DirectoryTrust.IsExecutableTrusted(exe, out reason);
     }
 
     [Fact]
@@ -141,12 +134,15 @@ public sealed class AuditG3SecurityTests : IDisposable
     public void TryExtractVerifiedToStaging_AWrongDigestExtractsNothing()
     {
         var zip = BuildPackage();
-        var before = Directory.GetDirectories(Path.GetTempPath(), "NitroLite-stage-*").Length;
+
+        // A private temp folder, so the count is about this test rather than about every run on the machine.
+        using var temp = new ScopedTempRoot();
+        int before = temp.Directories("NitroLite-stage-*").Length;
 
         Assert.False(UpdateService.TryExtractVerifiedToStaging(zip, new string('0', 64), out var staged));
         Assert.Null(staged);
         Assert.False(UpdateService.TryExtractVerifiedToStaging(zip, null, out _));
-        Assert.Equal(before, Directory.GetDirectories(Path.GetTempPath(), "NitroLite-stage-*").Length);
+        Assert.Equal(before, temp.Directories("NitroLite-stage-*").Length);
     }
 
     [Fact]

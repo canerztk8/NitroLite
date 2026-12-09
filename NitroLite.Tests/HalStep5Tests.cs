@@ -404,7 +404,27 @@ public class HalStep5Tests
         Assert.True(OpenRgbClient.Matches(observed, [new RgbColor(1, 2, 3)]));
         Assert.True(OpenRgbClient.Matches(observed, observed));
         Assert.False(OpenRgbClient.Matches(observed, [new RgbColor(9, 9, 9)]));
-        Assert.False(OpenRgbClient.Matches([new RgbColor(1, 2, 3)], observed));
+
+        // A device that reports fewer LEDs than were sent is compared over the overlap, not refused. This assertion used
+        // to read Assert.False, which was the BUG-11 defect itself: a single-zone keyboard (one to three LEDs in
+        // OpenRGB) could never echo a four-colour frame, so every write to it was reported as failed while the colour
+        // had in fact been applied.
+        Assert.True(OpenRgbClient.Matches([new RgbColor(1, 2, 3)], observed));
+        Assert.False(OpenRgbClient.Matches([new RgbColor(9, 9, 9)], observed));
+    }
+
+    [Fact]
+    public void OpenRgb_Matches_OneLedDeviceAgainstAFourZoneFrame()
+    {
+        // The case the bridge pads for: the frame carries the four zones, the device has one LED, and the overlap — the
+        // first colour — is what can be compared. Nothing was read back is still a failure.
+        RgbColor[] frame = [new(1, 2, 3), new(4, 5, 6), new(7, 8, 9), new(10, 11, 12)];
+
+        Assert.True(OpenRgbClient.Matches([new RgbColor(1, 2, 3)], frame));
+        Assert.True(OpenRgbClient.Matches(frame, [new RgbColor(1, 2, 3)]));
+        Assert.False(OpenRgbClient.Matches([new RgbColor(2, 2, 3)], frame));
+        Assert.False(OpenRgbClient.Matches([], frame));
+        Assert.False(OpenRgbClient.Matches(frame, []));
     }
 
     [Fact]

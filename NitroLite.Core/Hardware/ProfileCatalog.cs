@@ -45,7 +45,12 @@ public sealed class ProfileCatalog
         "GetGamingProfile", "SetGamingProfile",
         "GetGamingProfileSetting", "SetGamingProfileSetting",
         "GetGamingRgbKb", "SetGamingRgbKb",
-        "GetGamingSysInfo"
+        "GetGamingSysInfo",
+
+        // The battery charge limit moved to WMID's own pair. Both names are listed so the gate's
+        // SetBatteryHealthControl mapping can be reached from a profile at all: an unknown name here rejects the whole
+        // profile record, which would drop the model's fan ceilings and sensor layout to make one control disappear.
+        "GetBatteryHealthControl", "SetBatteryHealthControl"
     };
 
     private static readonly Regex IdPattern = new(@"^[a-z0-9][a-z0-9-]{0,63}$", RegexOptions.Compiled);

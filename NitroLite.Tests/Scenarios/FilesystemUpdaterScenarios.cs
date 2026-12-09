@@ -65,13 +65,17 @@ public class FilesystemUpdaterScenarios : IDisposable
             for (int i = 0; i < 520; i++) stream.Write(chunk, 0, chunk.Length);
         }
 
-        var before = Directory.GetDirectories(Path.GetTempPath(), "NitroLite-stage-*").Length;
+        // The staging folder is created under Path.GetTempPath(), so that is pointed at a private folder first: a count
+        // against the machine's shared %TEMP% also counted every other run's folders.
+        using var temp = new ScopedTempRoot();
+        int before = temp.Directories("NitroLite-stage-*").Length;
+
         var error = Assert.Throws<InvalidDataException>(() => UpdateService.ExtractToStaging(zip));
         Assert.Contains("too large", error.Message, StringComparison.OrdinalIgnoreCase);
 
         // A refused package must not leave its folder behind: every failed update used to add an empty
-        // NitroLite-stage-* to %TEMP% that nothing ever swept.
-        Assert.Equal(before, Directory.GetDirectories(Path.GetTempPath(), "NitroLite-stage-*").Length);
+        // NitroLite-stage-* to the temp folder that nothing ever swept.
+        Assert.Equal(before, temp.Directories("NitroLite-stage-*").Length);
     }
 
     [Fact]

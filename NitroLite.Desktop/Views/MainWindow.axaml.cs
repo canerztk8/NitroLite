@@ -162,26 +162,48 @@ public partial class MainWindow : Window
         SizeChanged += (_, _) => CaptureNormalBounds();
 
         Closing += OnClosing;
-        Closed += (_, _) =>
+
+        // The steps live in a named method rather than in the lambda so the teardown can be built, read and exercised
+        // without a window: a step that throws must not stop the ones after it, or a subscription stays on the view model
+        // that outlives this window.
+        Closed += (_, _) => BuildTeardown().Dispose();
+    }
+
+    /// <summary>
+    /// Everything the <c>Closed</c> handler has to let go of — timers stopped, subscriptions removed, the overlay closed
+    /// — in the order it has to happen.
+    /// </summary>
+    internal MainWindowTeardown BuildTeardown()
+    {
+        var teardown = new MainWindowTeardown();
+
+        teardown.Add(_timer.Stop);
+        teardown.Add(_toastTimer.Stop);
+        teardown.Add(_railSaveTimer.Stop);
+
+        teardown.Add(() =>
         {
-            _timer.Stop();
-            _toastTimer.Stop();
-            _railSaveTimer.Stop();
             if (_railColumn != null) _railColumn.PropertyChanged -= OnRailColumnChanged;
-            if (_viewModel != null)
-            {
-                _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        });
 
-                // The overlay subscription is removed here for the same reason the one above is: the view model
-                // outlives the window, so a handler left on it keeps the whole visual tree reachable after the window
-                // is closed. The lambda was anonymous, which is why it could not be removed before — it is a named
-                // method now.
-                _viewModel.OsdChanged -= OnOsdChanged;
-            }
+        teardown.Add(() =>
+        {
+            if (_viewModel == null) return;
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
 
+            // The overlay subscription is removed here for the same reason the one above is: the view model outlives the
+            // window, so a handler left on it keeps the whole visual tree reachable after the window is closed. The
+            // lambda was anonymous, which is why it could not be removed before — it is a named method now.
+            _viewModel.OsdChanged -= OnOsdChanged;
+        });
+
+        teardown.Add(() =>
+        {
             _osd?.Close();
             _osd = null;
-        };
+        });
+
+        return teardown;
     }
 
     /// <summary>
@@ -780,16 +802,28 @@ public partial class MainWindow : Window
 
     private void UpdateTelemetryPollingRate()
     {
-        // The overlay wins over the window's own visibility: a user in a game has the window hidden and the OSD on,
-        // and that is exactly the case the fast rate exists for.
-        var wanted = _viewModel?.OsdEnabled == true
-            ? OsdInterval
-            : IsWindowOnScreen ? VisibleInterval : HiddenInterval;
+        var wanted = PollingInterval(_viewModel?.OsdEnabled == true, IsWindowOnScreen);
+
+        // The backend is told before the interval is compared: a start in the tray with the overlay off must not pay
+        // for a GPU-engine collect it cannot show, and an unchanged interval is no reason to leave the flag stale.
+        _viewModel?.SetTelemetryDisplayed(_viewModel.OsdEnabled || IsWindowOnScreen);
+
         if (_timer.Interval == wanted) return;
 
         _timer.Interval = wanted;
         AppLog.Info("The telemetry interval changed", $"{wanted.TotalSeconds:F0} s");
     }
+
+    /// <summary>
+    /// How often the telemetry loop runs, for one combination of overlay and window state.
+    /// </summary>
+    /// <remarks>
+    /// The overlay wins over the window's own visibility: a user in a game has the window hidden and the OSD on, and
+    /// that is exactly the case the fast rate exists for. Pure and static so the four combinations can be asserted
+    /// without a window — the rule only lived inside a running window, which is why nothing tested it.
+    /// </remarks>
+    internal static TimeSpan PollingInterval(bool osdEnabled, bool onScreen) =>
+        osdEnabled ? OsdInterval : onScreen ? VisibleInterval : HiddenInterval;
 
     /// <summary>
     /// True when the window is actually on screen: shown and not minimised.

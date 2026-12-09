@@ -186,45 +186,74 @@ public static class WindowsTelemetryFallbacks
     internal static bool TryParseGpuEngineInstance(string? name, out GpuEngineInstance instance)
     {
         instance = default;
-        if (string.IsNullOrEmpty(name)) return false;
+        if (!TryParseGpuEngineInstance(name.AsSpan(), out long luid, out int phys, out var engineType)) return false;
+
+        instance = new GpuEngineInstance(luid, phys, engineType.ToString());
+        return true;
+    }
+
+    /// <summary>
+    /// The same parse over a span: the adapter, the physical index and the engine type, with the type left in the
+    /// caller's buffer instead of being cut out as a string.
+    /// </summary>
+    /// <remarks>
+    /// This is the hot path. The counter set reports one instance per (process × engine) — a browser, the compositor and
+    /// a game reach two to three hundred — and every one used to become a string before the numbers were added up. A
+    /// collect runs at most twice a second for the life of the session, so those strings were the per-tick allocation
+    /// this overload exists to remove.
+    /// </remarks>
+    internal static bool TryParseGpuEngineInstance(
+        ReadOnlySpan<char> name, out long luid, out int phys, out ReadOnlySpan<char> engineType)
+    {
+        luid = 0;
+        phys = 0;
+        engineType = default;
+        if (name.IsEmpty) return false;
 
         const string LuidTag = "luid_0x";
         const string LowTag = "_0x";
         const string PhysTag = "_phys_";
         const string TypeTag = "_engtype_";
 
-        int luidAt = name.IndexOf(LuidTag, StringComparison.OrdinalIgnoreCase);
+        int luidAt = name.IndexOf(LuidTag.AsSpan(), StringComparison.OrdinalIgnoreCase);
         if (luidAt < 0) return false;
 
         int highStart = luidAt + LuidTag.Length;
-        int lowTagAt = name.IndexOf(LowTag, highStart, StringComparison.OrdinalIgnoreCase);
+        int lowTagAt = name[highStart..].IndexOf(LowTag.AsSpan(), StringComparison.OrdinalIgnoreCase);
         if (lowTagAt < 0) return false;
+        lowTagAt += highStart;
 
         int lowStart = lowTagAt + LowTag.Length;
-        int lowEnd = name.IndexOf('_', lowStart);
+        int lowEnd = name[lowStart..].IndexOf('_');
         if (lowEnd < 0) return false;
+        lowEnd += lowStart;
 
-        if (!uint.TryParse(name.AsSpan(highStart, lowTagAt - highStart), System.Globalization.NumberStyles.AllowHexSpecifier,
+        if (!uint.TryParse(name[highStart..lowTagAt], System.Globalization.NumberStyles.AllowHexSpecifier,
                 System.Globalization.CultureInfo.InvariantCulture, out uint high))
             return false;
-        if (!uint.TryParse(name.AsSpan(lowStart, lowEnd - lowStart), System.Globalization.NumberStyles.AllowHexSpecifier,
+        if (!uint.TryParse(name[lowStart..lowEnd], System.Globalization.NumberStyles.AllowHexSpecifier,
                 System.Globalization.CultureInfo.InvariantCulture, out uint low))
             return false;
 
-        int physAt = name.IndexOf(PhysTag, lowEnd, StringComparison.OrdinalIgnoreCase);
+        int physAt = name[lowEnd..].IndexOf(PhysTag.AsSpan(), StringComparison.OrdinalIgnoreCase);
         if (physAt < 0) return false;
+        physAt += lowEnd;
 
         int physStart = physAt + PhysTag.Length;
-        int physEnd = name.IndexOf('_', physStart);
+        int physEnd = name[physStart..].IndexOf('_');
         if (physEnd < 0) return false;
-        if (!int.TryParse(name.AsSpan(physStart, physEnd - physStart), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out int phys))
+        physEnd += physStart;
+
+        if (!int.TryParse(name[physStart..physEnd], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int physical))
             return false;
 
-        int typeAt = name.IndexOf(TypeTag, physEnd, StringComparison.OrdinalIgnoreCase);
+        int typeAt = name[physEnd..].IndexOf(TypeTag.AsSpan(), StringComparison.OrdinalIgnoreCase);
         if (typeAt < 0) return false;
 
-        instance = new GpuEngineInstance(ToLuid(high, low), phys, name[(typeAt + TypeTag.Length)..]);
+        luid = ToLuid(high, low);
+        phys = physical;
+        engineType = name[(physEnd + typeAt + TypeTag.Length)..];
         return true;
     }
 
@@ -438,6 +467,15 @@ public static class WindowsTelemetryFallbacks
         private TimeSpan _lastCollectAt;
         private GpuEngineReading? _lastReading;
 
+        /// <summary>The buffer's bytes, copied out once per collect and reused.</summary>
+        private byte[] _bytes = new byte[4096];
+
+        /// <summary>Per-collect engine sums, cleared rather than rebuilt.</summary>
+        private readonly Dictionary<(long Luid, int Phys, int Type), double> _perEngine = new();
+
+        /// <summary>Engine type name to its index in the per-engine keys.</summary>
+        private readonly Dictionary<string, int> _engineTypes = new(StringComparer.Ordinal);
+
         /// <summary>One collect, or null when there is no reading yet (first collect) or no counter set at all.</summary>
         public GpuEngineReading? Sample()
         {
@@ -502,40 +540,136 @@ public static class WindowsTelemetryFallbacks
             return true;
         }
 
+        /// <summary>
+        /// One collect, summed per adapter while the buffer is read: no per-instance string and no intermediate list.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The instance names live inside the same buffer as the structs and are UTF-16, so the buffer's text is copied
+        /// out once into a reusable <see cref="byte"/> array and every name is then a span over it. The engine type is
+        /// mapped to a small integer through the span-keyed lookup, so the dictionary key carries no string either — only
+        /// an engine type the session has never seen allocates, and there are a handful of those at most.
+        /// </para>
+        /// <para>
+        /// The copy is bounded by the bytes that were <em>allocated</em>, not by the size PDH reports after the second
+        /// call. That second call rewrites the size with what the array needs now, and an engine that appeared between
+        /// the two calls makes it larger than the buffer: copying that many bytes reads past the allocation.
+        /// </para>
+        /// </remarks>
         private IReadOnlyDictionary<long, double>? ReadPerAdapter()
         {
-            uint size = 0;
-            var status = PdhGetFormattedCounterArrayW(_counter, PdhFormatDouble, ref size, out _, IntPtr.Zero);
-            if (status != PdhMoreData || size == 0) return null;
+            // One retry: the instance list is read between two calls, and an engine that appears in between (a process
+            // starting) makes the second call answer MORE_DATA again with a bigger size. The buffer is then thrown away
+            // and asked for once more, rather than read with a count that does not match it.
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                var reading = ReadOnce(attempt);
+                if (reading.Read) return reading.PerAdapter;
+            }
 
-            IntPtr buffer = Marshal.AllocHGlobal((int)size);
+            return null;
+        }
+
+        private (bool Read, IReadOnlyDictionary<long, double>? PerAdapter) ReadOnce(int attempt)
+        {
+            uint size = 0;
+            if (PdhGetFormattedCounterArrayW(_counter, PdhFormatDouble, ref size, out _, IntPtr.Zero) != PdhMoreData
+                || size == 0)
+                return (true, null);
+
+            int capacity = (int)size;
+            IntPtr buffer = Marshal.AllocHGlobal(capacity);
             try
             {
-                if (PdhGetFormattedCounterArrayW(_counter, PdhFormatDouble, ref size, out var count, buffer) != 0)
-                    return null;
+                var status = PdhGetFormattedCounterArrayW(_counter, PdhFormatDouble, ref size, out var count, buffer);
+                if (status == PdhMoreData && attempt == 0) return (false, null);
+                if (status != 0) return (true, null);
 
                 int stride = Marshal.SizeOf<PdhCounterValueItem>();
 
-                // The count is PDH's word; the buffer is ours. No item is read past the bytes that were allocated.
-                int items = (int)Math.Min(count, size / (uint)stride);
-                var samples = new List<KeyValuePair<string, double>>(items);
+                // The count is PDH's word; the buffer is ours. Neither an item nor a byte past the allocation is read.
+                int items = (int)Math.Min(count, (uint)(capacity / stride));
+                var text = CopyBufferText(buffer, capacity);
+                var perEngine = _perEngine;
+                perEngine.Clear();
+
                 for (int index = 0; index < items; index++)
                 {
                     var item = Marshal.PtrToStructure<PdhCounterValueItem>(buffer + (index * stride));
                     if (item.Value.Status is not (PdhStatusValidData or PdhStatusNewData)) continue;
 
-                    // The names live inside the same buffer, so they are copied out before it is freed.
-                    var name = Marshal.PtrToStringUni(item.Name);
-                    if (name == null) continue;
-                    samples.Add(new KeyValuePair<string, double>(name, item.Value.Value));
+                    double value = item.Value.Value;
+                    if (double.IsNaN(value) || double.IsInfinity(value) || value < 0) continue;
+
+                    // The name is a pointer into the buffer, so the offset into the copied text is the difference
+                    // between the two pointers. Anything outside the allocation is skipped rather than trusted.
+                    long offset = item.Name.ToInt64() - buffer.ToInt64();
+                    if (offset < 0 || offset >= capacity) continue;
+
+                    var name = text[(int)(offset / sizeof(char))..];
+                    int end = name.IndexOf('\0');
+                    if (end >= 0) name = name[..end];
+
+                    if (!TryParseGpuEngineInstance(name, out long luid, out int phys, out var engineType)) continue;
+
+                    var key = (luid, phys, EngineTypeIndex(engineType));
+                    perEngine[key] = perEngine.GetValueOrDefault(key) + value;
                 }
 
-                return samples.Count == 0 ? null : AggregateGpuEngineUsage(samples);
+                return (true, perEngine.Count == 0 ? null : SumPerAdapter(perEngine));
             }
             finally
             {
                 Marshal.FreeHGlobal(buffer);
             }
+        }
+
+        /// <summary>
+        /// The first <paramref name="bytes"/> bytes of the buffer as characters, in a <see cref="byte"/> array reused
+        /// between collects.
+        /// </summary>
+        /// <remarks>
+        /// PDH writes UTF-16, so the copy is exact and nothing is decoded. The array only grows: a collect that reports
+        /// more instances than the last one resizes it once, and the steady state allocates nothing here.
+        /// </remarks>
+        private ReadOnlySpan<char> CopyBufferText(IntPtr buffer, int bytes)
+        {
+            int even = bytes & ~1;
+            if (_bytes.Length < even) _bytes = new byte[even];
+
+            Marshal.Copy(buffer, _bytes, 0, even);
+            return MemoryMarshal.Cast<byte, char>(_bytes.AsSpan(0, even));
+        }
+
+        /// <summary>
+        /// The per-engine sums turned into one number per adapter: each engine type is summed across the processes using
+        /// it, and an adapter is as busy as its busiest engine type. The same rule as
+        /// <see cref="AggregateGpuEngineUsage"/>, applied to the keys the collect already carries.
+        /// </summary>
+        private static IReadOnlyDictionary<long, double> SumPerAdapter(
+            Dictionary<(long Luid, int Phys, int Type), double> perEngine)
+        {
+            var perAdapter = new Dictionary<long, double>();
+            foreach (var (key, total) in perEngine)
+            {
+                double clamped = Math.Clamp(total, 0.0, 100.0);
+                perAdapter[key.Luid] = perAdapter.TryGetValue(key.Luid, out var current)
+                    ? Math.Max(current, clamped)
+                    : clamped;
+            }
+
+            return perAdapter;
+        }
+
+        /// <summary>The engine type as a stable small integer, so it can key a dictionary without a string.</summary>
+        private int EngineTypeIndex(ReadOnlySpan<char> engineType)
+        {
+            var lookup = _engineTypes.GetAlternateLookup<ReadOnlySpan<char>>();
+            if (lookup.TryGetValue(engineType, out int known)) return known;
+
+            int index = _engineTypes.Count;
+            lookup[engineType.ToString()] = index;
+            return index;
         }
 
         private void RefreshRoles(IReadOnlyDictionary<long, double> perAdapter)

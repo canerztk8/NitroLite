@@ -85,4 +85,22 @@ public interface IProcessScanner
         get => null;
         set { }
     }
+
+    /// <summary>
+    /// Whether <paramref name="processId"/> is still running as <paramref name="exeName"/>: true or false when the
+    /// scanner can answer, null when it cannot answer without reading the whole table.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A game session knows the process it started on. Asking about that one process is the whole cost of "is the game
+    /// still running" — one handle, or one <c>/proc</c> read — where a scan reads every process on the machine to
+    /// rediscover the id it already holds. The detection loop polls every five seconds for as long as the game runs.
+    /// </para>
+    /// <para>
+    /// A false answer is not the end of the session on its own: the caller reads the table before it ends anything, so a
+    /// game that restarted under a new id (or a launcher that handed over to the real executable) keeps its profile. Null
+    /// is the "no opinion" answer, and a scanner that does not implement this still works exactly as before.
+    /// </para>
+    /// </remarks>
+    bool? StillRunning(int processId, string exeName) => null;
 }

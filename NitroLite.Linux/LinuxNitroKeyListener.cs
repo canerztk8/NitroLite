@@ -31,9 +31,6 @@ public sealed class LinuxNitroKeyListener : INitroKeyListener
     private const string AcerNameFragment = "acer";
     private const string WmiNameFragment = "wmi";
 
-    /// <summary>How long one wait for an event lasts before the reader looks at the stop flag again.</summary>
-    private static readonly TimeSpan ReadSlice = TimeSpan.FromMilliseconds(250);
-
     private readonly IEvdevSource _source;
     private readonly NitroKeyDebounceGuard _debounce;
     private readonly object _gate = new();
@@ -143,9 +140,18 @@ public sealed class LinuxNitroKeyListener : INitroKeyListener
 
         try { stop?.Cancel(); } catch (ObjectDisposedException) { /* already stopped */ }
 
-        // The readers wait in short slices and look at the token between them, so cancelling is enough for the real
-        // devices. Closing the devices afterwards also wakes a device that can only block (a test double), and a real
-        // device waits for its reader to leave before it closes the descriptor.
+        // The readers wait in poll() with no timeout, so cancelling the token alone would leave them parked until the
+        // next key press. Wake reaches into the wait itself — one byte down the device's wake pipe — which is why the
+        // idle device no longer has to be woken four times a second to notice a stop. Closing the devices afterwards
+        // also wakes a device that can only block (a test double), and a real device waits for its reader to leave
+        // before it closes the descriptor.
+        lock (_gate)
+        {
+            foreach (var device in _devices)
+            {
+                try { device.Wake(); } catch { /* the device is already gone */ }
+            }
+        }
         lock (_gate)
         {
             foreach (var device in _devices)
@@ -241,7 +247,10 @@ public sealed class LinuxNitroKeyListener : INitroKeyListener
             int read;
             try
             {
-                read = device.Read(buffer, ReadSlice);
+                // The blocking read: the wait ends when the device has an event or when Stop wakes it. A timed read
+                // here meant one wake-up every 250 ms on a device that is idle all day — the fastest idle timer in the
+                // Linux build, for a key that is pressed once a week.
+                read = device.Read(buffer);
             }
             catch (Exception ex)
             {
@@ -251,7 +260,7 @@ public sealed class LinuxNitroKeyListener : INitroKeyListener
             }
 
             if (read == 0) return;
-            if (read < 0) continue; // nothing arrived in this slice; the loop re-checks the token
+            if (read < 0) continue; // woken for the stop flag, or a spurious wake-up: the loop re-checks the token
 
             for (int offset = 0; offset + eventSize <= read; offset += eventSize)
             {

@@ -35,7 +35,29 @@ public sealed class LinuxNvidiaGpu
     public const string PciRoot = "/sys/bus/pci/devices";
     public const string NvidiaVendor = "0x10de";
 
-    public static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(2);
+    /// <summary>
+    /// How long one reading is reused before another <c>nvidia-smi</c> process is started.
+    /// </summary>
+    /// <remarks>
+    /// Two seconds meant a new process every other tick for as long as the app ran with the dGPU awake — the loudest
+    /// per-tick cost on this platform. Eight seconds is still fresher than a fan curve needs: nothing acts on the
+    /// discrete GPU's utilisation, the monitoring page and the OSD only display it.
+    /// </remarks>
+    public static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(8);
+
+    /// <summary>
+    /// Whether one query may start now: the machine has the card and the tool, the kernel has not put the card to
+    /// sleep, the card is still on the bus, no query is in flight, and the last one is older than
+    /// <see cref="MinInterval"/>.
+    /// </summary>
+    /// <remarks>
+    /// Pure, so the rule can be asserted without a GPU. The "reachable" arm is the one that was missing: a driver unbind
+    /// or a card that fell off the bus left nothing to ask, and <c>nvidia-smi</c> was still started for it, because only
+    /// the suspend direction was checked.
+    /// </remarks>
+    internal static bool ShouldStartQuery(
+        bool available, bool suspended, bool reachable, bool running, TimeSpan sinceLastQuery) =>
+        available && reachable && !suspended && !running && sinceLastQuery >= MinInterval;
 
     private static readonly string[] QueryArguments =
     {
@@ -74,6 +96,13 @@ public sealed class LinuxNvidiaGpu
             StringComparison.Ordinal);
 
     /// <summary>
+    /// True while the PCI device is still there. A driver unbind, a removed card or a device that never had the
+    /// attribute all leave nothing for <c>nvidia-smi</c> to answer about, and the process is not started for them.
+    /// </summary>
+    public bool IsReachable =>
+        _device != null && !string.IsNullOrWhiteSpace(_fs.ReadAllText(LinuxPaths.Combine(_device, "vendor")));
+
+    /// <summary>
     /// The newest reading, or null when there is none yet or the GPU is asleep. Starts a refresh in the background
     /// when the last one is older than <see cref="MinInterval"/>; never blocks.
     /// </summary>
@@ -81,15 +110,24 @@ public sealed class LinuxNvidiaGpu
     {
         if (!IsAvailable) return null;
 
-        if (IsSuspended)
+        // Both state reads happen outside the lock: each is one small sysfs read, and neither may run while the gate is
+        // held by a refresh that is on its way out.
+        bool suspended = IsSuspended;
+        if (suspended)
         {
             lock (_gate) return _last == null ? null : new NvidiaSample { Name = _last.Name };
         }
 
+        bool reachable = IsReachable;
+
         lock (_gate)
         {
             var now = Environment.TickCount64;
-            if (!_running && now - _lastStartedTicks >= MinInterval.TotalMilliseconds)
+            var since = _lastStartedTicks == 0
+                ? TimeSpan.MaxValue
+                : TimeSpan.FromMilliseconds(now - _lastStartedTicks);
+
+            if (ShouldStartQuery(IsAvailable, suspended, reachable, _running, since))
             {
                 _running = true;
                 _lastStartedTicks = now;

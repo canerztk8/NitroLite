@@ -101,6 +101,41 @@ public sealed class WindowsProcessScanner : IProcessScanner
         return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
     }
 
+    /// <summary>
+    /// Whether one process is still the executable a session started on. One handle instead of a table.
+    /// </summary>
+    /// <remarks>
+    /// The image path is not read: on Windows the short name <em>is</em> the file name, and the matcher compares the
+    /// stem of both, so a profile naming either form still answers correctly here. A process that is gone answers false;
+    /// anything that makes the answer genuinely unknown answers null, and the caller falls back to a scan.
+    /// </remarks>
+    public bool? StillRunning(int processId, string exeName)
+    {
+        if (processId <= 0) return false;
+        if (string.IsNullOrWhiteSpace(exeName)) return null;
+
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return new RunningProcess(processId, process.ProcessName, "").Matches(exeName);
+        }
+        catch (ArgumentException)
+        {
+            // GetProcessById throws this for a process that has exited: the game is gone.
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            // The same race on the other side of the open: the process object exists and the process does not.
+            return false;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("One process could not be read", $"{processId}: {ex.Message}");
+            return null;
+        }
+    }
+
     /// <summary>Every process this user can see, in the order the operating system returned them.</summary>
     public IReadOnlyList<RunningProcess> Scan()
     {
@@ -141,42 +176,33 @@ public sealed class WindowsProcessScanner : IProcessScanner
         var interest = ExecutablesOfInterest;
         var wanted = interest is { Count: > 0 } ? Wanted(interest) : null;
 
-        Process[] processes;
-        try
+        // One Toolhelp traversal for the whole table. Process.GetProcesses() reads the same rows but builds an object
+        // per process that then has to be disposed, and this runs every five seconds for the life of the session.
+        var rows = WindowsProcessTable.Snapshot();
+        if (rows == null)
         {
-            processes = Process.GetProcesses();
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("Process table could not be listed", ex.Message);
+            AppLog.Warn("Process table could not be listed", "the Toolhelp snapshot was refused");
             return entries;
         }
 
         int unreadable = 0;
-        string? sample = null;
 
-        foreach (var process in processes)
+        foreach (var row in rows)
         {
-            using (process)
+            if (row.Pid <= 0 || row.Name.Length == 0)
             {
-                try
-                {
-                    var name = process.ProcessName;
-                    entries.Add(new WindowsProcessEntry(
-                        process.Id,
-                        name,
-                        wanted is null || wanted.Contains(Stem(name)) ? TryGetImagePath(process.Id) : ""));
-                }
-                catch (Exception ex)
-                {
-                    // A process that vanished mid-enumeration is normal, not an error worth a log line per process.
-                    unreadable++;
-                    sample ??= ex.Message;
-                }
+                // A row that vanished mid-enumeration is normal, not an error worth a log line per process.
+                unreadable++;
+                continue;
             }
+
+            entries.Add(new WindowsProcessEntry(
+                row.Pid,
+                row.Name,
+                wanted is null || wanted.Contains(Stem(row.Name)) ? TryGetImagePath(row.Pid) : ""));
         }
 
-        ReportUnreadable(unreadable, sample);
+        ReportUnreadable(unreadable, null);
         return entries;
     }
 

@@ -31,8 +31,6 @@ public class BatteryWatchdogService : IDisposable
     private bool _started = false;
     private double _smoothedDischargeRateMw = 0.0;
     private bool _emaInitialized = false;
-    // Counts game-session ticks so the ~235 ms WMI query runs every fifth tick on battery instead of every tick.
-    private int _gameSessionWmiTick = 0;
 
     // The BatteryStatus query is the only expensive read here (~235 ms). Percent, AC state and the OS estimate all
     // come from GetSystemPowerStatus, which costs microseconds, so the wattage figures are refreshed on their own
@@ -43,7 +41,6 @@ public class BatteryWatchdogService : IDisposable
     private bool _forceWmiRefresh = true;
 
     public bool WatchdogEnabled { get; set; } = true;
-    public bool IsGameSessionActive { get; set; } = false;
 
     public BatteryStatusInfo CurrentStatus { get; private set; } = new();
 
@@ -183,42 +180,10 @@ public class BatteryWatchdogService : IDisposable
             info.IsOvercharged = WatchdogEnabled && info.IsPluggedIn && info.BatteryPercent > 80;
         }
 
-        // GAMING OPTIMIZATION: the WMI query below costs ~235 ms. On AC during a game session it is skipped
-        // entirely; on battery it runs once every five ticks (15 s) so the discharge rate stays a real reading
-        // without paying the cost every 3 s.
-        if (IsGameSessionActive)
-        {
-            if (info.IsPluggedIn)
-            {
-                info.IsDischarging = false;
-                info.DischargeRateWatts = 0.0;
-                info.ChargeRateWatts = 0.0;
-                info.SmoothedDischargeRateWatts = 0.0;
-                info.ChargeRateUnknown = true;
-                return info;
-            }
-
-            if (++_gameSessionWmiTick % 5 != 0)
-            {
-                // Reuse the last measured rate: a running game on battery is discharging, so reporting 0 W would
-                // be wrong. The OS estimate from GetSystemPowerStatus stays as the remaining-time figure.
-                info.IsDischarging = true;
-                if (CurrentStatus.IsDischarging)
-                {
-                    info.DischargeRateWatts = CurrentStatus.DischargeRateWatts;
-                    info.DischargeRateMilliwatts = CurrentStatus.DischargeRateMilliwatts;
-                    info.SmoothedDischargeRateWatts = CurrentStatus.SmoothedDischargeRateWatts;
-                    info.RemainingCapacityMWh = CurrentStatus.RemainingCapacityMWh;
-                }
-                info.ChargeRateUnknown = true;
-                return info;
-            }
-        }
-        else
-        {
-            _gameSessionWmiTick = 0;
-        }
-
+        // The game-session shortcut that used to sit here is gone. It hung off IsGameSessionActive, which nothing in
+        // the application or the tests ever set, so the branch never ran: the promise in its comment — that on AC
+        // during a game the ~235 ms BatteryStatus query is skipped — was never kept, and the flag only made the
+        // watchdog look as if it had an optimisation it did not have. The scheduled read below is the whole policy.
         // Everything above came from GetSystemPowerStatus. The wattage figures below need WMI, so they run on the
         // slower clock and the previous reading is reused in between.
         bool wmiDue = _forceWmiRefresh
@@ -463,13 +428,36 @@ public class BatteryWatchdogService : IDisposable
 
     private static double _cachedDesignCapacityMWh;
 
+    /// <summary>When the last probe failed, or <see cref="DateTime.MinValue"/> when it has not failed yet.</summary>
+    private static DateTime _designCapacityFailedUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// How long a failed probe is remembered. Design capacity never changes, so a machine whose battery is absent, whose
+    /// policy blocks <c>powercfg</c>, or whose report never arrives would otherwise start a process and write a temporary
+    /// file on every battery read — every five minutes and on every adapter flip, for the whole session. Long enough to
+    /// stop that, short enough that a probe that failed once while the power service was busy is tried again.
+    /// </summary>
+    internal static readonly TimeSpan DesignCapacityRetryInterval = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// True when the design capacity is worth asking <c>powercfg</c> for: nothing cached yet, and no failed attempt
+    /// inside <see cref="DesignCapacityRetryInterval"/>. Pure so the memo rule can be asserted without a battery or a
+    /// <c>powercfg</c> run.
+    /// </summary>
+    internal static bool ShouldProbeDesignCapacity(double cachedMWh, DateTime? failedUtc, DateTime nowUtc) =>
+        cachedMWh <= 0 && (failedUtc is not { } failed || nowUtc - failed >= DesignCapacityRetryInterval);
+
     private static double QueryDesignCapacityFromSystem(out bool isEstimated)
     {
         isEstimated = false;
 
-        // Design capacity never changes; run powercfg once per process instead of on every Battery tab visit.
+        // Design capacity never changes; run powercfg once per process instead of on every Battery tab visit. A failed
+        // run is remembered too — see DesignCapacityRetryInterval — because the old code only cached success.
         var cached = _cachedDesignCapacityMWh;
         if (cached > 0) return cached;
+
+        DateTime? failedAt = _designCapacityFailedUtc == DateTime.MinValue ? null : _designCapacityFailedUtc;
+        if (!ShouldProbeDesignCapacity(cached, failedAt, DateTime.UtcNow)) return 0;
 
         var tempXml = AppPaths.UniqueTempFile("nitrolite_bat", ".xml");
         try
@@ -506,7 +494,9 @@ public class BatteryWatchdogService : IDisposable
             try { if (File.Exists(tempXml)) File.Delete(tempXml); } catch { }
         }
 
-        // Unknown: no model-specific constant (the old 90,614 mWh AN16-41 value would be wrong on other batteries).
+        // Unknown: no model-specific constant (the old 90,614 mWh AN16-41 value would be wrong on other batteries), and
+        // the attempt itself is remembered so the next five minutes of reads do not pay for it again.
+        _designCapacityFailedUtc = DateTime.UtcNow;
         isEstimated = false;
         return 0;
     }

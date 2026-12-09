@@ -898,7 +898,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
             return false;
         }
 
-        var ledCount = Math.Max(controller.LedCount, LinuxKeyboardProtocol.ZoneCount);
+        // The real LED count decides the frame. It used to be raised to the four zones, which sent four colours to a
+        // device OpenRGB reports with one to three LEDs: the read-back could then never match, and every write to such
+        // a keyboard was reported as failed. The four zones are spread across whatever count the device has.
+        var ledCount = controller.LedCount > 0 ? controller.LedCount : LinuxKeyboardProtocol.ZoneCount;
         var colors = new RgbColor[ledCount];
         for (int i = 0; i < ledCount; i++)
         {

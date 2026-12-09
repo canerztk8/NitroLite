@@ -288,10 +288,19 @@ public sealed class OpenRgbClient : IDisposable
     /// True when the device reports the colours that were sent. Only the LEDs that were written are compared: a zone
     /// write leaves the rest of the device alone, and demanding a whole-device match would fail every zone write.
     /// </summary>
+    /// <remarks>
+    /// The comparison is bounded by the shorter of the two lists, not by the sent one. A device that reports fewer LEDs
+    /// than were sent — a single-zone keyboard that shows up in OpenRGB with one to three — cannot echo a list longer
+    /// than its own, so requiring it to match the whole frame marked every write to such a device as failed while the
+    /// colour had in fact been applied. What can be checked is the overlap, and that is what is checked. An empty
+    /// observed list is still a failure: nothing was read back.
+    /// </remarks>
     public static bool Matches(IReadOnlyList<RgbColor> observed, IReadOnlyList<RgbColor> expected)
     {
-        if (observed.Count < expected.Count) return false;
-        for (int i = 0; i < expected.Count; i++)
+        int compared = Math.Min(observed.Count, expected.Count);
+        if (compared == 0) return false;
+
+        for (int i = 0; i < compared; i++)
         {
             if (observed[i] != expected[i]) return false;
         }
