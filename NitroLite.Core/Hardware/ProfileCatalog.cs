@@ -387,16 +387,18 @@ public sealed class ProfileCatalog
 
     /// <summary>
     /// "verified" skips the live sensor probe, so a non-embedded profile keeps the claim only when the embedded table
-    /// has a verified profile with the same id, exactly the same sensor ids and match rules that claim no machine the
-    /// embedded record does not already claim. Anything else (unknown id, changed ids, a model code or a pattern added
-    /// to reach a machine nobody measured) is data an attacker or a bad edit can change, and loses the flag.
+    /// has a verified profile with the same id, exactly the same measurements and match rules that claim no machine the
+    /// embedded record does not already claim. Anything else (unknown id, changed sensor ids, a fan ceiling that is not
+    /// the measured one, a model code or a pattern added to reach a machine nobody measured) is data an attacker or a
+    /// bad edit can change, and loses the flag.
     /// </summary>
     private static ModelProfile DowngradeUnconfirmed(ModelProfile profile, List<ModelProfile> embedded)
     {
         if (!profile.Sensors.Verified) return profile;
 
         var reference = embedded.FirstOrDefault(e => e.Id == profile.Id && e.Sensors.Verified);
-        if (reference != null && SameSensorIds(reference.Sensors, profile.Sensors) && ClaimsNothingNew(reference, profile))
+        if (reference != null && SameSensorIds(reference.Sensors, profile.Sensors) && SameMeasurements(reference, profile)
+            && ClaimsNothingNew(reference, profile))
             return profile;
 
         return profile with { Sensors = profile.Sensors with { Verified = false } };
@@ -406,6 +408,18 @@ public sealed class ProfileCatalog
         a.CpuTempSensor == b.CpuTempSensor && a.GpuTempSensor == b.GpuTempSensor &&
         a.Sys1TempSensor == b.Sys1TempSensor && a.CpuFanRpmSensor == b.CpuFanRpmSensor &&
         a.GpuFanRpmSensor == b.GpuFanRpmSensor;
+
+    /// <summary>
+    /// True when <paramref name="profile"/> reports exactly the fan ceilings <paramref name="reference"/>, the embedded
+    /// record, was measured with. The sensor ids are not the only numbers the measurement produced: the ceilings say
+    /// which speeds are believable on this machine, a decoded reading above one is thrown away as a decode error, and
+    /// the Linux build derives the speed it reports from them. A copy that keeps "verified" and moves a ceiling moves a
+    /// measured number, so the flag goes; a copy that leaves the block out is not the same numbers either, because the
+    /// parser fills in the default 7000 RPM, which is a number nobody measured here. Both fail closed: the record is
+    /// still used, it is only probed like any other.
+    /// </summary>
+    private static bool SameMeasurements(ModelProfile reference, ModelProfile profile) =>
+        reference.MaxCpuFanRpm == profile.MaxCpuFanRpm && reference.MaxGpuFanRpm == profile.MaxGpuFanRpm;
 
     /// <summary>
     /// True when <paramref name="profile"/> claims no machine that <paramref name="reference"/>, the embedded record

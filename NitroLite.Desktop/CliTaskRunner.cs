@@ -16,6 +16,22 @@ public enum CliRunningPolicy
     Refuse
 }
 
+/// <summary>What became of the settings file at the end of a --cli command that changes it.</summary>
+public enum CliSettingsSave
+{
+    /// <summary>The command only touches the hardware; the settings file is left to the window.</summary>
+    Skipped,
+
+    /// <summary>NitroLite was started while the command ran, so the change is not written; see <see cref="CliTaskRunner.RefusedWhileSavingSource"/>.</summary>
+    Refused,
+
+    /// <summary>The change is on disk.</summary>
+    Saved,
+
+    /// <summary>The file took no write; the caller is handed the error.</summary>
+    Failed
+}
+
 /// <summary>
 /// The one-shot repair commands a script or a shortcut can run without opening the window.
 /// </summary>
@@ -83,6 +99,42 @@ public static class CliTaskRunner
         // The rest only touch the hardware. They run, and the settings file is left alone: this process holds a copy
         // of it that the running window has already moved past.
         return CliRunningPolicy.RunWithoutSavingSettings;
+    }
+
+    /// <summary>
+    /// Catalogue key of the line the entry point prints when a command's settings change is not written because
+    /// NitroLite was started while the command ran.
+    /// </summary>
+    internal const string RefusedWhileSavingSource =
+        "NitroLite açık; bu komutun ayar değişikliği kaydedilmedi. NitroLite'i kapatıp komutu yeniden çalıştırın.";
+
+    /// <summary>
+    /// Writes the settings a command changed, and takes the decision at the moment of the write: a window started
+    /// while the command ran (uninstall-cleanup takes seconds) is one the check at the top of the run cannot see,
+    /// and a save written now would be undone by the window's next one. <paramref name="save"/> stands in for the
+    /// file, so every answer can be read as a table without a file or a second process.
+    /// </summary>
+    public static CliSettingsSave SaveSettingsAfterCommand(CliRunningPolicy policy, bool anotherInstanceRunning,
+        Action save, Action<Exception>? onFailure = null)
+    {
+        // The command changes no setting of this process's own: the file stays the running window's.
+        if (policy == CliRunningPolicy.RunWithoutSavingSettings) return CliSettingsSave.Skipped;
+
+        // Asked here, next to the write, and not only at the top of the run: the window may have been started while
+        // the command ran (uninstall-cleanup walks several steps), and a save written on the strength of the earlier
+        // look would be undone by that window's next one.
+        if (anotherInstanceRunning) return CliSettingsSave.Refused;
+
+        try
+        {
+            save();
+            return CliSettingsSave.Saved;
+        }
+        catch (Exception ex)
+        {
+            onFailure?.Invoke(ex);
+            return CliSettingsSave.Failed;
+        }
     }
 
     /// <summary>The flags that answer the confirmation a state-changing command asks for.</summary>

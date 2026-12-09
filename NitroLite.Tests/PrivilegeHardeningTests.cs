@@ -950,9 +950,15 @@ public class PrivilegeHardeningTests
         // A name that exists but that nobody holds is taken over (the test above). A name that is HELD is a different
         // answer: a mutex is released only when its owning thread ends, so a held name is a live owner, and the process
         // list may simply have been read a moment before that owner appeared. Starting anyway would be a second fan
-        // loop on the same fans, so this stays on the second-instance side. The cost is that a program which holds the
-        // name on purpose can still keep the window from appearing; it takes active code to do that, whereas merely
-        // creating the name used to be enough.
+        // loop on the same fans, so this stays on the second-instance side.
+        //
+        // Accepted limit (SEC-34, reported as KISMEN): a program that holds a mutex of this name — not one that merely
+        // created and dropped it — still decides when this launch starts. Nothing waits on it (the takeover uses a
+        // zero timeout), but the name stays with the holder, so this copy ends up on the second-instance side and no
+        // window appears until the holder lets go: a click the user repeats. The limit is kept on purpose. Forcing the
+        // name away from a live owner is not something a process can do, and answering "the holder is probably not one
+        // of us, start anyway" is exactly the guess that ends in two fan loops when the holder is an elevated copy
+        // whose command line could not be read. This test pins the accepted behaviour.
         string machineWide = NewMutexName();
         string session = NewMutexName();
 
@@ -999,6 +1005,70 @@ public class PrivilegeHardeningTests
         machine.Refuses(machineWide);
         machine.Free(session);
         machine.Processes.Add(new SingleInstanceGuard.SessionProcess(9002, machine.SelfSessionId + 1, null));
+
+        using var guard = SingleInstanceGuard.Acquire(machineWide, session, NewPipeName(), machine);
+
+        Assert.True(guard.IsFirstInstance);
+        Assert.False(guard.OwnsMachineWide);
+    }
+
+    // ---------------------------------------------------------------- R3-3: the two names the product ships under
+
+    [Theory]
+    [InlineData("NitroLite.exe", true)]
+    [InlineData("NitroLite.Desktop.exe", true)]
+    [InlineData("nitrolite.desktop.EXE", true)]
+    [InlineData("NitroLite.Helper.exe", true)]
+    [InlineData("NotNitroLite.exe", false)]
+    [InlineData("NitroLite.dll", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void EveryNameTheProductShipsUnder_IsOurs_AndNothingElseIs(string? name, bool ours)
+    {
+        // The published build and a development build run under different names, and a filter written around this
+        // copy's own file name hid the other one from the decision.
+        Assert.Equal(ours, SingleInstanceGuard.IsOurExecutableName(name));
+    }
+
+    [Fact]
+    public void TheProcessQuery_KeepsTheOtherName_AndLeavesOurOwnProcessOut()
+    {
+        var rows = new[]
+        {
+            new SingleInstanceGuard.ProcessRow(4242, 4199, 1, "NitroLite.Desktop.exe", @"C:\dev\NitroLite.Desktop.exe"),
+            new SingleInstanceGuard.ProcessRow(5001, 1, 2, "NitroLite.exe", @"C:\Program Files\NitroLite\NitroLite.exe"),
+            new SingleInstanceGuard.ProcessRow(5002, 1, 1, "notepad.exe", @"C:\Windows\notepad.exe")
+        };
+
+        var snapshot = SingleInstanceGuard.ToSnapshot(rows, selfId: 4242);
+
+        // Our own process is not a competitor, but its parent id is still the launcher to exclude.
+        Assert.Equal(4199, snapshot.ParentId);
+        Assert.NotNull(snapshot.Processes);
+        Assert.Single(snapshot.Processes!);
+        Assert.Equal(5001, snapshot.Processes![0].Id);
+        Assert.Equal(2, snapshot.Processes![0].SessionId);
+    }
+
+    [Fact]
+    public void WithBothNamesOnTheMachine_ASecondCopyDoesNotTakeTheMachineWideSlot()
+    {
+        // The regression: the published copy holds the machine-wide name in another session while this development
+        // copy starts. The list filtered on this copy's own name looked empty, the refusal read as "nothing of ours is
+        // running", and this copy took the machine-wide slot — two fan loops on the same EC.
+        string machineWide = NewMutexName();
+        string session = NewMutexName();
+
+        using var machine = new ScriptedSingleInstance();
+        machine.Refuses(machineWide);
+        machine.Free(session);
+        machine.Snapshot = SingleInstanceGuard.ToSnapshot(new[]
+        {
+            new SingleInstanceGuard.ProcessRow(machine.SelfId, 4199, machine.SelfSessionId,
+                "NitroLite.Desktop.exe", @"C:\dev\NitroLite.Desktop.exe"),
+            new SingleInstanceGuard.ProcessRow(5001, 1, machine.SelfSessionId + 1, "NitroLite.exe",
+                @"C:\Program Files\NitroLite\NitroLite.exe")
+        }, machine.SelfId);
 
         using var guard = SingleInstanceGuard.Acquire(machineWide, session, NewPipeName(), machine);
 
@@ -1238,6 +1308,12 @@ internal sealed class ScriptedSingleInstance : ISingleInstancePlatform, IDisposa
     /// <summary>This process's parent, which the decision excludes as a launcher.</summary>
     public int ParentId { get; set; }
 
+    /// <summary>
+    /// A whole answer for <see cref="ReadProcesses"/>, for a test that wants the query's own filter
+    /// (<see cref="SingleInstanceGuard.ToSnapshot"/>) in the path instead of a hand-written list.
+    /// </summary>
+    public ProcessSnapshot? Snapshot { get; set; }
+
     /// <summary>The mutex names asked for, in order.</summary>
     public List<string> NamesAsked { get; } = new();
 
@@ -1292,7 +1368,8 @@ internal sealed class ScriptedSingleInstance : ISingleInstancePlatform, IDisposa
             : throw new InvalidOperationException("The test did not script the mutex name " + name);
     }
 
-    public ProcessSnapshot ReadProcesses() => new(ProcessesUnreadable ? null : Processes.ToList(), ParentId);
+    public ProcessSnapshot ReadProcesses() =>
+        Snapshot ?? new ProcessSnapshot(ProcessesUnreadable ? null : Processes.ToList(), ParentId);
 
     public PipeProbe ProbePipe(string pipeName) => Pipe;
 

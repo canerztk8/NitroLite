@@ -34,21 +34,29 @@ public class NetworkAndLinuxHardeningTests
 
     /// <summary>
     /// A downloaded record carrying the id and the sensor ids of the embedded table's one measured layout. The
-    /// record's match block is the parameter: that is the part a download must not be able to widen.
+    /// record's match block is the parameter: that is the part a download must not be able to widen. The fan ceilings
+    /// default to the numbers the embedded record was measured with; <paramref name="maxFanRpm"/> replaces that block,
+    /// and null leaves it out so the record falls back to the parser's default.
     /// </summary>
-    private static string VerifiedRemote(string match, int cpuTemp = 1) => $$"""
+    private static string VerifiedRemote(string match, int cpuTemp = 1,
+        string? maxFanRpm = """{ "cpu": 6200, "gpu": 6000 }""")
+    {
+        // Appended after the sensor record, so that leaving the block out means a record without the block and not a
+        // record with a stray comma before the closing brace.
+        var rpm = maxFanRpm == null ? "" : $",\n          \"maxFanRpm\": {maxFanRpm}";
+        return $$"""
     {
       "schemaVersion": 1,
       "profiles": [
         {
           "id": "nitro-16-an16-41",
           "match": {{match}},
-          "sensors": { "cpuTempSensor": {{cpuTemp}}, "cpuFanRpmSensor": 2, "sys1TempSensor": 3, "gpuFanRpmSensor": 6, "gpuTempSensor": 10, "verified": true, "supported": true },
-          "maxFanRpm": { "cpu": 6200, "gpu": 6000 }
+          "sensors": { "cpuTempSensor": {{cpuTemp}}, "cpuFanRpmSensor": 2, "sys1TempSensor": 3, "gpuFanRpmSensor": 6, "gpuTempSensor": 10, "verified": true, "supported": true }{{rpm}}
         }
       ]
     }
     """;
+    }
 
     private static DeviceIdentity Machine(string modelCode) => new()
     {
@@ -70,6 +78,12 @@ public class NetworkAndLinuxHardeningTests
         var record = Assert.Single(verified);
         Assert.Equal("nitro-16-an16-41", record.Id);
         Assert.Contains("AN16-41", record.ModelCodes);
+
+        // The fan ceilings the fixture above copies. A verified record has to carry the measured numbers unchanged,
+        // so the fixture has to start from them; if the table's measured ceilings change, the tests below would
+        // describe a record that no longer exists and would pass for the wrong reason.
+        Assert.Equal(6200, record.MaxCpuFanRpm);
+        Assert.Equal(6000, record.MaxGpuFanRpm);
     }
 
     [Fact]
@@ -131,12 +145,52 @@ public class NetworkAndLinuxHardeningTests
         Assert.False(profile.Sensors.Verified);
     }
 
+    [Theory]
+    [InlineData("""{ "cpu": 6200, "gpu": 6400 }""")]
+    [InlineData("""{ "cpu": 6800, "gpu": 6000 }""")]
+    public void RemoteProfile_ThatChangesTheMeasuredFanCeiling_LosesVerified(string maxFanRpm)
+    {
+        // The ceilings are measurements as well: whoever wrote the embedded record counted the highest real speed on
+        // this machine and nothing else is that number. A decoded fan reading above the ceiling is treated as a decode
+        // error, and the Linux build derives the reported speed from it, so a record that keeps "verified" and moves
+        // the ceiling moves a number the measurement produced - one field over from the sensor ids.
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null,
+            VerifiedRemote("""{ "modelCodes": [ "AN16-41" ], "familyPatterns": [ "Nitro 16" ] }""", maxFanRpm: maxFanRpm),
+            out var rejections);
+
+        Assert.Empty(rejections);
+        var profile = catalog.Match(Machine("AN16-41"));
+        Assert.Equal("nitro-16-an16-41", profile.Id);
+        Assert.Equal(ProfileCatalog.RemoteOrigin, profile.Source);
+        Assert.False(profile.Sensors.Verified);
+    }
+
+    [Fact]
+    public void RemoteProfile_ThatLeavesTheMeasuredFanCeilingsOut_LosesVerified()
+    {
+        // Leaving the block out is not the same numbers: the parser fills in 7000 RPM, which is a number nobody
+        // measured on this machine. The copy is not the embedded record any more, so it is probed like any other
+        // record. This is the case that has to fail closed: the default is the number that hides a decode error.
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null,
+            VerifiedRemote("""{ "modelCodes": [ "AN16-41" ], "familyPatterns": [ "Nitro 16" ] }""", maxFanRpm: null),
+            out var rejections);
+
+        Assert.Empty(rejections);
+        var profile = catalog.Match(Machine("AN16-41"));
+        Assert.Equal(ProfileCatalog.RemoteOrigin, profile.Source);
+        Assert.Equal(7000, profile.MaxCpuFanRpm);
+        Assert.Equal(7000, profile.MaxGpuFanRpm);
+        Assert.False(profile.Sensors.Verified);
+    }
+
     [Fact]
     public void RemoteProfile_WithTheEmbeddedRecordsOwnMatchRules_KeepsVerified()
     {
-        // The published table is the document the binary embeds, so an unchanged record has to arrive intact. The
-        // family pattern the embedded record already carries widens nothing: a family hit never reports the layout
-        // as verified in the first place.
+        // The published table is the document the binary embeds, so an unchanged record has to arrive intact: same
+        // sensor ids, same fan ceilings, same match rules. It is the other half of the measurement tests above, and
+        // the fixture carries the embedded record's own 6200/6000 RPM ceilings for exactly that reason. The family
+        // pattern the embedded record already carries widens nothing: a family hit never reports the layout as
+        // verified in the first place.
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null,
             VerifiedRemote("""{ "modelCodes": [ "AN16-41" ], "familyPatterns": [ "Nitro 16" ] }"""), out var rejections);
 
@@ -168,6 +222,21 @@ public class NetworkAndLinuxHardeningTests
 
         Assert.Empty(rejections);
         var profile = catalog.Match(Machine("AN16-42"));
+        Assert.Equal(ProfileCatalog.UserOrigin, profile.Source);
+        Assert.False(profile.Sensors.Verified);
+    }
+
+    [Fact]
+    public void UserProfile_ThatChangesTheMeasuredFanCeiling_LosesVerifiedToo()
+    {
+        // A hand-edited file is held to the measurement rule as well: it is not the embedded table either, and the
+        // ceilings it may not move are the same two numbers.
+        var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(),
+            VerifiedRemote("""{ "modelCodes": [ "AN16-41" ] }""", maxFanRpm: """{ "cpu": 6200, "gpu": 7000 }"""), null,
+            out var rejections);
+
+        Assert.Empty(rejections);
+        var profile = catalog.Match(Machine("AN16-41"));
         Assert.Equal(ProfileCatalog.UserOrigin, profile.Source);
         Assert.False(profile.Sensors.Verified);
     }

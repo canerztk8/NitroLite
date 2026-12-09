@@ -915,6 +915,7 @@
   "Bilinmeyen seçenek yok sayıldı: {0}": "Неизвестный параметр пропущен: {0}",
   "NitroLite açık; çalışan pencere bu ayarı bir sonraki döngüsünde değiştirebilir.": "NitroLite открыт; работающее окно может изменить этот параметр в следующем цикле.",
   "NitroLite açık; bu komut ayarları değiştirdiği için çalıştırılmadı. NitroLite'i kapatıp yeniden deneyin.": "NitroLite открыт; эта команда изменяет настройки, поэтому она не была выполнена. Закройте NitroLite и повторите попытку.",
+  "NitroLite açık; bu komutun ayar değişikliği kaydedilmedi. NitroLite'i kapatıp komutu yeniden çalıştırın.": "NitroLite открыт; изменения параметров, сделанные этой командой, не сохранены. Закройте NitroLite и выполните команду снова.",
   "Ayarlar kaydedilemedi: {0}": "Не удалось сохранить настройки: {0}",
   "Geri alınacak onarım kaydı yok: {0}": "Нет записи о восстановлении для отмены: {0}",
   "Onarım geri alınamadı: {0}": "Не удалось отменить восстановление: {0}",

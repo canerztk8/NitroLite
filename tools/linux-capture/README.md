@@ -43,4 +43,7 @@ var caps = new LinuxCapabilityProbe(capture.FileSystem, catalog, capture.PowerPr
 `samples/an16-41-ubuntu-26.04.txt` is a real capture of an AN16-41 on Ubuntu 26.04.1, kernel 7.0.0-44, taken with
 `nitrolite-capture.sh`. Its note says what was removed from it by hand afterwards: the `HID_UNIQ`, `HID_PHYS`,
 `MODALIAS` and `P: Phys=` lines. It was recorded before the script started leaving out the names of USB and Bluetooth
-devices, so it still carries the USB device names it was captured with.
+devices, so its `N: Name=` lines still carry the product names of the owner's own USB peripherals. That is the owner's
+data and it stays as it is: the published sample is not rewritten after the fact. Captures taken with the current
+script carry a placeholder in those lines instead — `N: Name="<USB device, name left out>"` or
+`N: Name="<Bluetooth device, name left out>"` — and a capture that leaves the machine has to be in that shape.

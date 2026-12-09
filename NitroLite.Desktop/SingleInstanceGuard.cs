@@ -32,6 +32,13 @@ public sealed class SingleInstanceGuard : IDisposable
     public const string PipeName = "NitroLite.SingleInstance.AN16";
 
     /// <summary>
+    /// The stem every NitroLite executable starts with: <c>NitroLite.exe</c> in a single-file publish,
+    /// <c>NitroLite.Desktop.exe</c> in a framework-dependent build. The process list is filtered by this stem and not
+    /// by this copy's own file name, because two copies running under the two names are still two copies of NitroLite.
+    /// </summary>
+    internal const string ProductProcessStem = "NitroLite";
+
+    /// <summary>
     /// The file a second launch drops a timestamp into when the pipe refuses it. An elevated NitroLite (the Task
     /// Scheduler auto-start) creates its pipe with a high integrity label, so a normal launch cannot open it for
     /// writing and the window would never come forward: "Access is denied" every time, for a reason the user cannot
@@ -305,6 +312,9 @@ public sealed class SingleInstanceGuard : IDisposable
     /// <summary>One process of this executable's name, as far as the refusal decision needs it.</summary>
     public readonly record struct SessionProcess(int Id, int SessionId, string? CommandLine);
 
+    /// <summary>One row of the process query, before it is filtered by name and by our own id.</summary>
+    internal readonly record struct ProcessRow(int Id, int ParentId, int SessionId, string? Name, string? CommandLine);
+
     /// <summary>
     /// Flags that mark a process of this executable as something other than a window: the elevated helper, a one-shot
     /// command, the report. Such a process holds no slot, so it is not "a NitroLite already running".
@@ -417,6 +427,53 @@ public sealed class SingleInstanceGuard : IDisposable
     }
 
     /// <summary>
+    /// True when <paramref name="processName"/> is an executable NitroLite ships under: the name starts with
+    /// <see cref="ProductProcessStem"/> and ends with <c>.exe</c>, compared without regard to case.
+    /// </summary>
+    /// <remarks>
+    /// The published build and a development build run under different names (<c>NitroLite.exe</c> and
+    /// <c>NitroLite.Desktop.exe</c>). A process list filtered on this copy's own file name did not contain the other
+    /// one at all, so a launch whose machine-wide name was refused read "nothing of ours is running" and took the
+    /// machine-wide slot: two copies, two fan loops on the same EC. The prefix is deliberately broad — a name that
+    /// merely starts with NitroLite counts as ours — because the mistake that costs the hardware is the permissive
+    /// one, and every uncertain answer in this class is supposed to stay on the second-instance side.
+    /// </remarks>
+    internal static bool IsOurExecutableName(string? processName) =>
+        !string.IsNullOrEmpty(processName)
+        && processName.StartsWith(ProductProcessStem, StringComparison.OrdinalIgnoreCase)
+        && processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Turns the rows a process query returned into the snapshot the decision reads: this process is never another
+    /// copy of itself, rows that are not a NitroLite executable are dropped, and our parent id is kept so the shim
+    /// that started this copy can be excluded later.
+    /// </summary>
+    /// <remarks>
+    /// Pure, so the regression the query names once had — the published copy invisible to the development copy — is
+    /// testable without a second process on the machine.
+    /// </remarks>
+    internal static ProcessSnapshot ToSnapshot(IEnumerable<ProcessRow> rows, int selfId)
+    {
+        var list = new List<SessionProcess>();
+        int parentId = 0;
+
+        foreach (var row in rows)
+        {
+            if (row.Id == selfId)
+            {
+                parentId = row.ParentId;
+                continue;
+            }
+
+            if (!IsOurExecutableName(row.Name)) continue;
+
+            list.Add(new SessionProcess(row.Id, row.SessionId, row.CommandLine));
+        }
+
+        return new ProcessSnapshot(list, parentId);
+    }
+
+    /// <summary>
     /// True when the process is only a host for other programs — a <c>dotnet run</c>, a test host — and its command
     /// line does not name NitroLite. Such a process is never a NitroLite window, and counting it would make every
     /// sibling of a test run look like a second copy.
@@ -492,8 +549,25 @@ public sealed class SingleInstanceGuard : IDisposable
     }
 
     /// <summary>
+    /// <summary>
     /// Takes a mutex that exists but that nobody is holding, which is what a crashed copy leaves behind.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The name is taken only when the kernel says nobody holds it: <see cref="Mutex.WaitOne(int)"/> with a zero
+    /// timeout succeeds on a free mutex and on one whose owner died mid-hold (<see cref="AbandonedMutexException"/>),
+    /// and fails while a live owner holds it.
+    /// </para>
+    /// <para>
+    /// Accepted limit (SEC-34, reported as KISMEN): a program that <em>holds</em> a mutex of this name — not one that
+    /// merely created and dropped it — still decides when this launch starts. The wait is zero-timeout, so nothing
+    /// blocks behind it, but the name stays with the holder and this copy ends up on the second-instance side: a
+    /// launch that shows no window until the holder exits, which the user repeats. That is the direction this class
+    /// deliberately errs in (two fan loops on one EC is the worse outcome), and forcing the name away from a live
+    /// owner is not something a process can do without taking the kernel object over, which would let a stranger hold
+    /// it again a moment later. So the limit is kept and documented rather than closed.
+    /// </para>
+    /// </remarks>
     private static bool TryTakeOverName(Mutex mutex)
     {
         try
@@ -801,7 +875,7 @@ internal readonly record struct SlotEvidence(
 internal readonly record struct WindowEvidence(
     bool ProcessesReadable, bool WindowInThisSession, bool WindowInOtherSession);
 
-/// <summary>The processes of this executable's name, and this process's parent id.</summary>
+/// <summary>The NitroLite processes on the machine, this one excluded, and this process's parent id.</summary>
 internal readonly record struct ProcessSnapshot(IReadOnlyList<SingleInstanceGuard.SessionProcess>? Processes, int ParentId);
 
 /// <summary>What this launch is, from the evidence.</summary>
@@ -855,7 +929,7 @@ internal interface ISingleInstancePlatform
     /// <exception cref="UnauthorizedAccessException">The name exists and this process may not open it.</exception>
     (Mutex Mutex, bool CreatedNew) OpenMutex(string name);
 
-    /// <summary>The processes of this executable's name, and the parent id; a null list when they cannot be read.</summary>
+    /// <summary>The NitroLite processes on the machine (this one excluded) and the parent id; a null list when they cannot be read.</summary>
     ProcessSnapshot ReadProcesses();
 
     /// <summary>Who serves the pipe, if anyone.</summary>
@@ -954,7 +1028,7 @@ internal sealed class WindowsSingleInstancePlatform : ISingleInstancePlatform
     }
 
     /// <summary>
-    /// The processes of this executable's name with their command lines (WMI), and this process's parent id. Falls back
+    /// The NitroLite processes with their command lines (WMI, every name the product ships under), and this process's parent id. Falls back
     /// to the plain process list without command lines when WMI does not answer; null when neither can be read.
     /// </summary>
     public ProcessSnapshot ReadProcesses()
@@ -966,27 +1040,31 @@ internal sealed class WindowsSingleInstancePlatform : ISingleInstancePlatform
         {
             try
             {
-                var list = new List<SingleInstanceGuard.SessionProcess>();
-                int parentId = 0;
-                var name = self.Name.Replace("'", "", StringComparison.Ordinal) + ".exe";
+                var rows = new List<SingleInstanceGuard.ProcessRow>();
+
+                // Every name the product ships under, not this copy's own file name: the single-file publish runs as
+                // NitroLite.exe and a development build as NitroLite.Desktop.exe, and two of those are still two
+                // copies. WQL LIKE is case-insensitive and the pattern is a constant, so no name is injected here.
                 using var searcher = new System.Management.ManagementObjectSearcher(
                     @"root\cimv2",
-                    $"SELECT ProcessId, ParentProcessId, SessionId, CommandLine FROM Win32_Process WHERE Name = '{name}'",
+                    "SELECT ProcessId, ParentProcessId, SessionId, Name, CommandLine FROM Win32_Process " +
+                    $"WHERE Name LIKE '{SingleInstanceGuard.ProductProcessStem}%'",
                     new System.Management.EnumerationOptions { ReturnImmediately = true, Timeout = TimeSpan.FromSeconds(3) });
                 using var results = searcher.Get();
                 foreach (System.Management.ManagementObject item in results)
                 {
                     using (item)
                     {
-                        int id = Convert.ToInt32(item["ProcessId"], System.Globalization.CultureInfo.InvariantCulture);
-                        int session = Convert.ToInt32(item["SessionId"], System.Globalization.CultureInfo.InvariantCulture);
-                        if (id == self.Id)
-                            parentId = Convert.ToInt32(item["ParentProcessId"], System.Globalization.CultureInfo.InvariantCulture);
-                        list.Add(new SingleInstanceGuard.SessionProcess(id, session, item["CommandLine"] as string));
+                        rows.Add(new SingleInstanceGuard.ProcessRow(
+                            Convert.ToInt32(item["ProcessId"], System.Globalization.CultureInfo.InvariantCulture),
+                            Convert.ToInt32(item["ParentProcessId"], System.Globalization.CultureInfo.InvariantCulture),
+                            Convert.ToInt32(item["SessionId"], System.Globalization.CultureInfo.InvariantCulture),
+                            item["Name"] as string,
+                            item["CommandLine"] as string));
                     }
                 }
 
-                return new ProcessSnapshot(list, parentId);
+                return SingleInstanceGuard.ToSnapshot(rows, self.Id);
             }
             catch (Exception ex) when (ex is System.Management.ManagementException or System.Runtime.InteropServices.COMException
                                           or UnauthorizedAccessException or InvalidCastException or FormatException
@@ -999,13 +1077,21 @@ internal sealed class WindowsSingleInstancePlatform : ISingleInstancePlatform
 
         try
         {
-            var processes = System.Diagnostics.Process.GetProcessesByName(self.Name);
+            // The plain process list cannot ask for a prefix, so the two names the product ships under are asked for
+            // and the answer is filtered with the same rule the WMI path uses. Our own process is dropped here as
+            // well: it is never another copy of itself.
+            var names = new[] { SingleInstanceGuard.ProductProcessStem, self.Name }
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            var processes = names.SelectMany(n => System.Diagnostics.Process.GetProcessesByName(n)).ToList();
             try
             {
                 // Without WMI there is no parent id on .NET itself. The parent is excluded for the shim that
                 // starts this copy and waits; this fallback path only runs when WMI did not answer at all, which does
                 // not happen on a supported Windows build.
-                var list = processes.Select(p => new SingleInstanceGuard.SessionProcess(p.Id, p.SessionId, null)).ToList();
+                var list = processes
+                    .Where(p => p.Id != self.Id && SingleInstanceGuard.IsOurExecutableName(NameOf(p)))
+                    .Select(p => new SingleInstanceGuard.SessionProcess(p.Id, p.SessionId, null))
+                    .ToList();
                 return new ProcessSnapshot(list, ParentId: 0);
             }
             finally
@@ -1017,6 +1103,23 @@ internal sealed class WindowsSingleInstancePlatform : ISingleInstancePlatform
                                       or NotSupportedException or UnauthorizedAccessException)
         {
             return new ProcessSnapshot(null, 0);
+        }
+    }
+
+    /// <summary>
+    /// The file name of <paramref name="process"/>, or null when it has already exited and the name can no longer be
+    /// read. <see cref="System.Diagnostics.Process.ProcessName"/> carries no extension, which is why it is added back.
+    /// </summary>
+    private static string? NameOf(System.Diagnostics.Process process)
+    {
+        try
+        {
+            return process.ProcessName + ".exe";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
+                                      or NotSupportedException)
+        {
+            return null;
         }
     }
 
