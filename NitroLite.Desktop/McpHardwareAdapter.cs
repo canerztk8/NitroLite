@@ -27,6 +27,7 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private PlatformServices? _services;
+    private FixedFanSpeedMarker? _fanSpeedMarker;
     private bool _disposed;
 
     private async Task<PlatformServices?> ServicesAsync(CancellationToken cancellationToken)
@@ -40,6 +41,11 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
 
             _services = AppHost.CreateServices(oneShot: true);
 
+            // The note the window and the game profiles already use: written before a fixed speed goes out, removed
+            // once the firmware confirms Auto or Max. An agent session must keep the same promise, or a session that is
+            // killed leaves a fixed speed behind with nothing on disk to say so.
+            _fanSpeedMarker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(_services.SettingsPath));
+
             // A running window owns the fans and the mode: its curve, a game profile or school mode puts its own value
             // back on its next tick. The agent can still write; the log says why the value may not hold.
             if (SingleInstanceGuard.IsAnotherInstanceRunning())
@@ -48,11 +54,47 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
                     "the window's fan curve, game profile or school mode can overwrite what the agent writes");
             }
 
+            await HandBackWhatAnEarlierRunLeftAsync(_services).ConfigureAwait(false);
+
             return _services;
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// A note beside the settings file means a previous run wrote a fixed speed and never handed the fans back — it was
+    /// killed, ran out of memory, or took a signal the runtime does not turn into a clean exit. The window does this on
+    /// start; an agent session is the next start for that machine too, so it does it as well.
+    /// </summary>
+    private async Task HandBackWhatAnEarlierRunLeftAsync(PlatformServices services)
+    {
+        if (_fanSpeedMarker is not { IsSet: true } marker) return;
+
+        var hardware = services.Hardware;
+        if (hardware == null) return;
+
+        try
+        {
+            if (!await hardware.EnsureConnectedAsync().ConfigureAwait(false)) return;
+
+            if (await hardware.SetFanModeAsync(FanMode.Auto).ConfigureAwait(false))
+            {
+                marker.Clear();
+                AppLog.Info("An earlier run left the fans at a fixed speed",
+                    "this session wrote Automatic once and removed the note");
+            }
+            else
+            {
+                AppLog.Warn("An earlier run left the fans at a fixed speed",
+                    "the firmware did not accept the hand-back; the note stays");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The fan speed an earlier run left could not be handed back", ex.Message);
         }
     }
 
@@ -152,7 +194,10 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
 
         if (mode != FanMode.Custom)
         {
-            bool ok = await hardware.SetFanModeAsync(mode).ConfigureAwait(false);
+            // Auto and Max clear the note; a refused write leaves it where it is, because the fans may still be at the
+            // last fixed speed that landed.
+            bool ok = await WriteThroughMarkerAsync(_fanSpeedMarker, mode, () => hardware.SetFanModeAsync(mode))
+                .ConfigureAwait(false);
             return ok
                 ? McpWriteOutcome.Success()
                 : new McpWriteOutcome(false, true, $"The hardware did not accept fan mode {mode}.");
@@ -170,7 +215,8 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
             return McpWriteOutcome.Refused(error);
         }
 
-        bool written = await hardware.SetFanModeAsync(FanMode.Custom, effectiveCpu, effectiveGpu).ConfigureAwait(false);
+        bool written = await WriteThroughMarkerAsync(_fanSpeedMarker, FanMode.Custom,
+            () => hardware.SetFanModeAsync(FanMode.Custom, effectiveCpu, effectiveGpu)).ConfigureAwait(false);
         if (!written) return new McpWriteOutcome(false, true, "The hardware did not accept the fixed fan speed.");
 
         return effectiveCpu == cpuTarget && effectiveGpu == gpuTarget
@@ -203,6 +249,13 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
 
         return (sample.CpuTemperature > 0 ? sample.CpuTemperature : null, fromFallback);
     }
+
+    /// <summary>
+    /// Runs one fan write with the note kept around it. Without a note (a data folder that could not be written to) the
+    /// write still goes out: the note is the recovery path, not a precondition.
+    /// </summary>
+    private static Task<bool> WriteThroughMarkerAsync(FixedFanSpeedMarker? marker, FanMode mode,
+        Func<Task<bool>> write) => marker == null ? write() : marker.Write(mode, write);
 
     /// <summary>
     /// The capabilities after the model profile has taken away what its firmware is known to ignore. This is the same
