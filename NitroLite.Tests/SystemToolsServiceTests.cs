@@ -282,6 +282,12 @@ public class SystemToolsServiceTests : IDisposable
         await File.WriteAllTextAsync(SystemToolsService.OptimizeBackupPath, "{\"services\":{},\"hags\":-1,\"tasks\":[]}");
         scripts.Add(("restore_optimize", await CaptureScriptAsync(() => SystemToolsService.RestoreOptimizePcAsync())));
 
+        // R3-6: the cleaner's elevated launch script is generated text too, and it is the one that creates the folder
+        // it runs the tool from. It was missing from this list, so a syntax error in it would have shipped unseen.
+        scripts.Add(("clean_memory", MemoryCleanerService.BuildIsolatedLaunchScript(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NitroLite", MemoryCleanerService.ToolFileName))));
+
         foreach (var (name, script) in scripts)
         {
             var path = Path.Combine(_tempDir, name + ".ps1");

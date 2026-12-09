@@ -915,6 +915,7 @@
   "Bilinmeyen seçenek yok sayıldı: {0}": "Opção desconhecida ignorada: {0}",
   "NitroLite açık; çalışan pencere bu ayarı bir sonraki döngüsünde değiştirebilir.": "O NitroLite está aberto; a janela em execução pode alterar esta configuração no próximo ciclo.",
   "NitroLite açık; bu komut ayarları değiştirdiği için çalıştırılmadı. NitroLite'i kapatıp yeniden deneyin.": "O NitroLite está aberto; este comando altera as configurações, por isso não foi executado. Feche o NitroLite e tente novamente.",
+  "NitroLite açık; bu komutun ayar değişikliği kaydedilmedi. NitroLite'i kapatıp komutu yeniden çalıştırın.": "O NitroLite está aberto; as configurações alteradas por este comando não foram guardadas. Feche o NitroLite e execute o comando novamente.",
   "Ayarlar kaydedilemedi: {0}": "Não foi possível salvar as configurações: {0}",
   "Geri alınacak onarım kaydı yok: {0}": "Nenhum registro de reparo para desfazer: {0}",
   "Onarım geri alınamadı: {0}": "Não foi possível desfazer o reparo: {0}",

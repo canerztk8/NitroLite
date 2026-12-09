@@ -237,21 +237,27 @@ internal static class Program
 
             // The tasks change settings (optimize records the mode restore-optimize goes back to; uninstall-cleanup
             // turns the fan curve and school mode off). Each --cli run is its own process, so a change that is not
-            // written here is gone before the next command reads it. Not written while the window is open: see above.
-            if (policy != CliRunningPolicy.RunWithoutSavingSettings)
-            {
-                try
-                {
-                    SettingsManager.SaveSettingsAtomic(services.SettingsPath, services.Settings);
-                }
-                catch (Exception ex)
+            // written here is gone before the next command reads it. The decision is taken again at the write: the
+            // command takes seconds, and a window started in between is one the look at the top of this method cannot
+            // see — its save would be undone by that window's next one.
+            var saved = CliTaskRunner.SaveSettingsAfterCommand(policy, SingleInstanceGuard.IsAnotherInstanceRunning(),
+                () => SettingsManager.SaveSettingsAtomic(services.SettingsPath, services.Settings),
+                ex =>
                 {
                     AppLog.Warn("The settings could not be saved after the CLI command", $"{command}: {ex.Message}");
 
                     // Said here as well as logged: the command looked like it worked, and its change to the settings
                     // is gone the moment this process exits.
                     Console.Error.WriteLine(Loc.T($"Ayarlar kaydedilemedi: {ex.Message}"));
-                }
+                });
+
+            if (saved == CliSettingsSave.Refused)
+            {
+                // The same reason the refusal at the top gives, said at the moment it matters: the command ran, and
+                // the settings it changed were not written.
+                Console.Error.WriteLine(Loc.T(CliTaskRunner.RefusedWhileSavingSource));
+                AppLog.Warn("The settings of the CLI command were not saved because NitroLite was started", command);
+                return 1;
             }
 
             return code;

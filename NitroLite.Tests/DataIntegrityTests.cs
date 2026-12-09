@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
+using NitroLite.Core.Hardware.Wmi;
 using NitroLite.Desktop;
 using NitroLite.Linux;
 using NitroLite.Windows.Core;
@@ -577,6 +578,44 @@ public class DataIntegrityBackupTests
             DataIntegrityFolders.Delete(folder);
         }
     }
+
+    [Fact]
+    public void Restore_DropsTheCapabilitiesTheOldMachineHadSwitchedOff()
+    {
+        var folder = DataIntegrityFolders.New("nl-backup-");
+        try
+        {
+            var backup = Path.Combine(folder, "backup.json");
+            var settingsPath = Path.Combine(folder, "settings.json");
+            var settings = new AppSettings
+            {
+                Language = "de",
+                CapabilitySessionFailures = new Dictionary<string, int>
+                {
+                    [ReadBackPolicy.FanSpeed] = 2,
+                    [ReadBackPolicy.KeyboardLighting] = 3
+                },
+                DisabledCapabilities = [ReadBackPolicy.KeyboardLighting]
+            };
+            Assert.True(BackupService.Create(backup, settings, null, null, "v1.4.3").Success);
+
+            var result = BackupService.Restore(backup, settingsPath, null, null);
+
+            Assert.True(result.Success, result.Error);
+            var restored = SettingsManager.LoadSettings(settingsPath).Settings;
+
+            // A capability the other machine had switched off is a record of that machine, like the counters above it:
+            // restored here it would be a feature turned off before it was ever tried, and only a rescan would bring
+            // it back. Both lists are dropped together.
+            Assert.Empty(restored.DisabledCapabilities);
+            Assert.Empty(restored.CapabilitySessionFailures);
+            Assert.Equal("de", restored.Language);
+        }
+        finally
+        {
+            DataIntegrityFolders.Delete(folder);
+        }
+    }
 }
 
 /// <summary>BUG-06: a backup that records only the NitroSenseLauncher task is still something to put back.</summary>
@@ -977,6 +1016,74 @@ public class DataIntegrityCliTests
             var catalogue = Loc.LoadCatalog(code);
             Assert.True(catalogue.ContainsKey(CliTaskRunner.RefusedWhileRunningSource), code + " lacks the refusal");
             Assert.True(catalogue.ContainsKey(unsaved), code + " lacks the unsaved-settings notice");
+            Assert.True(catalogue.ContainsKey(CliTaskRunner.RefusedWhileSavingSource), code + " lacks the save refusal");
         }
+    }
+
+    [Fact]
+    public void ASaveThatFindsAWindowStartedWhileTheCommandRan_IsRefused_AndLeavesTheFileAlone()
+    {
+        // The window was not there when the command started, so the decision taken at the top of the run is Run; it is
+        // there now. Seconds pass between the two (uninstall-cleanup walks several steps), and a save written on the
+        // strength of the earlier look would be undone by the window's next one.
+        var policy = CliTaskRunner.PolicyWhileAnotherInstanceRuns("uninstall-cleanup", anotherInstanceRunning: false);
+        Assert.Equal(CliRunningPolicy.Run, policy);
+
+        var writes = 0;
+        var outcome = CliTaskRunner.SaveSettingsAfterCommand(policy, anotherInstanceRunning: true, () => writes++);
+
+        Assert.Equal(CliSettingsSave.Refused, outcome);
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
+    public void ASaveThatFindsNoWindow_WritesTheSettingsOnce()
+    {
+        var writes = 0;
+        var outcome = CliTaskRunner.SaveSettingsAfterCommand(CliRunningPolicy.Run, anotherInstanceRunning: false, () => writes++);
+
+        Assert.Equal(CliSettingsSave.Saved, outcome);
+        Assert.Equal(1, writes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHardwareOnlyCommand_NeverWritesTheSettingsFile(bool anotherInstanceRunning)
+    {
+        // The command changes no setting. Writing this process's copy of the file over the one the window keeps is
+        // the very loss the refusal exists to prevent, and it would happen with no window open as well.
+        var writes = 0;
+        var outcome = CliTaskRunner.SaveSettingsAfterCommand(
+            CliRunningPolicy.RunWithoutSavingSettings, anotherInstanceRunning, () => writes++);
+
+        Assert.Equal(CliSettingsSave.Skipped, outcome);
+        Assert.Equal(0, writes);
+    }
+
+    [Fact]
+    public void NoCommandWritesTheSettingsWhileAnotherInstanceIsRunning()
+    {
+        Assert.All(CliTaskRunner.Commands, command =>
+        {
+            var writes = 0;
+            var outcome = CliTaskRunner.SaveSettingsAfterCommand(
+                CliTaskRunner.PolicyWhileAnotherInstanceRuns(command, anotherInstanceRunning: true),
+                anotherInstanceRunning: true, () => writes++);
+
+            Assert.NotEqual(CliSettingsSave.Saved, outcome);
+            Assert.Equal(0, writes);
+        });
+    }
+
+    [Fact]
+    public void ASaveThatFails_IsHandedToTheCaller_NotCountedAsSaved()
+    {
+        Exception? reported = null;
+        var outcome = CliTaskRunner.SaveSettingsAfterCommand(CliRunningPolicy.Run, anotherInstanceRunning: false,
+            () => throw new UnauthorizedAccessException("read-only folder"), ex => reported = ex);
+
+        Assert.Equal(CliSettingsSave.Failed, outcome);
+        Assert.IsType<UnauthorizedAccessException>(reported);
     }
 }

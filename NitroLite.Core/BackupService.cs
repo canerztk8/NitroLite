@@ -309,8 +309,8 @@ public static class BackupService
 
     /// <summary>
     /// Clears the settings that only mean something on the machine the backup was made on: what that machine was
-    /// about to put back, and what it had counted while trying. Preferences, the mode the user chose last included,
-    /// are left as they are.
+    /// about to put back, what it had counted while trying, and the capabilities it had given up on. Preferences, the
+    /// mode the user chose last included, are left as they are.
     /// </summary>
     private static void DropRuntimeState(AppSettings settings)
     {
@@ -321,10 +321,13 @@ public static class BackupService
         settings.StartupRestoreSessionLogonUtc = null;
 
         // How many sessions in a row each capability failed there says nothing about this machine, and enough of
-        // them would have a capability switched off here before it was ever tried.
+        // them would have a capability switched off here before it was ever tried. The list of capabilities that
+        // machine gave up on is the same record: restored here it would switch a feature off that was never tried on
+        // this hardware, and only a rescan would bring it back. Both are dropped together.
         settings.CapabilitySessionFailures.Clear();
+        settings.DisabledCapabilities.Clear();
 
-        AppLog.Info("Runtime state was not restored", "game session, panel rate before battery, GPU mode request, sign-in session and capability failure counts stay on the machine the backup was made on");
+        AppLog.Info("Runtime state was not restored", "game session, panel rate before battery, GPU mode request, sign-in session, capability failure counts and the capabilities that were switched off stay on the machine the backup was made on");
     }
 
     private enum PartOutcome { Skipped, Restored, Failed }

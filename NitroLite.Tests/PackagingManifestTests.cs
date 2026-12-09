@@ -23,13 +23,21 @@ public class PackagingManifestTests
 
         // The project is where the version comes from: the assembly and the zip in the release are built from it.
         var project = XDocument.Load(Path.Combine(root, "NitroLite.Desktop", "NitroLite.Desktop.csproj"));
-        var version = project.Descendants("Version").Select(element => element.Value.Trim()).Single();
-        Assert.Matches(@"^\d+\.\d+\.\d+$", version);
+        var projectVersion = project.Descendants("Version").Select(element => element.Value.Trim()).Single();
+        Assert.Matches(@"^\d+\.\d+\.\d+$", projectVersion);
 
-        // Scoop: the version, and the one archive of the release with its digest.
+        // The package definitions describe a published release, and the digest they carry comes from that release's
+        // archive: they are edited after the release is published, so they may lag the project by the release that is
+        // being prepared right now. They may never run ahead of it — that would offer an archive that does not exist.
         var scoop = JsonNode.Parse(File.ReadAllText(Path.Combine(root, "packaging", "scoop", "nitrolite.json")));
         Assert.NotNull(scoop);
-        Assert.Equal(version, (string?)scoop["version"]);
+        var version = (string?)scoop["version"];
+        Assert.NotNull(version);
+        Assert.Matches(@"^\d+\.\d+\.\d+$", version);
+        Assert.True(CompareVersions(version, projectVersion) <= 0,
+            "the package definitions name v" + version + ", which is ahead of the project's v" + projectVersion);
+
+        // Scoop: the one archive of that release with its digest.
 
         var archive = scoop["architecture"]?["64bit"];
         Assert.NotNull(archive);
@@ -86,6 +94,18 @@ public class PackagingManifestTests
         var match = Regex.Match(yaml, @"^[ \t]*" + Regex.Escape(name) + @":[ \t]*(\S+)[ \t]*\r?$", RegexOptions.Multiline);
         Assert.True(match.Success, "the manifest has no line for " + name);
         return match.Groups[1].Value;
+    }
+
+    /// <summary>Orders two <c>x.y.z</c> versions by number, so a manifest can be checked to lag the project at most.</summary>
+    private static int CompareVersions(string left, string right)
+    {
+        var a = left.Split('.').Select(int.Parse).ToArray();
+        var b = right.Split('.').Select(int.Parse).ToArray();
+        for (var i = 0; i < 3; i++)
+        {
+            if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+        }
+        return 0;
     }
 
     private static string RepoRoot()
