@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using NitroLite.Core;
@@ -133,6 +133,27 @@ public sealed partial class MainViewModel
     // to look at it does not want it open on every launch afterwards.
     private bool _acerSectionExpanded;
     private bool _startupSectionExpanded;
+
+    /// <summary>
+    /// Whether an agent may reach the MCP server over a socket. Off by default; the standard-input server an agent
+    /// spawns needs no setting because the spawn itself is the permission.
+    /// </summary>
+    /// <remarks>
+    /// The listener reads this file at start-up, so a change here takes effect on its next start. That is on purpose: a
+    /// setting that opens a socket should not take effect under the client that asked for it.
+    /// </remarks>
+    public bool McpNetworkEnabled
+    {
+        get => _settings.McpNetworkEnabled;
+        set
+        {
+            if (_settings.McpNetworkEnabled == value) return;
+            _settings.McpNetworkEnabled = value;
+            Raise();
+            SaveSettings();
+            Status = value ? Labels.McpNetworkOn : Labels.McpNetworkOff;
+        }
+    }
 
     // ---------------------------------------------------------------- update, diagnostics, backup
 

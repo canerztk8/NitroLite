@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace NitroLite.Core;
 
@@ -57,7 +57,7 @@ public static class CliCommands
                     error = Loc.T($"{ModeFlag} bir değer bekliyor.");
                     return false;
                 }
-                if (!TryParseMode(value, out var parsed))
+                if (!TryParseModeName(value, out var parsed))
                 {
                     error = Loc.T($"{ModeFlag} için geçerli bir değer yok: '{value}'. Kullanın: turbo, performance, balanced, quiet.");
                     return false;
@@ -82,7 +82,7 @@ public static class CliCommands
                     fan = FanMode.Custom;
                     fanPercent = percent;
                 }
-                else if (TryParseFan(value, out var parsedFan))
+                else if (TryParseFanName(value, out var parsedFan))
                 {
                     fan = parsedFan;
                 }
@@ -167,7 +167,11 @@ public static class CliCommands
         return true;
     }
 
-    private static bool TryParseMode(string value, out OperatingMode mode)
+    /// <summary>
+    /// Reads one operating-mode spelling, the same set <c>--mode</c> accepts. Public because the MCP server offers the
+    /// same four names to an agent, and a second parser would be a second set of spellings to keep in step.
+    /// </summary>
+    public static bool TryParseModeName(string value, out OperatingMode mode)
     {
         mode = OperatingMode.Default;
         switch (value.Trim().ToLowerInvariant())
@@ -183,7 +187,8 @@ public static class CliCommands
         }
     }
 
-    private static bool TryParseFan(string value, out FanMode mode)
+    /// <summary>Reads one fan-mode spelling, shared with the MCP server for the reason <see cref="TryParseModeName"/> gives.</summary>
+    public static bool TryParseFanName(string value, out FanMode mode)
     {
         mode = FanMode.Auto;
         switch (value.Trim().ToLowerInvariant())

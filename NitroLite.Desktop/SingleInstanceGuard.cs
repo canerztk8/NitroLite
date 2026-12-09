@@ -334,6 +334,7 @@ public sealed class SingleInstanceGuard : IDisposable
     [
         "--cli", "--wmi-worker", "--mode", "--fan", "--profile", "--hardware-report", "--pssvc-sensors",
         "--agent-capabilities",
+        "--mcp", "--mcp-listen",
         "--fix-lighting", "--fix-services", "--restore-mux", "--optimize-pc", "--restore-optimize", "--uninstall-cleanup"
     ];
 

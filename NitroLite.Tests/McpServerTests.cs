@@ -1,0 +1,687 @@
+﻿using System.Text.Json.Nodes;
+using NitroLite.Core;
+using NitroLite.Core.Mcp;
+using NitroLite.Desktop;
+using Xunit;
+
+namespace NitroLite.Tests;
+
+/// <summary>
+/// The MCP server: the handshake, the tool rules, and the promise that an agent's session ends with the fans back
+/// under the firmware's control.
+/// </summary>
+/// <remarks>
+/// No laptop and no pipe: the hardware is a fake, the clock is a lambda, and every assertion reads the JSON-RPC frame
+/// the server would have written. The platform half (the adapter over the real backend) is the part these tests cannot
+/// cover, which is why the session hands every write through <see cref="IMcpHardware"/> in one place.
+/// </remarks>
+public class McpServerTests
+{
+    private static readonly DateTime Noon = new(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public async Task Initialize_AdvertisesTools_AndTheServerName()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var response = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"""));
+
+        Assert.Equal("2025-06-18", response["result"]?["protocolVersion"]?.GetValue<string>());
+        Assert.Equal(McpServerSession.ServerName, response["result"]?["serverInfo"]?["name"]?.GetValue<string>());
+        Assert.NotNull(response["result"]?["capabilities"]?["tools"]);
+        Assert.True(session.IsInitialized);
+    }
+
+    [Fact]
+    public async Task Initialize_EchoesAnOlderSupportedVersion_AndAnswersAnUnknownOneWithTheNewest()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var older = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"""));
+        Assert.Equal("2024-11-05", older["result"]?["protocolVersion"]?.GetValue<string>());
+
+        var unknown = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"""));
+        Assert.Equal(McpServerSession.ProtocolVersion, unknown["result"]?["protocolVersion"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ANotification_IsNeverAnswered()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        Assert.Null(await session.HandleLineAsync("""{"jsonrpc":"2.0","method":"notifications/initialized"}"""));
+        Assert.Null(await session.HandleLineAsync("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"""));
+    }
+
+    [Fact]
+    public async Task AMalformedLine_IsAParseError_WithANullId()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var response = Json(response: await session.HandleLineAsync("{not json"));
+
+        Assert.Equal(McpJsonRpc.ParseError, response["error"]?["code"]?.GetValue<int>());
+        Assert.Null(response["id"]);
+    }
+
+    [Fact]
+    public async Task AnUnknownMethod_IsMethodNotFound_AndTheSessionSurvives()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var response = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":7,"method":"resources/list"}"""));
+        Assert.Equal(McpJsonRpc.MethodNotFound, response["error"]?["code"]?.GetValue<int>());
+
+        // The failure was one request, not the session: the next call is answered normally.
+        var ping = Json(response: await session.HandleLineAsync("""{"jsonrpc":"2.0","id":8,"method":"ping"}"""));
+        Assert.NotNull(ping["result"]);
+    }
+
+    [Fact]
+    public async Task StringAndNumericIds_AreEchoedUnchanged()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var numeric = Json(response: await session.HandleLineAsync("""{"jsonrpc":"2.0","id":42,"method":"ping"}"""));
+        var text = Json(response: await session.HandleLineAsync("""{"jsonrpc":"2.0","id":"abc","method":"ping"}"""));
+
+        Assert.Equal(42, numeric["id"]?.GetValue<int>());
+        Assert.Equal("abc", text["id"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ToolsList_DescribesSixTools_EachWithAnObjectSchema()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+        await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""");
+
+        var response = Json(response: await session.HandleLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""));
+        var tools = response["result"]?["tools"]?.AsArray();
+        Assert.NotNull(tools);
+        Assert.Equal(6, tools!.Count);
+
+        var names = tools.Select(t => t?["name"]?.GetValue<string>()).ToList();
+        Assert.Equal(names.Distinct().Count(), names.Count);
+        Assert.Contains(McpToolSet.SetModeTool, names);
+        Assert.Contains(McpToolSet.SetFanCurveTool, names);
+
+        foreach (var tool in tools)
+        {
+            Assert.Equal("object", tool?["inputSchema"]?["type"]?.GetValue<string>());
+            Assert.False(string.IsNullOrWhiteSpace(tool?["description"]?.GetValue<string>()));
+            Assert.False(tool?["inputSchema"]?["properties"]?.AsObject().ContainsKey("required") ?? true,
+                "required belongs beside properties, not inside it");
+        }
+
+        // The one schema a client reads before its first write: the mode is the only way to call it.
+        var setMode = tools.Single(t => t?["name"]?.GetValue<string>() == McpToolSet.SetModeTool);
+        Assert.Equal(["mode"], setMode?["inputSchema"]?["required"]?.AsArray().Select(n => n!.GetValue<string>()) ?? []);
+        Assert.NotNull(setMode?["inputSchema"]?["properties"]?["mode"]?["enum"]);
+    }
+
+    [Fact]
+    public async Task AnUnknownTool_IsInvalidParams()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+        await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""");
+
+        var response = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nitrolite_format_disk","arguments":{}}}"""));
+
+        Assert.Equal(McpJsonRpc.InvalidParams, response["error"]?["code"]?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Status_ReportsWhatTheMachineIsSetTo_AndWhatCanBeRestored()
+    {
+        var hardware = new FakeHardware
+        {
+            State = new McpState
+            {
+                Backend = "fake",
+                Available = true,
+                FanControl = true,
+                ModeControl = true,
+                SupportedModes = [OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Turbo],
+                Mode = OperatingMode.Default,
+                Fan = FanMode.Auto,
+                CpuTemperatureC = 62,
+                GpuTemperatureC = 55,
+                CpuFanRpm = 2400,
+                GpuFanRpm = 2300
+            }
+        };
+
+        await using var session = new McpServerSession(hardware);
+        var body = await CallTool(session, McpToolSet.StatusTool, new JsonObject());
+
+        Assert.False(body.IsError);
+        Assert.Equal("balanced", body.Payload["mode"]?["value"]?.GetValue<string>());
+        Assert.True(body.Payload["mode"]?["confirmed"]?.GetValue<bool>());
+        Assert.Equal(62, body.Payload["telemetry"]?["cpuTemperatureC"]?.GetValue<double>());
+        Assert.Equal("auto", body.Payload["restorable"]?["fanMode"]?.GetValue<string>());
+        Assert.Equal("balanced", body.Payload["restorable"]?["mode"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ACapabilityTheMachineDoesNotHave_RefusesTheWrite_WithoutTouchingTheHardware()
+    {
+        var hardware = new FakeHardware
+        {
+            State = new McpState { Available = true, FanControl = false, ModeControl = true, Mode = OperatingMode.Default }
+        };
+
+        await using var session = new McpServerSession(hardware);
+        var body = await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "max" });
+
+        Assert.True(body.IsError);
+        Assert.Empty(hardware.FanWrites);
+    }
+
+    [Fact]
+    public async Task SetMode_OnASentOnlyModel_SaysSent_NotConfirmed()
+    {
+        var hardware = new FakeHardware
+        {
+            State = new McpState { Available = true, ModeControl = true, ModeIsSentOnly = true, Mode = OperatingMode.Turbo }
+        };
+
+        await using var session = new McpServerSession(hardware);
+        var body = await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "turbo" });
+
+        Assert.False(body.IsError);
+        Assert.False(body.Payload["confirmed"]?.GetValue<bool>());
+        Assert.Contains("sent", body.Payload["detail"]?.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal([OperatingMode.Turbo], hardware.ModeWrites);
+    }
+
+    [Fact]
+    public async Task SetFan_RejectsAPercentageOutsideTheRangeTheServiceAccepts()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var body = await CallTool(session, McpToolSet.SetFanTool,
+            new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 5 });
+
+        Assert.True(body.IsError);
+    }
+
+    [Fact]
+    public async Task SetFan_PassesTheFixedSpeedThrough_AndRemembersItForTheSnapshot()
+    {
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+
+        var written = await CallTool(session, McpToolSet.SetFanTool,
+            new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 55, ["gpuPercent"] = 50 });
+        Assert.False(written.IsError);
+
+        var status = await CallTool(session, McpToolSet.StatusTool, new JsonObject());
+        Assert.Equal(55, status.Payload["restorable"]?["cpuPercent"]?.GetValue<int>());
+        Assert.Equal("custom", status.Payload["fan"]?["written"]?["mode"]?.GetValue<string>());
+        Assert.Single(hardware.FanWrites);
+        Assert.Equal((FanMode.Custom, (int?)55, (int?)50), hardware.FanWrites[0]);
+    }
+
+    [Fact]
+    public async Task Restore_PutsBackTheModeAndTheFan_AndStopsTheCurve()
+    {
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject
+        {
+            ["enabled"] = true,
+            ["points"] = new JsonArray
+            {
+                new JsonObject { ["temperatureC"] = 50, ["percent"] = 40 },
+                new JsonObject { ["temperatureC"] = 90, ["percent"] = 100 }
+            }
+        });
+
+        var body = await CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject
+            {
+                ["mode"] = "balanced",
+                ["fanMode"] = "custom",
+                ["cpuPercent"] = 45
+            }
+        });
+
+        Assert.False(body.IsError);
+        Assert.True(body.Payload["curveStopped"]?.GetValue<bool>());
+        Assert.Equal([OperatingMode.Default], hardware.ModeWrites);
+
+        // The curve is stopped before the fan is put back, so the hand-back is in the sequence but not the last word:
+        // the restore ends with the fixed speed the snapshot was taken with.
+        Assert.Contains((FanMode.Auto, (int?)null, (int?)null), hardware.FanWrites);
+        Assert.Equal((FanMode.Custom, (int?)45, (int?)45), hardware.FanWrites[^1]);
+    }
+
+    [Fact]
+    public async Task Restore_RefusesAFixedSpeedOutsideTheRangeTheServiceAccepts()
+    {
+        // A snapshot is client input. Zero percent is below the service's floor and would be written as-is by a floor
+        // that only raises, which is exactly the value the curve's own limit exists to prevent.
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+
+        var body = await CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject { ["fanMode"] = "custom", ["cpuPercent"] = 0 }
+        });
+
+        Assert.True(body.IsError);
+        Assert.DoesNotContain(hardware.FanWrites, w => w.Mode == FanMode.Custom);
+    }
+
+    [Fact]
+    public async Task Restore_RefusesACustomFanWithNoPercentage_RatherThanGuessingOne()
+    {
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+
+        var body = await CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject { ["fanMode"] = "custom" }
+        });
+
+        Assert.True(body.IsError);
+        Assert.DoesNotContain(hardware.FanWrites, w => w.Mode == FanMode.Custom);
+    }
+
+    [Fact]
+    public async Task DisposingTheSession_HandsTheFansBackToTheFirmware()
+    {
+        var hardware = new FakeHardware();
+        var session = new McpServerSession(hardware, curveInterval: TimeSpan.FromMilliseconds(10));
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+
+        // The curve must actually have taken the fans over, or "hands them back" is a claim about nothing.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!hardware.FanWrites.Any(w => w.Mode == FanMode.Custom) && DateTime.UtcNow < deadline)
+            await Task.Delay(20);
+
+        Assert.Contains(hardware.FanWrites, w => w.Mode == FanMode.Custom);
+
+        await session.DisposeAsync();
+
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
+    }
+
+    [Fact]
+    public async Task ToolsBeforeTheHandshake_AreRefused()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var response = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""));
+
+        Assert.Equal(McpJsonRpc.InvalidRequest, response["error"]?["code"]?.GetValue<int>());
+        Assert.Contains("initialize", response["error"]?["message"]?.GetValue<string>() ?? "");
+    }
+
+    [Fact]
+    public async Task ARequestWithANullId_IsStillAnswered()
+    {
+        // "id": null is forbidden rather than a notification; a client that sends it is waiting for an answer.
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var response = await session.HandleLineAsync("""{"jsonrpc":"2.0","id":null,"method":"ping"}""");
+
+        Assert.NotNull(response);
+        var frame = Json(response);
+        Assert.Equal("2.0", frame["jsonrpc"]?.GetValue<string>());
+        Assert.Null(frame["error"]);
+    }
+
+    [Fact]
+    public async Task AMessageThatIsNotJsonRpc20_IsRefused()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var wrongVersion = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"1.0","id":1,"method":"ping"}"""));
+        Assert.Equal(McpJsonRpc.InvalidRequest, wrongVersion["error"]?["code"]?.GetValue<int>());
+
+        var missing = Json(response: await session.HandleLineAsync("""{"id":2,"method":"ping"}"""));
+        Assert.Equal(McpJsonRpc.InvalidRequest, missing["error"]?["code"]?.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task SetFan_StopsTheSessionsOwnCurve_SoOneOwnerWritesTheFans()
+    {
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware, curveInterval: TimeSpan.FromMinutes(5));
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+
+        var body = await CallTool(session, McpToolSet.SetFanTool,
+            new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 60 });
+
+        Assert.False(body.IsError);
+        Assert.True(body.Payload["curveStopped"]?.GetValue<bool>());
+
+        var status = await CallTool(session, McpToolSet.StatusTool, new JsonObject());
+        Assert.False(status.Payload["fan"]?["curve"]?["running"]?.GetValue<bool>());
+
+        // Stopping the curve is a hand-back, and it comes before the fixed speed it was replaced by.
+        Assert.Equal(FanMode.Custom, hardware.FanWrites[^1].Mode);
+        Assert.Contains(hardware.FanWrites, w => w.Mode == FanMode.Auto);
+    }
+
+    [Fact]
+    public async Task SetFan_WhileTheWindowIsOpen_SaysTheWindowCanOverwriteIt()
+    {
+        var hardware = new FakeHardware
+        {
+            State = new McpState
+            {
+                Available = true,
+                FanControl = true,
+                ModeControl = true,
+                WindowOwnsFans = true,
+                Mode = OperatingMode.Default,
+                Fan = FanMode.Auto
+            }
+        };
+
+        await using var session = new McpServerSession(hardware);
+        var body = await CallTool(session, McpToolSet.SetFanTool,
+            new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 60 });
+
+        // The write is allowed — the window may be idle — but the answer says who else can take the fans back.
+        Assert.False(body.IsError);
+        Assert.True(body.Payload["windowOwnsFans"]?.GetValue<bool>());
+        Assert.Contains("window", body.Payload["detail"]?.GetValue<string>() ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Restore_ChecksTheWholeSnapshot_BeforeItStopsTheCurveOrChangesTheMode()
+    {
+        // A refused restore must change nothing: the half-restored machine (curve stopped, mode moved, fan refused) is
+        // the state this ordering exists to prevent.
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware, curveInterval: TimeSpan.FromMinutes(5));
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+
+        var body = await CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject { ["mode"] = "turbo", ["fanMode"] = "custom", ["cpuPercent"] = 5 }
+        });
+
+        Assert.True(body.IsError);
+        Assert.Empty(hardware.ModeWrites);
+        Assert.Empty(hardware.FanWrites);
+
+        var status = await CallTool(session, McpToolSet.StatusTool, new JsonObject());
+        Assert.True(status.Payload["fan"]?["curve"]?["running"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task SetFanAuto_DoesNotTrustARefusedHandBack()
+    {
+        // The curve's stop is a write like any other, and it can be refused. Answering "the fans are back" then would
+        // leave a fixed speed in the firmware while the agent believes it is on automatic.
+        var hardware = new FakeHardware
+        {
+            Temperature = new McpTemperature(75, true),
+            FanResult = (mode, _, _) => mode == FanMode.Auto
+                ? McpWriteOutcome.Refused("the firmware ignored the hand-back")
+                : McpWriteOutcome.Success()
+        };
+
+        await using var session = new McpServerSession(hardware, curveInterval: TimeSpan.FromMinutes(5));
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+
+        var attempts = hardware.FanWrites.Count(w => w.Mode == FanMode.Auto);
+        var body = await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "auto" });
+
+        Assert.True(body.IsError);
+        Assert.False(body.Payload["fansHandedBack"]?.GetValue<bool>() ?? true);
+
+        // The request was tried again on its own account instead of being answered from the refused hand-back.
+        Assert.True(hardware.FanWrites.Count(w => w.Mode == FanMode.Auto) > attempts);
+    }
+
+    [Fact]
+    public async Task ACurveIsRefused_WhileTheWindowOwnsTheFans()
+    {
+        var hardware = new FakeHardware
+        {
+            State = new McpState
+            {
+                Available = true,
+                FanControl = true,
+                ModeControl = true,
+                WindowOwnsFans = true,
+                Mode = OperatingMode.Default,
+                Fan = FanMode.Auto
+            }
+        };
+
+        await using var session = new McpServerSession(hardware);
+        var body = await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+
+        Assert.True(body.IsError);
+        Assert.Empty(hardware.FanWrites);
+    }
+
+    [Fact]
+    public async Task StoppingWithACancelledToken_StillHandsTheFansBack()
+    {
+        // Ctrl+C during a restore is exactly this: a token that is already cancelled. A hand-back linked to it would be
+        // born cancelled and never reach the firmware, leaving a fixed speed behind after the app has closed.
+        var hardware = new FakeHardware { Temperature = new McpTemperature(70, true) };
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon);
+
+        await runner.StepOnceAsync();
+        Assert.Equal(FanMode.Custom, hardware.FanWrites[^1].Mode);
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        await runner.StopAsync(cancelled.Token);
+
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task TheCurve_WritesOnlyWhenTheTargetChanges_AndFollowsTheCurveShape()
+    {
+        var hardware = new FakeHardware { Temperature = new McpTemperature(50, true) };
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(new[]
+        {
+            new FanCurvePoint(40, 30),
+            new FanCurvePoint(90, 100)
+        }), TimeSpan.FromMilliseconds(10), () => Noon);
+
+        Assert.True(await runner.StepOnceAsync());
+        Assert.Equal(FanMode.Custom, hardware.FanWrites[^1].Mode);
+        int first = hardware.FanWrites[^1].CpuPercent!.Value;
+
+        // Same temperature, same target: the evaluator proposes nothing, so nothing is written.
+        int writes = hardware.FanWrites.Count;
+        Assert.False(await runner.StepOnceAsync());
+        Assert.Equal(writes, hardware.FanWrites.Count);
+
+        // Rising is immediate, and the curve's safety floor applies above 90 C whatever the shape says.
+        hardware.Temperature = new McpTemperature(96, true);
+        Assert.True(await runner.StepOnceAsync());
+        Assert.Equal(100, hardware.FanWrites[^1].CpuPercent);
+        Assert.True(first < 100);
+
+        await runner.StopAsync();
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task TheCurve_HandsTheFansBackOnce_WhenTheDieReadingIsLost()
+    {
+        var hardware = new FakeHardware { Temperature = McpTemperature.Missing };
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon);
+
+        Assert.False(await runner.StepOnceAsync());
+        Assert.False(await runner.StepOnceAsync());
+
+        // One hand-back, not one per tick: nothing else would ever change the fans, so repeating it would be noise.
+        Assert.Single(hardware.FanWrites);
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[0].Mode);
+
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task TheCurve_StopsAfterRepeatedRefusals_AndLeavesTheFansToTheFirmware()
+    {
+        var hardware = new FakeHardware
+        {
+            Temperature = new McpTemperature(70, true),
+            FanResult = (_, _, _) => McpWriteOutcome.Refused("the firmware ignored the write")
+        };
+
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon);
+        runner.Start();
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (runner.IsRunning && DateTime.UtcNow < deadline) await Task.Delay(20);
+
+        Assert.False(runner.IsRunning);
+        Assert.Contains("refused", runner.LastError ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
+        runner.Dispose();
+    }
+
+    [Fact]
+    public void TheNetworkListener_IsOffByDefault_AndTheFlagsAreKnown()
+    {
+        Assert.False(new AppSettings().McpNetworkEnabled);
+
+        // A flag nothing reads opens the window when a command was meant, so the new spellings are in both lists.
+        Assert.Contains("--mcp", CliTaskRunner.KnownFlags);
+        Assert.Contains("--mcp-listen", CliTaskRunner.KnownFlags);
+        Assert.Contains("--mcp-port", CliTaskRunner.KnownFlags);
+        Assert.True(SingleInstanceGuard.IsNonWindowCommandLine("\"NitroLite.Desktop.exe\" --mcp"));
+        Assert.True(SingleInstanceGuard.IsNonWindowCommandLine("\"NitroLite.Desktop.exe\" --mcp-listen --mcp-port 9000"));
+    }
+
+    [Fact]
+    public void TheListener_OnlyAcceptsAnInitializeCarryingTheToken()
+    {
+        const string token = "the-real-token";
+
+        Assert.True(McpHost.Authorizes(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"auth":{"token":"the-real-token"}}}""", token));
+
+        Assert.False(McpHost.Authorizes(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"auth":{"token":"wrong"}}}""", token));
+
+        // Anything before the handshake, and a handshake with no token at all, are both refused.
+        Assert.False(McpHost.Authorizes(
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"auth":{"token":"the-real-token"}}}""", token));
+        Assert.False(McpHost.Authorizes(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""", token));
+        Assert.False(McpHost.Authorizes("not json", token));
+        Assert.False(McpHost.Authorizes(string.Empty, token));
+    }
+
+    private static async Task<(bool IsError, JsonObject Payload)> CallTool(
+        McpServerSession session, string tool, JsonObject arguments)
+    {
+        // Every tool call comes after a handshake, because the server refuses to act on the machine before one.
+        await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""");
+
+        var request = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = 1,
+            ["method"] = "tools/call",
+            ["params"] = new JsonObject
+            {
+                ["name"] = tool,
+                ["arguments"] = arguments
+            }
+        };
+
+        var frame = Json(response: await session.HandleLineAsync(request.ToJsonString()));
+        Assert.Null(frame["error"]);
+
+        var result = frame["result"]!.AsObject();
+        bool isError = result["isError"]?.GetValue<bool>() ?? false;
+        var text = result["content"]!.AsArray()[0]!["text"]!.GetValue<string>();
+
+        // A refusal is a sentence, not a document: the tool answers with text when it has nothing structured to say.
+        JsonObject? payload = null;
+        try
+        {
+            payload = JsonNode.Parse(text) as JsonObject;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Left null on purpose; the caller asserts on the sentence through the "text" entry.
+        }
+
+        return (isError, payload ?? new JsonObject { ["text"] = text });
+    }
+
+    private static JsonObject Json(string? response)
+    {
+        Assert.False(string.IsNullOrWhiteSpace(response), "the server answered nothing");
+        return JsonNode.Parse(response!)!.AsObject();
+    }
+
+    private sealed class FakeHardware : IMcpHardware
+    {
+        public McpState State { get; set; } = new()
+        {
+            Backend = "fake",
+            Available = true,
+            FanControl = true,
+            ModeControl = true,
+            SupportedModes = [OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Turbo],
+            Mode = OperatingMode.Default,
+            Fan = FanMode.Auto,
+            CpuTemperatureC = 60
+        };
+
+        public McpTemperature Temperature { get; set; } = new(60, true);
+
+        public List<OperatingMode> ModeWrites { get; } = new();
+
+        public List<(FanMode Mode, int? CpuPercent, int? GpuPercent)> FanWrites { get; } = new();
+
+        public Func<OperatingMode, McpWriteOutcome>? ModeResult { get; set; }
+
+        public Func<FanMode, int?, int?, McpWriteOutcome>? FanResult { get; set; }
+
+        public Task<McpState> ReadStateAsync(CancellationToken cancellationToken) => Task.FromResult(State);
+
+        public Task<McpWriteOutcome> SetModeAsync(OperatingMode mode, CancellationToken cancellationToken)
+        {
+            ModeWrites.Add(mode);
+            return Task.FromResult(ModeResult?.Invoke(mode) ?? McpWriteOutcome.Success(!State.ModeIsSentOnly));
+        }
+
+        public Task<McpWriteOutcome> SetFanAsync(FanMode mode, int? cpuPercent, int? gpuPercent,
+            CancellationToken cancellationToken)
+        {
+            FanWrites.Add((mode, cpuPercent, gpuPercent));
+            return Task.FromResult(FanResult?.Invoke(mode, cpuPercent, gpuPercent) ?? McpWriteOutcome.Success());
+        }
+
+        public Task<McpTemperature> ReadCpuTemperatureAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Temperature);
+    }
+}

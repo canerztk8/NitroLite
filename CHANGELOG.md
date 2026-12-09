@@ -10,6 +10,16 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+### Added
+
+- **An MCP server for agents** (issue #20): `--mcp` serves NitroLite over standard input, so an agent on this machine
+  can read the power mode, the fan mode and what the model actually controls, then set a mode, a fixed fan speed or a
+  fan curve for the length of a build and restore what was there. Every write takes the same path as the app's own
+  controls — the manual thermal floor, the profile's unsupported-method gate and the keyboard-controller mode route —
+  and a session's fixed speed or curve is handed back to the firmware when it ends, including when it dies. The loopback
+  listener is opt-in (*Settings → Allow MCP access over the network*, off by default), binds `127.0.0.1` only, serves
+  one client at a time, and refuses a handshake that does not carry the token from `mcp-token.txt`.
+
 ### Security
 
 - **The elevated repair scripts take their roots from Windows, not from the environment** (audit SEC-29, SEC-33). The

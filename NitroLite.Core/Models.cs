@@ -736,6 +736,23 @@ public class AppSettings
     public bool UseDirectWmiBackend { get; set; } = true;
 
     /// <summary>
+    /// Whether an agent may reach NitroLite's MCP server over a socket instead of the standard-input server the client
+    /// spawns itself.
+    /// <para>
+    /// Off by default, and the only thing that can turn the listener on: the command line cannot grant it, or a client
+    /// could start the listener itself and this setting would mean nothing. The listener binds <c>127.0.0.1</c> and
+    /// demands a token whatever the file says, because a laptop that answers fan commands from the network is a laptop
+    /// anyone on that network can cook.
+    /// </para>
+    /// <para>
+    /// The standard-input server is not covered by this setting. There the permission is the spawn: the process exists
+    /// because this user, on this machine, started it.
+    /// </para>
+    /// </summary>
+    [JsonPropertyName("mcp_network_enabled")]
+    public bool McpNetworkEnabled { get; set; } = false;
+
+    /// <summary>
     /// True once the window has offered the Task Scheduler entry after a four-zone colour write. The offer is made
     /// at the moment the user has just seen the feature work, and only once: a prompt that returns every session is
     /// the thing the setting exists to remove.

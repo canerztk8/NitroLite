@@ -98,6 +98,37 @@ hardware report attached (no serial numbers or personal data), which is what mak
 
 → **[Compatibility details](https://github.com/canerztk8/NitroLite/wiki/Compatibility)**
 
+## Agent control (MCP)
+
+An agent running on this machine can set the power mode and the fans before a long build and put them back afterwards,
+over the [Model Context Protocol](https://modelcontextprotocol.io). The server is NitroLite itself, started by the
+client with `--mcp` and spoken to on standard input and output: the only client that can reach it is the process that
+started it, so there is no port to open and nothing to configure.
+
+```json
+{
+  "mcpServers": {
+    "nitrolite": {
+      "command": "C:\Program Files\NitroLite\NitroLite.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+The tools are `nitrolite_capabilities`, `nitrolite_status`, `nitrolite_set_mode`, `nitrolite_set_fan`,
+`nitrolite_set_fan_curve` and `nitrolite_restore`. Every write goes through the same paths as the app's own controls: the
+thermal floor (60 % at 85 °C, 80 % at 90 °C, 100 % at 95 °C), the model profile's list of methods the firmware ignores,
+and the keyboard-controller mode route on the models that need it. A fixed speed or a curve an agent asked for is handed
+back to the firmware when the session ends — including a session that dies, which is the same promise the window makes.
+
+**Over the network, off by default.** *Settings → Allow MCP access over the network* is the only thing that lets the
+listener start; a flag on the command line cannot grant it. With the switch on, `--mcp-listen` binds `127.0.0.1` (never a
+LAN address), serves one client at a time, and refuses anything that does not open with an `initialize` carrying the token
+from `mcp-token.txt` in the data folder — `mcp-endpoint.json` next to it says the port and the token file. Reaching it
+from another machine is a tunnel you set up yourself: that is the risk you take when you turn the switch on, and
+NitroLite will not take it for you.
+
 ## Is it safe?
 
 - **No kernel driver** and no low-level register writes: it uses the same Acer service NitroSense uses, or the

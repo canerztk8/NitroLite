@@ -922,5 +922,9 @@
   "Onarım öncesi ayarlar geri yüklendi.": "Die Einstellungen von vor der Reparatur wurden wiederhergestellt.",
   "predator_v4 kapatıldı. Etkili olması için bilgisayarı yeniden başlatın.": "predator_v4 ist ausgeschaltet. Starten Sie den Computer neu, damit es wirksam wird.",
   "predator_v4 kapatıldı ve hemen uygulandı; yeniden başlatma gerekmez.": "predator_v4 ist ausgeschaltet und sofort wirksam; kein Neustart nötig.",
-  "Bu işlem en fazla {0} kez yönetici izni (UAC) isteyebilir.": "Dieser Vorgang kann bis zu {0}-mal nach Administratorrechten (UAC) fragen."
+  "Bu işlem en fazla {0} kez yönetici izni (UAC) isteyebilir.": "Dieser Vorgang kann bis zu {0}-mal nach Administratorrechten (UAC) fragen.",
+  "Ağdan MCP erişimine izin ver": "MCP-Zugriff über das Netzwerk erlauben",
+  "Kapalıyken bir ajan sunucuyu kendisi başlatır ve yalnızca kendi süreciyle konuşur. Açıkken dinleyici 127.0.0.1'e bağlanır ve token ister; dışarıdan erişim için kendi tünelinizi kurmanız gerekir.": "Aus: Ein Agent startet den Server selbst, und nur sein eigener Prozess kann mit ihm sprechen. An: Der Listener bindet an 127.0.0.1 und verlangt ein Token; der Zugriff von einem anderen Rechner braucht einen Tunnel, den Sie einrichten.",
+  "Ağdan MCP erişimi açık; dinleyici bir sonraki başlatmada bağlanır.": "MCP-Netzwerkzugriff ist an; der Listener bindet beim nächsten Start.",
+  "Ağdan MCP erişimi kapalı.": "MCP-Netzwerkzugriff ist aus."
 }

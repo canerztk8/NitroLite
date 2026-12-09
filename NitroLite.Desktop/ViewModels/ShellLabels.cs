@@ -1,4 +1,4 @@
-using NitroLite.Core;
+﻿using NitroLite.Core;
 
 namespace NitroLite.Desktop.ViewModels;
 
@@ -895,6 +895,14 @@ public sealed class ShellLabels
     public string UseDirectWmiBackendHint =>
         Loc.T("Kapatıldığında tüm okuma ve yazmalar Acer servis soketine döner. Yeniden başlatma gerekmez.");
     public string DirectWmiBackendOn => Loc.T("Doğrudan WMI arka ucu etkin.");
+
+    /// <summary>The settings row that lets an agent reach the MCP server over a socket instead of spawning it.</summary>
+    public string McpNetworkEnabled => Loc.T("Ağdan MCP erişimine izin ver");
+
+    public string McpNetworkEnabledHint => Loc.T("Kapalıyken bir ajan sunucuyu kendisi başlatır ve yalnızca kendi süreciyle konuşur. Açıkken dinleyici 127.0.0.1'e bağlanır ve token ister; dışarıdan erişim için kendi tünelinizi kurmanız gerekir.");
+
+    public string McpNetworkOn => Loc.T("Ağdan MCP erişimi açık; dinleyici bir sonraki başlatmada bağlanır.");
+    public string McpNetworkOff => Loc.T("Ağdan MCP erişimi kapalı.");
     public string DirectWmiBackendOff => Loc.T("Doğrudan WMI arka ucu kapalı; Acer servisi kullanılıyor.");
 
     // The bottom card: language and theme, where the WPF page kept them.
