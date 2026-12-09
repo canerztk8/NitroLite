@@ -801,6 +801,26 @@ public class FanSafetyTests
     }
 
     [Fact]
+    public async Task ACleanExitHandsTheFansBackWhileTheNoteIsSet_ThoughTheCardSaysAuto()
+    {
+        // The card says Auto and no curve is armed, but the note says a fixed speed of NitroLite's may still be on the
+        // fans: a write a loop step landed after the mode moved on, or one a service made that the card never showed.
+        // The note is the only evidence, so it alone is enough to hand the fans back.
+        string settingsPath = TempSettingsFolder();
+        var marker = new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath));
+        var hardware = new StubHardware();
+        using var vm = await ReadyAsync(hardware, settingsPath: settingsPath, fanSpeedMarker: marker);
+        Assert.Equal(FanMode.Auto, vm.SelectedFanMode?.Mode);
+        hardware.FanWrites.Clear();
+        marker.Set();
+
+        await vm.CleanExitAsync();
+
+        Assert.Contains(hardware.FanWrites, w => w.Mode == FanMode.Auto);
+        Assert.False(marker.IsSet);
+    }
+
+    [Fact]
     public async Task ANoteFromARunThatDiedHandsTheFansBackBeforeTheCardIsRead()
     {
         // The fans were left at the curve's speed by a run that was killed. Whatever the machine reports, the

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
@@ -607,6 +609,140 @@ public class GameProfileAppliedSettingsTests
         Assert.Null(kept.SavedDcBoost);
     }
 
+    [Fact]
+    public async Task ABoostPickedWhileTheRecoveryWritesIsTheLastOneOnTheMachineAndOnTheCard()
+    {
+        // The start-up recovery writes the record's old boost under the write gate. A boost picked in the tray while
+        // that write was in flight landed first, and the record's value then went over it.
+        var landing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var boost = new FakeBoost
+        {
+            Ac = CpuBoostMode.Enabled,
+            Dc = CpuBoostMode.Enabled,
+            FirstWriteWaitsFor = landing.Task
+        };
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState
+            {
+                IsActive = true,
+                SavedMode = OperatingMode.Default,
+                SavedAcBoost = CpuBoostMode.Aggressive,
+                SavedDcBoost = CpuBoostMode.Aggressive
+            }
+        };
+
+        using var vm = new MainViewModel(settings, new GameHardware(), null, TempSettingsPath(), cpuBoost: boost);
+        var ready = vm.InitializeAsync();
+        await WaitUntilAsync(() => boost.WritesSnapshot().Count == 1);
+
+        var picked = vm.ApplyCpuBoostFromTrayAsync(CpuBoostMode.Disabled);
+        landing.SetResult();
+        await ready;
+        await picked;
+
+        Assert.Equal(CpuBoostMode.Disabled, boost.Ac);
+        Assert.Equal(CpuBoostMode.Disabled, boost.Dc);
+        Assert.Equal(CpuBoostMode.Disabled, vm.SelectedCpuBoost?.Mode);
+    }
+
+    [Fact]
+    public async Task ABoostWriteIsShownOnTheThreadThatAskedForIt()
+    {
+        // The write is awaited off the caller's thread, so that the gate is released without that thread (see the
+        // hand-back test below). What it shows is still the caller's: the window refuses a status line or a pill raised
+        // from a pool thread ("call from invalid thread").
+        var landing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var boost = new FakeBoost
+        {
+            Ac = CpuBoostMode.Enabled,
+            Dc = CpuBoostMode.Enabled,
+            FirstWriteWaitsFor = landing.Task
+        };
+        using var vm = new MainViewModel(new AppSettings(), new GameHardware(), null, TempSettingsPath(), cpuBoost: boost);
+        await vm.InitializeAsync();
+
+        var window = new WindowThread();
+        int statusChanges = 0;
+        bool raisedOnTheWindowThread = true;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(MainViewModel.Status)) return;
+            statusChanges++;
+            if (!ReferenceEquals(SynchronizationContext.Current, window)) raisedOnTheWindowThread = false;
+        };
+
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(window);
+        try
+        {
+            vm.SelectedCpuBoost = vm.CpuBoostChoices.First(c => c.Mode == CpuBoostMode.Disabled);
+            landing.SetResult();
+
+            window.RunUntil(() => statusChanges > 0);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        Assert.True(statusChanges > 0);
+        Assert.Equal(CpuBoostMode.Disabled, boost.Ac);
+        Assert.True(raisedOnTheWindowThread, "the write reported itself off the thread that asked for it");
+    }
+
+    [Fact]
+    public async Task ACrashHandBackIsNotHeldUpByABoostWriteInFlight()
+    {
+        // The crash paths hand the fans back on a pool thread and block the thread that asked for the write while they
+        // wait on the gate (RestoreFansToAutoBlocking). A boost write in flight must therefore not be holding the gate
+        // with its release queued on that thread: the hand-back would time out and the machine would keep a fixed speed.
+        using var notes = new NoteFolder();
+        var marker = new FixedFanSpeedMarker(notes.NotePath);
+        var landing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var boost = new FakeBoost
+        {
+            Ac = CpuBoostMode.Enabled,
+            Dc = CpuBoostMode.Enabled,
+            FirstWriteWaitsFor = landing.Task
+        };
+        var hardware = new GameHardware();
+        using var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(),
+            cpuBoost: boost, fanSpeedMarker: marker);
+        await vm.InitializeAsync();
+
+        // The card says Auto and no curve is armed; the note says a fixed speed of ours may still be on the fans.
+        marker.Set();
+        int writesBefore = hardware.FanWritesSnapshot().Count;
+
+        var window = new WindowThread();
+        int statusChanges = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.Status)) statusChanges++;
+        };
+
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(window);
+        try
+        {
+            vm.SelectedCpuBoost = vm.CpuBoostChoices.First(c => c.Mode == CpuBoostMode.Disabled);
+            landing.SetResult();
+
+            // The caller's thread stays busy, as the crash path leaves it, while the hand-back waits on the gate.
+            Assert.True(vm.RestoreFansToAutoBlocking(TimeSpan.FromSeconds(5)), "the crash hand-back did not finish");
+
+            Assert.Contains(hardware.FanWritesSnapshot().Skip(writesBefore), w => w.Mode == FanMode.Auto);
+            Assert.False(marker.IsSet);
+
+            window.RunUntil(() => statusChanges > 0);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
     // ---------------------------------------------------------------- review round 1: OEM boost values in the record
 
     [Theory]
@@ -770,6 +906,207 @@ public class GameProfileAppliedSettingsTests
         Assert.False(File.Exists(path));
     }
 
+    // ---------------------------------------------------------------- review round 2: the fixed-speed note (HW-28)
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AGamesCustomFanRuleLeavesTheFixedSpeedNote(bool curve)
+    {
+        // The service writes the fan mode itself, outside the view model's write gate, so it keeps the note itself. A
+        // fixed speed with no curve leaves the loop nothing to write (the speed it would ask for is already set), and
+        // a loop that writes nothing never asked for the note: the fans stayed fixed with no note on disk, and a run
+        // that was killed wrote no Auto at the next start.
+        var (service, scanner, _, _, settings) = Rig(CpuBoostMode.Disabled);
+        settings.GameProfiles[0].TargetFanMode = curve ? FanMode.Auto : FanMode.Custom;
+        settings.GameProfiles[0].TargetFanCurveEnabled = curve;
+        using var note = new NoteFolder();
+        service.FanSpeedMarker = new FixedFanSpeedMarker(note.NotePath);
+
+        scanner.Processes.Add(Running());
+        await service.PollAsync();
+
+        Assert.True(note.IsOnDisk, "the note was not written before the game's Custom fan write");
+    }
+
+    [Fact]
+    public async Task AGamesAutoFanRuleRemovesTheFixedSpeedNote()
+    {
+        var (service, scanner, _, _, _) = Rig(CpuBoostMode.Disabled);
+        using var note = new NoteFolder();
+        service.FanSpeedMarker = new FixedFanSpeedMarker(note.NotePath);
+        service.FanSpeedMarker.Set();
+
+        scanner.Processes.Add(Running());
+        await service.PollAsync();
+
+        Assert.False(note.IsOnDisk);
+    }
+
+    [Fact]
+    public async Task ARefusedFanWriteLeavesTheFixedSpeedNote()
+    {
+        var (service, scanner, hardware, _, _) = Rig(CpuBoostMode.Disabled);
+        hardware.AcceptsFanWrites = false;
+        using var note = new NoteFolder();
+        service.FanSpeedMarker = new FixedFanSpeedMarker(note.NotePath);
+        service.FanSpeedMarker.Set();
+
+        scanner.Processes.Add(Running());
+        await service.PollAsync();
+
+        Assert.Contains((FanMode.Auto, -1, -1), hardware.FanWritesSnapshot());
+        Assert.True(note.IsOnDisk, "the fans may still be at the last fixed speed that did land");
+    }
+
+    [Fact]
+    public async Task TheEndOfTheGamePutsTheNoteBackWhenTheFansReturnToACustomSpeed()
+    {
+        var (service, scanner, hardware, _, _) = Rig(CpuBoostMode.Disabled);
+        hardware.CurrentFan = FanMode.Custom;
+        using var note = new NoteFolder();
+        service.FanSpeedMarker = new FixedFanSpeedMarker(note.NotePath);
+
+        scanner.Processes.Add(Running());
+        await service.PollAsync();
+        Assert.False(note.IsOnDisk);
+
+        scanner.Processes.Clear();
+        await service.PollAsync();
+
+        Assert.Equal(FanMode.Custom, hardware.FanWritesSnapshot()[^1].Mode);
+        Assert.True(note.IsOnDisk, "the pre-game Custom speed is NitroLite's again once the game has put it back");
+    }
+
+    [Fact]
+    public async Task SchoolModePutsTheNoteBackWithTheCustomSpeedItRestores()
+    {
+        var hardware = new GameHardware();
+        var settings = new AppSettings();
+        var backupPath = TempSettingsPath();
+        try
+        {
+            var school = new SchoolModeService(hardware, new FakeBoost(), new NoDisplay(), new FixedBrightness(),
+                settings, new NoPowerScheme())
+            {
+                BackupPath = backupPath,
+                GetCurrentFanMode = () => FanMode.Custom
+            };
+            using var note = new NoteFolder();
+            school.FanSpeedMarker = new FixedFanSpeedMarker(note.NotePath);
+            school.FanSpeedMarker.Set();
+
+            await school.EnableAsync();
+
+            Assert.Contains((FanMode.Auto, -1, -1), hardware.FanWritesSnapshot());
+            Assert.False(note.IsOnDisk);
+
+            await school.DisableAsync();
+
+            Assert.Equal(FanMode.Custom, hardware.FanWritesSnapshot()[^1].Mode);
+            Assert.True(note.IsOnDisk, "the user's Custom speed is NitroLite's again once school mode is off");
+        }
+        finally
+        {
+            File.Delete(backupPath);
+        }
+    }
+
+    [Fact]
+    public async Task TheViewModelGivesTheGameServiceItsFixedSpeedNote()
+    {
+        var (service, scanner, hardware, boost, settings) = Rig(CpuBoostMode.Disabled);
+        settings.GameProfiles[0].TargetFanMode = FanMode.Custom;
+        settings.GameProfiles[0].TargetFanCurveEnabled = false;
+        using var note = new NoteFolder();
+        using var vm = new MainViewModel(settings, hardware, null, TempSettingsPath(), gameProfiles: service,
+            cpuBoost: boost, fanSpeedMarker: new FixedFanSpeedMarker(note.NotePath));
+        await vm.InitializeAsync();
+
+        scanner.Processes.Add(Running());
+        await vm.PollGameAsync();
+
+        Assert.Equal(FanMode.Custom, vm.SelectedFanMode?.Mode);
+        Assert.True(note.IsOnDisk);
+    }
+
+    [Fact]
+    public async Task TheViewModelGivesTheSchoolModeItsFixedSpeedNote()
+    {
+        var (service, _, hardware, boost, settings) = Rig(CpuBoostMode.Disabled);
+        var backupPath = TempSettingsPath();
+        try
+        {
+            var school = new SchoolModeService(hardware, boost, new NoDisplay(), new FixedBrightness(), settings,
+                new NoPowerScheme())
+            {
+                BackupPath = backupPath,
+                GetCurrentFanMode = () => FanMode.Custom
+            };
+            using var note = new NoteFolder();
+            using var vm = new MainViewModel(settings, hardware, null, TempSettingsPath(), gameProfiles: service,
+                schoolMode: school, cpuBoost: boost, fanSpeedMarker: new FixedFanSpeedMarker(note.NotePath));
+            await vm.InitializeAsync();
+
+            vm.SchoolModeOn = true;
+            await WaitUntilAsync(() => settings.SchoolModeEnabled);
+            vm.SchoolModeOn = false;
+            await WaitUntilAsync(() => hardware.FanWritesSnapshot().Exists(w => w.Mode == FanMode.Custom));
+
+            Assert.True(note.IsOnDisk);
+        }
+        finally
+        {
+            File.Delete(backupPath);
+        }
+    }
+
+    /// <summary>
+    /// A folder of its own for the fixed-speed note, which has one fixed file name. <see cref="IsOnDisk"/> reads it
+    /// the way the next start does: a new marker at the same path.
+    /// </summary>
+    private sealed class NoteFolder : IDisposable
+    {
+        private readonly string _folder =
+            Path.Combine(Path.GetTempPath(), "nitrolite-gpas-" + Guid.NewGuid().ToString("N"));
+
+        public string NotePath => Path.Combine(_folder, FixedFanSpeedMarker.FileName);
+
+        public bool IsOnDisk => new FixedFanSpeedMarker(NotePath).IsSet;
+
+        public NoteFolder() => Directory.CreateDirectory(_folder);
+
+        public void Dispose()
+        {
+            if (Directory.Exists(_folder)) Directory.Delete(_folder, true);
+        }
+    }
+
+    /// <summary>
+    /// A stand-in for the window's thread: work posted to it waits here until the test runs it, so a test can tell
+    /// whether something was raised on the thread that asked for a write or on a pool thread.
+    /// </summary>
+    private sealed class WindowThread : SynchronizationContext
+    {
+        private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _queue = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Enqueue((d, state));
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+
+        /// <summary>Runs what was posted, on the calling thread, until <paramref name="done"/> holds.</summary>
+        public void RunUntil(Func<bool> done, int timeoutMs = 5000)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (!done())
+            {
+                if (_queue.TryDequeue(out var item)) item.Callback(item.State);
+                else if (DateTime.UtcNow > deadline) throw new TimeoutException("the window's thread was never given its work");
+                else Thread.Sleep(2);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static GameProfile Profile(AppSettings settings, string exe) =>
@@ -915,26 +1252,42 @@ public class GameProfileAppliedSettingsTests
 
         public List<bool> ProbeAtWrites { get; } = new();
 
-        public Task<bool> SetBoostModeAsync(CpuBoostMode mode, bool targetAc = true, bool targetDc = true)
+        /// <summary>
+        /// When set, the first write waits for this task before it lands; the write itself is still recorded. The answer
+        /// comes back on the thread that completed the task, never on the caller's: the hardware answers on its own.
+        /// </summary>
+        public Task? FirstWriteWaitsFor { get; set; }
+
+        private int _writesStarted;
+
+        public async Task<bool> SetBoostModeAsync(CpuBoostMode mode, bool targetAc = true, bool targetDc = true)
         {
             lock (_lock)
             {
                 _writes.Add((mode, targetAc, targetDc));
                 if (WriteProbe != null) ProbeAtWrites.Add(WriteProbe());
             }
-            if (!WriteResult) return Task.FromResult(false);
 
-            if (SingleSwitch)
+            // The wait is outside the lock: a write in flight must not keep a later one from landing first, which is
+            // the race the view model's write gate exists to rule out.
+            if (Interlocked.Increment(ref _writesStarted) == 1 && FirstWriteWaitsFor != null)
+                await FirstWriteWaitsFor.ConfigureAwait(false);
+            if (!WriteResult) return false;
+
+            lock (_lock)
             {
-                Ac = mode;
-            }
-            else
-            {
-                if (targetAc) Ac = mode;
-                if (targetDc) Dc = mode;
+                if (SingleSwitch)
+                {
+                    Ac = mode;
+                }
+                else
+                {
+                    if (targetAc) Ac = mode;
+                    if (targetDc) Dc = mode;
+                }
             }
 
-            return Task.FromResult(true);
+            return true;
         }
     }
 
@@ -960,6 +1313,12 @@ public class GameProfileAppliedSettingsTests
         public bool ModeWriteResult { get; set; } = true;
 
         public OperatingMode CurrentMode { get; set; } = OperatingMode.Default;
+
+        /// <summary>False is a firmware that refuses every fan write.</summary>
+        public bool AcceptsFanWrites { get; set; } = true;
+
+        /// <summary>What the fan card reports; the pre-game snapshot and the school-mode record read it.</summary>
+        public FanMode? CurrentFan { get; set; } = FanMode.Auto;
 
         public List<OperatingMode> ModeWritesSnapshot()
         {
@@ -1014,12 +1373,12 @@ public class GameProfileAppliedSettingsTests
 
         public Task<int?> GetGpuModeCapabilityAsync() => Task.FromResult<int?>(null);
 
-        public Task<FanMode?> GetFanModeAsync() => Task.FromResult<FanMode?>(FanMode.Auto);
+        public Task<FanMode?> GetFanModeAsync() => Task.FromResult(CurrentFan);
 
         public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
         {
             lock (_lock) _fanWrites.Add((mode, cpuPercent, gpuPercent));
-            return Task.FromResult(true);
+            return Task.FromResult(AcceptsFanWrites);
         }
 
         public Task<LightingConfig?> GetLightingConfigAsync() => Task.FromResult<LightingConfig?>(null);

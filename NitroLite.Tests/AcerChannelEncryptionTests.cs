@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Wmi;
+using NitroLite.Desktop.ViewModels;
 using NitroLite.Windows;
 using NitroLite.Windows.Core;
 using NitroLite.Windows.Core.Hardware;
@@ -155,20 +156,60 @@ public class AcerChannelEncryptionTests
     }
 
     [Fact]
-    public void Rescan_IsWiredFromTheSettingsCommandToBothCaches()
+    public async Task Rescan_FromTheSettingsCommand_ClearsBothCaches_SavesThat_AndReadsTheCapabilitiesAgain()
     {
-        var root = FindRoot();
-        var appHost = File.ReadAllText(Path.Combine(root, "NitroLite.Desktop", "AppHost.cs"));
-        var viewModel = File.ReadAllText(Path.Combine(root, "NitroLite.Desktop", "ViewModels", "MainViewModel.cs"));
+        var settings = new AppSettings { HardwareCapabilityCache = new HardwareCapabilityCache { Key = "A|1" } };
+        settings.CapabilitySessionFailures[ReadBackPolicy.FanSpeed] = 2;
+        string settingsPath = Path.Combine(Path.GetTempPath(), "nitrolite-rescan-" + Guid.NewGuid().ToString("N") + ".json");
+        var readBack = new ReadBackPolicy(settings, _ => Task.CompletedTask);
 
-        // AppHost hands the snapshot a callback that clears both caches and starts a fresh probe...
+        // The callback the host hands the snapshot (see the link test below): it drops the saved capability cache.
+        var snapshot = new WindowsPlatformSnapshot(new DeviceIdentity(), () => null, () => "none", readBack,
+            onRescan: () => CapabilityRescan.Reset(settings, null));
+        var hardware = new Phase3Fakes.StubHardware();
+        try
+        {
+            using var vm = new MainViewModel(settings, hardware, null, settingsPath, rescan: snapshot);
+            await vm.InitializeAsync();
+            Assert.True(vm.FanControlAvailable);
+
+            // A saved file that still carries the stale answer, as a machine has after a launch that found the cache.
+            settings.HardwareCapabilityCache = new HardwareCapabilityCache { Key = "A|1" };
+            vm.FanProtectionOn = !vm.FanProtectionOn;
+            Assert.Equal("A|1", SavedCacheKey());
+            hardware.Capabilities = new HardwareCapabilities { Backend = "Test", FanControl = false };
+
+            await vm.RescanCommand.ExecuteAsync(null);
+
+            // Both caches are clear, and the file on disk says so: a restart must not bring the stale answer back.
+            Assert.Empty(settings.CapabilitySessionFailures);
+            Assert.Null(settings.HardwareCapabilityCache);
+            Assert.Null(SavedCacheKey());
+
+            // The capabilities were read again once the caches were clear.
+            Assert.False(vm.FanControlAvailable);
+        }
+        finally
+        {
+            File.Delete(settingsPath);
+        }
+
+        string? SavedCacheKey() => System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(settingsPath))
+            ?["hardware_capability_cache"]?["Key"]?.GetValue<string>();
+    }
+
+    [Fact]
+    public void Rescan_TheHostHandsTheSnapshotTheCacheResetAndAFreshProbe()
+    {
+        // A link test: the host builds the real agent client and the WMI worker, so it cannot be built in a test.
+        // Pinned here is only that the snapshot it builds is given the reset and a new probe; the command's own side
+        // of the rescan is the behaviour test above.
+        var appHost = File.ReadAllText(Path.Combine(FindRoot(), "NitroLite.Desktop", "AppHost.cs"));
+
+        // Without the fresh probe the WMI/registry snapshot of the session would survive the rescan.
         Assert.Matches(new Regex(@"new WindowsPlatformSnapshot\([^;]*onRescan:"), appHost);
         Assert.Contains("CapabilityRescan.Reset(settings, agent)", appHost);
-        // Without the fresh probe the WMI/registry snapshot of the session would survive the rescan.
         Assert.Contains("probeTask = StartProbe()", appHost);
-        // ...and the settings command runs the reset and then saves the (now empty) cache atomically.
-        Assert.Matches(new Regex(@"RescanAsync\(\)[\s\S]*?ResetReadBackCounters[\s\S]*?SaveSettings\(\)[\s\S]*?RefreshCapabilitiesAsync"),
-            viewModel);
     }
 
     private static string FindRoot()

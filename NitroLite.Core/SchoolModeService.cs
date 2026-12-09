@@ -279,6 +279,13 @@ public sealed class SchoolModeService : IDisposable
     /// </summary>
     public Func<bool>? FanWritesAllowed { get; set; }
 
+    /// <summary>
+    /// Kept while school mode writes the fan mode: the note is written before a fixed speed goes out (the user's own
+    /// Custom speed it puts back when switched off) and removed once the firmware has confirmed Auto. Null when the
+    /// caller did not wire one.
+    /// </summary>
+    public FixedFanSpeedMarker? FanSpeedMarker { get; set; }
+
     public bool IsEnabled => _settings.SchoolModeEnabled;
 
     /// <summary>Applies school mode, recording what it replaces first. Already on: re-applies without re-recording.</summary>
@@ -557,7 +564,7 @@ public sealed class SchoolModeService : IDisposable
         if (!backup.FanRestored)
         {
             if (FanWritesAllowed?.Invoke() == false) backup.FanRestored = true; // the firmware owns the fans on this model
-            else if (await _hardware.SetFanModeAsync(backup.Fan))
+            else if (await WriteFanModeAsync(backup.Fan))
             {
                 outcome.Applied.Add(Loc.T("Fan"));
                 backup.FanRestored = true;
@@ -613,6 +620,16 @@ public sealed class SchoolModeService : IDisposable
         }
 
         return outcome;
+    }
+
+    /// <summary>
+    /// The service's one way to write a fan mode: through <see cref="FanSpeedMarker"/>, so that the Custom speed it
+    /// puts back when school mode is switched off is noted before it goes out and the confirmed Auto removes the note.
+    /// </summary>
+    private Task<bool> WriteFanModeAsync(FanMode mode)
+    {
+        return FanSpeedMarker?.Write(mode, () => _hardware.SetFanModeAsync(mode))
+            ?? _hardware.SetFanModeAsync(mode);
     }
 
     /// <summary>Applies the school-mode values again without touching the undo record (start of a new session).</summary>
@@ -716,7 +733,7 @@ public sealed class SchoolModeService : IDisposable
         else outcome.Failed.Add(Loc.T("Çalışma modu"));
 
         if (FanWritesAllowed?.Invoke() == false) { /* the firmware owns the fans on this model: nothing to write or report */ }
-        else if (await _hardware.SetFanModeAsync(FanMode.Auto)) outcome.Applied.Add(Loc.T("Fan (Otomatik)"));
+        else if (await WriteFanModeAsync(FanMode.Auto)) outcome.Applied.Add(Loc.T("Fan (Otomatik)"));
         else outcome.Failed.Add(Loc.T("Fan (Otomatik)"));
 
         if (_displayService.IsSupported)

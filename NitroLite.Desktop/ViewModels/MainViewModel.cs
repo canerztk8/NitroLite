@@ -1345,16 +1345,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _gameProfiles = gameProfiles;
 
         // The crash record is written before the game's first write, not after the whole apply (see StartAsync).
+        // Both services write the fans outside this model's fan writes, so each keeps the fixed-speed note itself.
         if (gameProfiles != null)
         {
             gameProfiles.BeforeApply = OnGameAboutToApply;
             gameProfiles.FanWritesAllowed = () => !FanWritesBlocked;
+            gameProfiles.FanSpeedMarker = fanSpeedMarker;
         }
         _schoolMode = schoolMode;
         if (schoolMode != null)
         {
             GuardSchoolModeLighting(schoolMode);
             schoolMode.FanWritesAllowed = () => !FanWritesBlocked;
+            schoolMode.FanSpeedMarker = fanSpeedMarker;
         }
         _rgbProfiles = rgbProfiles ?? new RgbProfileService();
         _themeApplier = themeApplier;
@@ -2102,13 +2105,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            bool ok = schoolOwnsBattery
-                ? await _cpuBoost.SetBoostModeAsync(mode, targetAc: true, targetDc: false).ConfigureAwait(true)
-                : await _cpuBoost.SetBoostModeAsync(mode).ConfigureAwait(true);
+            // Under the write gate, like every other write: the start-up recovery of an interrupted game session writes
+            // the record's old boost under it, and a boost picked in the tray while that write was in flight landed
+            // first and was then overwritten by the record's value.
+            bool ok = await WriteCpuBoostGatedAsync(mode, schoolOwnsBattery).ConfigureAwait(true);
+
             Status = !ok ? Labels.WriteFailed : schoolOwnsBattery ? Labels.BoostAdapterOnlySchoolMode : Labels.Applied;
 
             // On battery the pills show the battery's value, which this write left alone: they go back to it.
             if (ok && schoolOwnsBattery && OnAcPower == false) await RefreshCpuBoostChoiceAsync().ConfigureAwait(true);
+            // Otherwise the pill shows what was written. While this write waited for the gate, the recovery re-read the
+            // boost for its own, older write and may have moved the pill to that value.
+            else if (ok && _selectedCpuBoost?.Mode != mode) await RefreshCpuBoostChoiceAsync().ConfigureAwait(true);
 
             // A boost the user set wins over a kept crash record's old one.
             if (ok) ForgetKeptRecoveryPart(boost: true);
@@ -2117,6 +2125,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             AppLog.Warn("CPU boost mode could not be written", ex.Message);
             Status = Labels.WriteFailed;
+        }
+    }
+
+    /// <summary>
+    /// The write itself, under the write gate. False when the gate stayed shut within <see cref="WriteGateTimeout"/> —
+    /// the click is refused rather than left hanging — and false when the firmware refused; the caller reports both the
+    /// same way.
+    /// </summary>
+    /// <remarks>
+    /// Nothing from the wait to the release touches a control, and no await in here resumes on the caller's thread, so
+    /// the gate is released by a pool thread even when the caller's thread is busy. The crash paths hand the fans back
+    /// while they block the thread that made the write and wait on this same gate (RestoreFansToAutoBlocking), and a
+    /// release queued behind that blocked thread would time the hand-back out.
+    /// </remarks>
+    private async Task<bool> WriteCpuBoostGatedAsync(CpuBoostMode mode, bool schoolOwnsBattery)
+    {
+        if (!await _writeGate.WaitAsync(WriteGateTimeout).ConfigureAwait(false)) return false;
+
+        try
+        {
+            return schoolOwnsBattery
+                ? await _cpuBoost!.SetBoostModeAsync(mode, targetAc: true, targetDc: false).ConfigureAwait(false)
+                : await _cpuBoost!.SetBoostModeAsync(mode).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
         }
     }
 
@@ -8827,14 +8862,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// gate for a continuation queued behind that very wait.
     /// </para>
     /// </remarks>
-    private async Task<bool> WriteFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+    private Task<bool> WriteFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
     {
-        if (mode == FanMode.Custom) _fanSpeedMarker?.Set();
-
-        bool ok = await _hardware!.SetFanModeAsync(mode, cpuPercent, gpuPercent).ConfigureAwait(false);
-
-        if (ok && mode != FanMode.Custom) _fanSpeedMarker?.Clear();
-        return ok;
+        var hardware = _hardware!;
+        return _fanSpeedMarker?.Write(mode, () => hardware.SetFanModeAsync(mode, cpuPercent, gpuPercent))
+            ?? hardware.SetFanModeAsync(mode, cpuPercent, gpuPercent);
     }
 
     /// <summary>
@@ -10944,7 +10976,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// True when the fans are in a state NitroLite put them in and nothing would take them out of once it has exited: a
-    /// fixed speed (the card on Custom, or the curve armed), or anything a game session wrote.
+    /// fixed speed (the card on Custom, the curve armed, or the note that says one of NitroLite's fixed speeds may
+    /// still be on the fans), or anything a game session wrote.
     /// </summary>
     /// <remarks>
     /// Auto is already the firmware's, and Max is the firmware's own full speed: neither needs a program to keep it
@@ -10953,7 +10986,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </remarks>
     private bool FansNeedHandBack(bool gameSessionWasActive) =>
         gameSessionWasActive || GameActive || _gameProfiles?.ActiveProfile != null ||
-        SelectedFanMode?.Mode == FanMode.Custom || CurveEnabled;
+        SelectedFanMode?.Mode == FanMode.Custom || CurveEnabled || _fanSpeedMarker?.IsSet == true;
 
     private async Task<bool> RestoreFansToAutoAsync(bool gameSessionWasActive)
     {
