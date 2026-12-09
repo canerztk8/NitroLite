@@ -31,6 +31,13 @@ public static class HidLightingDevices
     private static string _lastProbeDetail = "";
     private static DateTime _nullProbedAtUtc;
 
+    /// <summary>The interface the cached lighting writer owns, so the mode list never opens it twice.</summary>
+    private static string? _cachedInterfacePath;
+
+    private static IReadOnlyList<IHidOperatingModeWriter>? _cachedModeWriters;
+    private static bool _modeProbed;
+    private static DateTime _nullModeProbedAtUtc;
+
     /// <summary>How long a "no controller" answer is trusted before the next request walks the HID stack again.</summary>
     internal static readonly TimeSpan NullProbeLifetime = TimeSpan.FromSeconds(30);
 
@@ -75,6 +82,25 @@ public static class HidLightingDevices
             _cached?.Dispose();
             _cached = null;
             _probed = false;
+            _cachedInterfacePath = null;
+            // The mode carriers are left alone on purpose: a colour write failing says nothing about them, and
+            // disposing them here used to kill every carrier in the middle of a mode write that was already under way.
+        }
+    }
+
+    /// <summary>
+    /// Forgets the operating-mode carriers, disposing their handles, so the next <see cref="FindModeWriters"/> probes
+    /// again. Called when a carrier write fails — a device that re-enumerated after sleep answers nothing until it is
+    /// looked up again — and by a rescan.
+    /// </summary>
+    internal static void InvalidateModeWriters()
+    {
+        lock (Gate)
+        {
+            // Only marked stale, never disposed here: this is called from inside a carrier write, and the other
+            // carriers are still queued in that caller's list. The next probe disposes the handles.
+            _modeProbed = false;
+            _nullModeProbedAtUtc = DateTime.MinValue;
         }
     }
 
@@ -179,7 +205,87 @@ public static class HidLightingDevices
             _cached = null;
             _probed = false;
             _lastProbeDetail = "";
+            _cachedInterfacePath = null;
+            DisposeModeWriters();
         }
+    }
+
+    /// <summary>
+    /// The vendor collections that declare the operating-mode feature report and are not the keyboard's colour
+    /// controller, opened for one write only: <see cref="IHidOperatingModeWriter.TryWriteOperatingMode"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the list Acer's own lighting service keeps. On an AN16-61 the mode never moved with the one ENE write —
+    /// the keyboard flashed in the right colour and the GPU limit stayed at 85 W — while Acer's controller, which sends
+    /// the same report to every collection that declares it, did move it. So the mode is written here to each such
+    /// collection, and the rule is the report descriptor rather than a model table: an interface that does not
+    /// declare feature report <c>0xA4</c> is never opened.
+    /// </para>
+    /// <para>
+    /// No colour frame ever goes to these handles. The list is empty when the machine has no such collection, which is
+    /// every model whose mode is carried by the ENE controller alone.
+    /// </para>
+    /// </remarks>
+    public static IReadOnlyList<IHidOperatingModeWriter> FindModeWriters()
+    {
+        lock (Gate)
+        {
+            if (_modeProbed)
+            {
+                if (_cachedModeWriters is { Count: > 0 }) return _cachedModeWriters;
+                if (UtcNow() - _nullModeProbedAtUtc < NullProbeLifetime)
+                    return _cachedModeWriters ?? Array.Empty<IHidOperatingModeWriter>();
+
+            }
+
+            // Whatever was cached is dropped here, before the walk, never in the middle of a write that is still using
+            // one of those writers.
+            DisposeModeWriters();
+            _modeProbed = true;
+
+            // The lighting writer is found first: it owns one interface, and that interface is not opened a second
+            // time here. It already carries the mode through its own writer.
+            FindWriter();
+
+            var writers = new List<IHidOperatingModeWriter>();
+            var notes = new List<string>();
+            try
+            {
+                foreach (var (path, info, description) in CarrierInterfaces(notes))
+                {
+                    var writer = OpenModeWriter(path, info, description);
+                    if (writer != null) writers.Add(writer);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The operating-mode carriers could not be probed", $"{ex.GetType().Name}: {ex.Message}");
+            }
+
+            // One line per probe, so the log alone says whether this machine has a collection that declares the mode
+            // report and, when it has none, what the recognised Acer collections answered instead.
+            AppLog.Info(
+                "Operating-mode carriers",
+                writers.Count > 0
+                    ? string.Join("; ", writers.ConvertAll(w => w.Description))
+                    : notes.Count > 0
+                        ? $"none declares feature report 0x{HidOperatingModeCarriers.ReportId:X2}: " +
+                          string.Join("; ", notes.Distinct(StringComparer.OrdinalIgnoreCase))
+                        : $"no collection declares feature report 0x{HidOperatingModeCarriers.ReportId:X2}");
+
+            _cachedModeWriters = writers;
+            if (writers.Count == 0) _nullModeProbedAtUtc = UtcNow();
+            return writers;
+        }
+    }
+
+    private static void DisposeModeWriters()
+    {
+        _modeProbed = false;
+        if (_cachedModeWriters == null) return;
+        foreach (var writer in _cachedModeWriters) (writer as IDisposable)?.Dispose();
+        _cachedModeWriters = null;
     }
 
     /// <summary>
@@ -201,18 +307,62 @@ public static class HidLightingDevices
 
     private static IHidLightingWriter? ProbeCore()
     {
+        _lastProbeDetail = "";
+        var notes = new List<string>();
+        foreach (var (path, identity) in Interfaces())
+        {
+            var decision = HidLightingControllers.Decide(
+                identity.VendorId, identity.ProductId, identity.UsagePage, identity.Usage);
+
+            if (!decision.Candidate) continue;
+
+            if (!decision.Writable)
+            {
+                // Recognised but undocumented. It is recorded so the report can name the controller, and it is
+                // never opened for writing.
+                notes.Add($"{decision.Description}: {decision.Reason}");
+                continue;
+            }
+
+            var writer = OpenWriter(path, decision, identity);
+            if (writer != null)
+            {
+                _cachedInterfacePath = path;
+                return writer;
+            }
+
+            notes.Add($"{decision.Description}: the write handle could not be opened");
+        }
+
+        // The walk itself may have failed and said why: that answer is more useful than "no controller".
+        if (_lastProbeDetail.Length > 0) return null;
+
+        _lastProbeDetail = notes.Count == 0
+            ? "no Acer vendor HID lighting controller is attached"
+            : string.Join("; ", notes.Distinct(StringComparer.OrdinalIgnoreCase));
+        return null;
+    }
+
+    /// <summary>
+    /// Every HID interface, with its identity and its feature-report capabilities, read through a read-only handle that
+    /// is closed before the entry is handed out.
+    /// </summary>
+    private static IEnumerable<(string Path, HidInterfaceInfo Info)> Interfaces()
+    {
         HidD_GetHidGuid(out var hidGuid);
         IntPtr deviceInfoSet = SetupDiGetClassDevs(ref hidGuid, null, IntPtr.Zero, DigcfPresent | DigcfDeviceInterface);
         if (deviceInfoSet == IntPtr.Zero || deviceInfoSet == new IntPtr(-1))
         {
             _lastProbeDetail = "SetupAPI refused the HID class enumeration";
-            return null;
+            yield break;
         }
 
-        var notes = new List<string>();
         try
         {
-            var interfaceData = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
+            var interfaceData = new SP_DEVICE_INTERFACE_DATA
+            {
+                cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>()
+            };
 
             for (uint index = 0;
                  SetupDiEnumDeviceInterfaces(deviceInfoSet, IntPtr.Zero, ref hidGuid, index, ref interfaceData);
@@ -224,41 +374,20 @@ public static class HidLightingDevices
                 var identity = ReadIdentity(path);
                 if (identity == null) continue;
 
-                var decision = HidLightingControllers.Decide(
-                    identity.Value.VendorId, identity.Value.ProductId, identity.Value.UsagePage, identity.Value.Usage);
-
-                if (!decision.Candidate) continue;
-
-                if (!decision.Writable)
-                {
-                    // Recognised but undocumented. It is recorded so the report can name the controller, and it is
-                    // never opened for writing.
-                    notes.Add($"{decision.Description}: {decision.Reason}");
-                    continue;
-                }
-
-                var writer = OpenWriter(path, decision, identity.Value);
-                if (writer != null) return writer;
-
-                notes.Add($"{decision.Description}: the write handle could not be opened");
+                yield return (path, identity.Value);
             }
         }
         finally
         {
             SetupDiDestroyDeviceInfoList(deviceInfoSet);
         }
-
-        _lastProbeDetail = notes.Count == 0
-            ? "no Acer vendor HID lighting controller is attached"
-            : string.Join("; ", notes.Distinct(StringComparer.OrdinalIgnoreCase));
-        return null;
     }
 
     /// <summary>
-    /// The vendor and product ids and the usage page of one interface, read through a read-only handle that is closed
-    /// before this returns.
+    /// The vendor and product ids, the usage page, the feature report length and whether feature report 0xA4 is in the
+    /// report descriptor, read through a read-only handle that is closed before this returns.
     /// </summary>
-    private static (int VendorId, int ProductId, int UsagePage, int Usage)? ReadIdentity(string path)
+    private static HidInterfaceInfo? ReadIdentity(string path)
     {
         using SafeFileHandle handle = CreateFile(
             path, GenericRead, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
@@ -274,25 +403,46 @@ public static class HidLightingDevices
 
         if (vendorId == 0 || productId == 0) return null;
 
-        int usagePage = 0;
-        int usage = 0;
-        if (HidD_GetPreparsedData(handle, out IntPtr preparsed) && preparsed != IntPtr.Zero)
+        var info = new HidInterfaceInfo(vendorId, productId, 0, 0, 0, 0);
+        if (!HidD_GetPreparsedData(handle, out IntPtr preparsed) || preparsed == IntPtr.Zero) return info;
+
+        try
         {
-            try
-            {
-                if (HidP_GetCaps(preparsed, out var caps) == HidpStatusSuccess)
-                {
-                    usagePage = caps.UsagePage;
-                    usage = caps.Usage;
-                }
-            }
-            finally
-            {
-                HidD_FreePreparsedData(preparsed);
-            }
+            if (HidP_GetCaps(preparsed, out var caps) != HidpStatusSuccess) return info;
+
+            info = new HidInterfaceInfo(
+                vendorId, productId, caps.UsagePage, caps.Usage, caps.FeatureReportByteLength,
+                ModeReportLength(preparsed, caps, HidOperatingModeCarriers.ReportId));
+            return info;
+        }
+        finally
+        {
+            HidD_FreePreparsedData(preparsed);
+        }
+    }
+
+    /// <summary>
+    /// The length feature report <paramref name="reportId"/> needs including its id byte, or 0 when the descriptor does
+    /// not declare it. The collection's largest feature report is not the answer: a descriptor can declare a longer one
+    /// beside it, and a report handed over at the wrong length is rejected by the driver.
+    /// </summary>
+    private static int ModeReportLength(IntPtr preparsed, HIDP_CAPS caps, int reportId)
+    {
+        if (caps.NumberFeatureValueCaps == 0) return 0;
+
+        var valueCaps = new HIDP_VALUE_CAPS[caps.NumberFeatureValueCaps];
+        ushort length = caps.NumberFeatureValueCaps;
+        if (HidP_GetValueCaps(HidPFeature, valueCaps, ref length, preparsed) != HidpStatusSuccess) return 0;
+
+        int bits = 0;
+        for (int i = 0; i < length && i < valueCaps.Length; i++)
+        {
+            if (valueCaps[i].ReportID != reportId) continue;
+            int end = valueCaps[i].BitField + valueCaps[i].BitSize * valueCaps[i].ReportCount;
+            if (end > bits) bits = end;
         }
 
-        return (vendorId, productId, usagePage, usage);
+        return bits == 0 ? 0 : 1 + (bits + 7) / 8;
     }
 
     /// <summary>
@@ -300,7 +450,7 @@ public static class HidLightingDevices
     /// it. The handle is owned by the writer from this point.
     /// </summary>
     private static IHidLightingWriter? OpenWriter(
-        string path, HidLightingCandidate decision, (int VendorId, int ProductId, int UsagePage, int Usage) identity)
+        string path, HidLightingCandidate decision, HidInterfaceInfo identity)
     {
         SafeFileHandle handle = CreateFile(
             path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
@@ -310,28 +460,68 @@ public static class HidLightingDevices
             return null;
         }
 
-        int featureReportLength = 0;
-        if (HidD_GetPreparsedData(handle, out IntPtr preparsed) && preparsed != IntPtr.Zero)
-        {
-            try
-            {
-                if (HidP_GetCaps(preparsed, out var caps) == HidpStatusSuccess)
-                    featureReportLength = caps.FeatureReportByteLength;
-            }
-            finally
-            {
-                HidD_FreePreparsedData(preparsed);
-            }
-        }
-
-        if (featureReportLength <= 0)
+        if (identity.FeatureReportLength <= 0)
         {
             handle.Dispose();
             return null;
         }
 
-        return new EneKb5130Writer(handle, decision.Description, featureReportLength);
+        return new EneKb5130Writer(handle, decision.Description, identity.FeatureReportLength);
     }
+
+    /// <summary>
+    /// The interfaces that may be sent the operating-mode report: a vendor page whose report descriptor declares it,
+    /// and not the interface the colour controller already owns.
+    /// </summary>
+    private static IEnumerable<(string Path, HidInterfaceInfo Info, string Description)> CarrierInterfaces(
+        List<string> notes)
+    {
+        foreach (var (path, info) in Interfaces())
+        {
+            if (_cachedInterfacePath != null &&
+                string.Equals(path, _cachedInterfacePath, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var decision = HidOperatingModeCarriers.Decide(
+                info.VendorId, info.ProductId, info.UsagePage, info.Usage, info.ModeReportLength > 0);
+            if (!decision.Carrier)
+            {
+                // Only the interfaces that look like Acer keyboard collections: the rest of a HID namespace is not the
+                // reader's business and fills the log with noise.
+                if (HidLightingControllers.Find(info.VendorId, info.ProductId) != null)
+                    notes.Add(
+                        $"0x{info.VendorId:X4}:0x{info.ProductId:X4} page 0x{info.UsagePage:X4} " +
+                        $"usage 0x{info.Usage:X2}: {decision.Reason}");
+                continue;
+            }
+
+            yield return (path, info, decision.Description);
+        }
+    }
+
+    private static IHidOperatingModeWriter? OpenModeWriter(
+        string path, HidInterfaceInfo info, string description)
+    {
+        SafeFileHandle handle = CreateFile(
+            path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            handle.Dispose();
+            return null;
+        }
+
+        if (info.ModeReportLength < EneKb5130Protocol.ReportLength)
+        {
+            handle.Dispose();
+            return null;
+        }
+
+        return new AcerOperatingModeWriter(handle, description, info.ModeReportLength, InvalidateModeWriters);
+    }
+
+    /// <summary>One HID interface as the walk found it. Immutable: nothing about it is guessed or filled in later.</summary>
+    private readonly record struct HidInterfaceInfo(
+        int VendorId, int ProductId, int UsagePage, int Usage, int FeatureReportLength, int ModeReportLength);
 
     private static string? InterfacePath(IntPtr deviceInfoSet, ref SP_DEVICE_INTERFACE_DATA interfaceData)
     {
@@ -365,6 +555,7 @@ public static class HidLightingDevices
     private const uint FileShareReadWrite = 0x00000003;
     private const uint OpenExisting = 3;
     private const int HidpStatusSuccess = 0x00110000;
+    private const int HidPFeature = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SP_DEVICE_INTERFACE_DATA
@@ -425,6 +616,47 @@ public static class HidLightingDevices
 
     [DllImport("hid.dll")]
     private static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
+
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetValueCaps(
+        int reportType, [In, Out] HIDP_VALUE_CAPS[] valueCaps, ref ushort valueCapsLength, IntPtr preparsedData);
+
+    /// <summary>
+    /// <c>HIDP_VALUE_CAPS</c> in its documented order. Only <c>ReportID</c> is read here; the trailing union is kept as
+    /// eight ushorts so the structure marshal matches the C one (48 bytes) and the array stride is right.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HIDP_VALUE_CAPS
+    {
+        public ushort UsagePage;
+        public byte ReportID;
+        public byte IsAlias;
+        public ushort BitField;
+        public ushort LinkCollection;
+        public ushort LinkUsage;
+        public ushort LinkUsagePage;
+        public byte IsRange;
+        public byte IsStringRange;
+        public byte IsDesignatorRange;
+        public byte IsAbsolute;
+        public byte HasNull;
+        public byte Reserved;
+        public ushort BitSize;
+        public ushort ReportCount;
+        public ushort Reserved2a;
+        public ushort Reserved2b;
+        public ushort Reserved2c;
+        public ushort Reserved2d;
+        public ushort Reserved2e;
+        public ushort UsageMin;
+        public ushort UsageMax;
+        public ushort StringMin;
+        public ushort StringMax;
+        public ushort DesignatorMin;
+        public ushort DesignatorMax;
+        public ushort DataIndexMin;
+        public ushort DataIndexMax;
+    }
 
     [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, string? enumerator, IntPtr hwndParent, uint flags);

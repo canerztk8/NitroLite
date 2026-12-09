@@ -62,6 +62,17 @@ public static class HidLightingControllers
             Protocol: "ene-kb5130",
             Writable: true,
             Source: "kbrgb PROTOCOL.md (verified on PHN16S-71, confirmed on ANV16S-41)"),
+        // Acer's own HID collections (the EC HID device, VID 0x1025). No colour frame is documented for them, so they
+        // are recognised and never written with a colour — but they are where the operating-mode report lives on boards
+        // whose ENE controller only flashes (see HidOperatingModeCarriers).
+        new HidLightingController(
+            VendorId: 0x1025,
+            ProductId: 0,
+            Name: "Acer EC HID",
+            Protocol: "none",
+            Writable: false,
+            Source: "AcerECKeyboardController.dll 5.2.84 + the AN16-61 HID inventory (issue 3)",
+            Refusal: "no documented colour frame for Acer's EC HID collections"),
         new HidLightingController(
             VendorId: 0x048D,
             ProductId: 0,

@@ -48,3 +48,35 @@ NitroLite ile 85 W. Yani AN16-61'de modu değiştiren bir yazılım yolu var ve 
   çalışıyor) ve OPMODE yeteneği (bit 0x20).
 - **Eleme ile çıkarım (donanımda denenmedi):** EC modu bu çerçeveden (renk baytlarından) değiştiriyor.
   Doğrulama yolu: çerçeveyi gönder → NVML/`nvidia-smi` GPU güç sınırı (85 W → 115 W Turbo'da).
+
+---
+
+## 2026-12-09 — donanım bu çıkarımı çürüttü, çerçeve doğru / adres yanlış
+
+#3 kullanıcısı v1.4.1'de tam bu çerçeveyi (`A4 21 06 ...`, aynı renk tablosu) gönderdi: **klavye doğru renkte
+yanıp söndü, mod tuşu rengi değişti, GPU güç sınırı 85 W'da kaldı** (`nvidia-smi` ile üç ölçüm). v1.4.2'nin
+gözlemcisi de NitroSense'in Turbo'sunun 85 → 115 W yaptığını kaydetti. Yani §"Eleme ile çıkarım" yanlış:
+renk baytları EC'ye mod yazmıyor; EC'nin gördüğü çerçeve **başka bir koleksiyona** gidiyor.
+
+Aynı ikilinin (`AcerECKeyboardController.dll` 5.2.84) `FUN_180012c70` gövdesi bunu açıklıyor:
+
+- `FUN_180016128(0x40)` → **64 baytlık** tampon, sıfırlanır; `pbVar12[0] = cihaz baytı`; alanlar `0x41` mod, `0x42` hız,
+  `0x43` parlaklık, `0x44` yön, `0x45–0x47` RGB, `0x48` bölge olarak `FUN_180011660` ile yazılır.
+- Gönderim: `FUN_18000f680(handle, 0xA4, pbVar12, 0x40)` → **rapor 0xA4, 64 baytlık yük**.
+- `AcerECKeyboardController::SetMode`'un EС tarafı ise `A4` değil: 16 baytlık `input_data` (mode, speed, dir, brightness,
+  r, g, b, 0, `0x03`, `0x01`, …) ve **WMI `AcerGamingFunction::SetGamingKBBacklight`** (SAFEARRAY, 16×u32). İki ayrı
+  taşıyıcı var; AN16-61'de çalışan HID olanı.
+- Cihaz seçimi sabit değil: `GetHIDDeviceHandle` + `SetupDiEnumDeviceInterfaces` + `HidD_GetAttributes`, filtre
+  `GetLightingDeviceList`'in caps lambdaları; `RGBDevice.ini` klavye/lightbar denetleyicilerini `EC\ACPI1` / `EC\ACPI2`
+  olarak listeliyor ve Acer'ın HID koleksiyonları `VID 0x1025 / PID 0x174B` (kullanıcı raporunda beş koleksiyon).
+  Rapor, ana döngüde **listesindeki her** ışık cihazına gidiyor.
+
+**NitroLite'ın hatası:** aynı baytları **10 bayt** olarak, **sabit** ENE `0x0CF2:0x5130`'a yazmak. Bu çip rengi/efekti
+6 numaralı modda gösteriyor (kullanıcının gördüğü flaş), ama modu taşıyan koleksiyon `HidLightingControllers` içinde
+hiç yoktu (0x1025 kayıtlı değildi) — o cihaza hiç yazılmadı.
+
+**Düzeltme (v1.4.4'e):** `HidOperatingModeCarriers` kuralı — sayfa ≥ 0xFF00, tanınan Acer denetleyicisi ve rapor
+tanımlayıcısında feature rapor `0xA4` varsa o koleksiyona da gönder; yük, cihazın bildirdiği feature rapor uzunluğuna
+sıfırla doldurulur (Acer'ın 64 baytlık davranışı). Renk çerçeveleri yalnız belgelenmiş ENE denetleyicisine gider.
+Doğrulama: AN16-61'de Turbo seç → `nvidia-smi -q -d POWER` **115 W** görmeli; log'da `OPMODE frame carriers` satırı
+hangi koleksiyonların aldığını söyler.

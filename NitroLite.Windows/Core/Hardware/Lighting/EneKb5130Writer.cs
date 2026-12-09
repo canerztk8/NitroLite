@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using NitroLite.Core;
 using NitroLite.Core.Hardware.Lighting;
@@ -109,13 +108,9 @@ internal sealed class EneKb5130Writer : IHidLightingWriter, IHidOperatingModeWri
 
     private bool SendLocked(byte[] report, out string? error)
     {
-        error = null;
         var buffer = new byte[_featureReportLength];
         report.CopyTo(buffer, 0);
-        if (HidD_SetFeature(_handle, buffer, (uint)buffer.Length)) return true;
-
-        error = $"HidD_SetFeature failed (win32 {Marshal.GetLastWin32Error()})";
-        return false;
+        return HidFeatureReport.Send(_handle, buffer, out error);
     }
 
     public void Dispose()
@@ -124,8 +119,4 @@ internal sealed class EneKb5130Writer : IHidLightingWriter, IHidOperatingModeWri
         _disposed = true;
         _handle.Dispose();
     }
-
-    [DllImport("hid.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool HidD_SetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
 }
