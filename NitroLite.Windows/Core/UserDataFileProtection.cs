@@ -49,6 +49,7 @@ public sealed class WindowsUserDataFileProtection : IUserDataFileProtection
     private const int Remembered = 16;
     private static readonly string[] Recent = new string[Remembered];
     private static int _next;
+    private static bool _directorySwept;
     private static readonly object Gate = new();
 
     private static readonly Lazy<bool> Elevated = new(IsElevated, LazyThreadSafetyMode.ExecutionAndPublication);
@@ -57,7 +58,34 @@ public sealed class WindowsUserDataFileProtection : IUserDataFileProtection
     public string? ProtectDirectory(string directory)
     {
         if (!Elevated.Value) return null;
-        return Remember(directory, () => SetLabel(directory, FolderLabel));
+
+        var error = Remember(directory, () => SetLabel(directory, FolderLabel));
+        if (error != null) return error;
+
+        // The folder's label reaches what is created in it from now on, not what an earlier elevated run left behind:
+        // those files carry the High label and a medium-integrity run cannot write them however generous the DACL is.
+        // They are relabelled here, once per process, while this one may still write their label. The walk stays at
+        // the top level; subfolders are reached through their own paths when the app opens them.
+        lock (Gate)
+        {
+            if (_directorySwept) return null;
+            _directorySwept = true;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory))
+            {
+                var fileError = SetLabel(file, FileLabel);
+                if (fileError != null) return Path.GetFileName(file) + ": " + fileError;
+            }
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+
+        return null;
     }
 
     public string? ProtectFile(string path)

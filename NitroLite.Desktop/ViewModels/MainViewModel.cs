@@ -11849,6 +11849,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SettingsManager.SaveSettingsAtomic(_settingsPath, _settings);
             return true;
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            AppLog.Warn("The settings could not be saved", ex.Message);
+
+            // Said once, where the user can see it: the file carries a label this process may read but not write
+            // (an older elevated run without the Medium correction), and every later save would repeat it.
+            if (!_settingsSaveFailureShown)
+            {
+                _settingsSaveFailureShown = true;
+                RunOnUi(() => Status = Loc.T($"Ayarlar kaydedilemedi: {ex.Message}"));
+            }
+
+            return false;
+        }
         catch (Exception ex)
         {
             AppLog.Warn("The settings could not be saved", ex.Message);
@@ -11860,6 +11874,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private volatile bool _settingsSavesBlocked;
 
     private bool _settingsSaveBlockLogged;
+    private bool _settingsSaveFailureShown;
 
     /// <summary>True once a restored backup is waiting for the next launch and this session no longer saves settings.</summary>
     public bool SettingsSavesBlocked => _settingsSavesBlocked;

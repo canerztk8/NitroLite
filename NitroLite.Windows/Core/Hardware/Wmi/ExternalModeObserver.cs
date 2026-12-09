@@ -21,8 +21,13 @@ public sealed class ExternalModeObserver : IDisposable
     /// <summary>At most this many full blocks per session.</summary>
     public const int MaxBlocksPerSession = 10;
 
-    /// <summary>Smallest change in watts that counts. NVML reports tenths, so this only ignores rounding noise.</summary>
-    private const double MinimumChangeWatts = 0.5;
+    /// <summary>
+    /// Smallest change in watts that counts as a mode change. A mode boundary on the machines this ships to is about
+    /// 30 W (85 W balanced against 115 W turbo on an AN16-61), while the enforced limit drifts by a few watts on its
+    /// own: that machine reported 79.4 W and 74.6 W with the recorded mode unchanged. A one-watt threshold charged
+    /// those drifts to the block budget and left the real external change as a brief line without a snapshot.
+    /// </summary>
+    private const double MinimumChangeWatts = 10;
 
     private readonly Func<double?> _readLimit;
     private readonly Func<bool> _onBattery;
