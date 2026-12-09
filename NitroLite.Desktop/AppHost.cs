@@ -913,6 +913,9 @@ public sealed class AppHost : IDisposable
             // quirk for the next board without a release. Read without waiting, so a write during start-up never blocks
             // on the probe; until it lands, the WMI path's own profile check sends the colour to the controller.
             PreferHidKeyboard = () => probeTask.IsCompletedSuccessfully && probeTask.Result?.NitroHidKeyboard == true,
+            // The operating-mode report also goes to every vendor collection that declares it, which is where Acer's
+            // own lighting service puts it and where the mode lives on boards whose colour controller only flashes.
+            ExtraModeWriters = NitroLite.Windows.Core.Hardware.Lighting.HidLightingDevices.FindModeWriters,
             // Only a profile that lists the firmware's mode setter as unsupported switches modes through Windows; every
             // other model keeps writing its mode to the laptop's firmware. Read once, on first use.
             WindowsPowerMode = new NitroLite.Windows.Core.Hardware.WindowsPowerModeService(),

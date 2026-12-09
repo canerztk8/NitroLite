@@ -344,6 +344,25 @@ public sealed class ModeRouteDiscoveryTests
     }
 
     [Fact]
+    public async Task AWindowsPowerModeAlreadyAtTheTarget_IsAnAnswerWithoutWritingIt()
+    {
+        // The state issue 3 was in: Turbo was picked while Windows was already on BestPerformance. Route 2 would only
+        // re-write the value that was already in effect while route 1 was measured, so it is not a third measurement —
+        // but it is not a gap either, and nothing is written or put back.
+        var rig = new Rig(true, 85, 85, 85);
+        rig.Power.Current = WindowsPowerSlider.BestPerformance;
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Equal("none", rig.Store.Values[Key]);
+        Assert.Empty(rig.Power.Writes);
+        Assert.False(hybrid.ModeRouteProven);
+        // The baseline and route 1's two readings: nothing was measured for a route 2 that would change nothing.
+        Assert.Equal(3, rig.Reads);
+    }
+
+    [Fact]
     public async Task AnUnreadableOverlay_IsPutBackToBalanced()
     {
         var rig = new Rig(true, 85);
@@ -521,6 +540,35 @@ public sealed class ModeRouteDiscoveryTests
         await observer.TickAsync();
         Assert.Single(rig.Logs);
         Assert.Contains("115 W -> 85 W", rig.Logs[0].Details);
+    }
+
+    [Fact]
+    public async Task AFewWattsOfDrift_IsNotAnOutsideModeChange_AndTheBlockIsKeptForTheRealOne()
+    {
+        // Issue 3's log: 85 W fell to 79.4 W and to 74.6 W with the recorded mode unchanged, and those drifts spent
+        // the one block the session had, so the real outside change (85 W -> 115 W) only got a line without a snapshot.
+        var rig = new ObserverRig();
+        using var observer = rig.Build();
+
+        await observer.TickAsync();
+        rig.Limit = 79.4;
+        rig.Now = rig.Now.AddSeconds(5);
+        await observer.TickAsync();
+        rig.Limit = 85;
+        rig.Now = rig.Now.AddSeconds(5);
+        await observer.TickAsync();
+
+        Assert.Empty(rig.Logs);
+        Assert.Equal(0, rig.Snapshots);
+
+        rig.Limit = 115;
+        rig.Now = rig.Now.AddSeconds(5);
+        await observer.TickAsync();
+
+        var log = Assert.Single(rig.Logs);
+        Assert.Equal("External mode change observed", log.Title);
+        Assert.Contains("85 W -> 115 W", log.Details);
+        Assert.Equal(1, rig.Snapshots);
     }
 
     [Fact]

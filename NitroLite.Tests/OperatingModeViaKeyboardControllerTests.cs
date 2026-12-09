@@ -177,6 +177,25 @@ public sealed class OperatingModeViaKeyboardControllerTests
         public void Dispose() { }
     }
 
+    /// <summary>
+    /// A vendor collection that declares the mode report but is not the colour controller — the collection Acer's own
+    /// lighting service writes, and the one the AN16-61 needed (issue 3).
+    /// </summary>
+    private sealed class FakeModeCarrier : IHidOperatingModeWriter
+    {
+        public string Description => Id;
+        public string Id { get; init; } = "0x1025:0x174B page 0xFF00 usage 0x02";
+        public bool Accept { get; set; } = true;
+        public List<OperatingMode> Modes { get; } = new();
+
+        public bool TryWriteOperatingMode(OperatingMode mode, out string? error)
+        {
+            Modes.Add(mode);
+            error = Accept ? null : "refused";
+            return Accept;
+        }
+    }
+
     private sealed class LightingOnlyWriter : IHidLightingWriter
     {
         public string Description => "x";
@@ -295,6 +314,50 @@ public sealed class OperatingModeViaKeyboardControllerTests
         Assert.False(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
         Assert.Equal(0, writer.Writes);
         Assert.DoesNotContain(agent.Writes, w => w.StartsWith("mode:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheFrame_GoesToEveryCarrier_OncePerDevice()
+    {
+        var agent = new Phase3Fakes.StubHardware();
+        var writer = new FakeModeWriter();
+        var carrier = new FakeModeCarrier();
+        using var hybrid = Hybrid(agent, writer);
+        hybrid.ExtraModeWriters = () => new IHidOperatingModeWriter[] { carrier, carrier };
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Equal(new[] { OperatingMode.Turbo }, writer.Modes);
+        Assert.Equal(new[] { OperatingMode.Turbo }, carrier.Modes);
+    }
+
+    [Fact]
+    public async Task ACarrierThatTakesTheFrame_CarriesTheMode_WhenTheColourControllerRefuses()
+    {
+        var agent = new Phase3Fakes.StubHardware();
+        var writer = new FakeModeWriter { Accept = false };
+        var carrier = new FakeModeCarrier();
+        using var hybrid = Hybrid(agent, writer);
+        hybrid.ExtraModeWriters = () => new IHidOperatingModeWriter[] { carrier };
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Extreme));
+
+        Assert.Single(writer.Modes);
+        Assert.Equal(new[] { OperatingMode.Extreme }, carrier.Modes);
+        Assert.Equal(OperatingMode.Extreme, await hybrid.GetOperatingModeAsync());
+    }
+
+    [Fact]
+    public async Task EveryControllerRefusing_IsStillAFailedModeWrite()
+    {
+        var agent = new Phase3Fakes.StubHardware();
+        var writer = new FakeModeWriter { Accept = false };
+        var carrier = new FakeModeCarrier { Accept = false };
+        using var hybrid = Hybrid(agent, writer);
+        hybrid.ExtraModeWriters = () => new IHidOperatingModeWriter[] { carrier };
+
+        Assert.False(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+        Assert.Null(await hybrid.GetOperatingModeAsync());
     }
 
     [Fact]

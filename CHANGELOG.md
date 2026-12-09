@@ -10,6 +10,30 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-09
+
+> Not tried on the Nitro AN16-61 (issue #3) yet. On that machine, pick **Turbo** on the charger and attach
+> `nitrolite.log`: the log line `OPMODE frame carriers` names the collections that took the frame.
+
+### Fixed
+
+- **The operating mode goes to the controller that actually carries it** (issue #3, Nitro AN16-61). On that board the
+  keyboard flashed the right colour for every mode and the GPU power limit stayed at 85 W, while NitroSense and the mode
+  key took it to 115 W. Acer's own lighting service does not write one hardcoded controller: it builds the mode report
+  (feature report `0xA4`) and sends it to **every** lighting device it enumerated, padded to the length that device
+  offers. NitroLite wrote only the ENE KB5130, whose eleven-byte write is what flashes the keyboard — which is exactly
+  what the log showed. The mode report now also goes to each recognised Acer controller whose report descriptor declares
+  report `0xA4` (`HidOperatingModeCarriers`), padded to the length it offers; nothing is sent to a collection that does
+  not declare it, or to a keyboard's own input collection. Colour frames still go only to the documented ENE controller.
+- **A mode-route discovery that changed nothing no longer saves "no route works"** (issue #3). The discovery counted
+  route 2 as tried while writing the Windows power mode that was already set, so a machine whose power mode already
+  matched was recorded as having no working route and never discovered again. That case is now "not tried": nothing is
+  saved and the next Turbo write tries again.
+- **The external mode observer no longer spends its one block on a few watts of drift** (issue #3). Its smallest
+  counted change was 0.5 W, so the enforced limit drifting from 85 W to 79.4 W and 74.6 W with the mode unchanged was
+  reported as an outside mode change, and the 60-second block gap then demoted the real 85 W → 115 W change to a line
+  without a snapshot. A change now has to be at least 10 W, which is a third of a real mode boundary on these boards.
+
 ## [1.4.3] - 2026-12-08
 
 > Not tried on the ANV16-42 (issue #17) or the Nitro 5 AN515-58 (issue #19) yet. On the ANV16-42, please run
