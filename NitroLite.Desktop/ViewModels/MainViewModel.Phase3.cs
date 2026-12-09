@@ -139,6 +139,10 @@ public sealed partial class MainViewModel
     private UpdateCheckResult? _pendingUpdate;
     private string _updateStatus = "";
     private bool _updateBusy;
+    private bool _updateInstalling;
+
+    /// <summary>The cancellation of the install in progress; null while none is. The card's "Cancel" cancels it.</summary>
+    private CancellationTokenSource? _updateCts;
     private string _diagnosticsNote = "";
 
     // The snapshot pair: A is kept in memory between the two clicks, and is the only state the tool needs.
@@ -782,6 +786,20 @@ public sealed partial class MainViewModel
 
     public bool HasPendingUpdate => _pendingUpdate != null;
 
+    /// <summary>
+    /// True while a package is being downloaded and installed. It is what shows the card's "Cancel" button, so the
+    /// button is offered exactly for as long as there is an install to cancel.
+    /// </summary>
+    public bool IsUpdateInstalling
+    {
+        get => _updateInstalling;
+        private set
+        {
+            if (!Set(ref _updateInstalling, value)) return;
+            CancelUpdateCommand.RaiseCanExecuteChanged();
+        }
+    }
+
     public string UpdateNowText => _pendingUpdate is { } pending
         ? Labels.UpdateTo(pending.DisplayVersion)
         : Labels.Update;
@@ -1008,6 +1026,7 @@ public sealed partial class MainViewModel
     public AsyncCommand StartDirectWmiCommand { get; private set; } = null!;
     public AsyncCommand CheckUpdatesCommand { get; private set; } = null!;
     public AsyncCommand UpdateNowCommand { get; private set; } = null!;
+    public RelayCommand CancelUpdateCommand { get; private set; } = null!;
     public RelayCommand ReleaseNotesCommand { get; private set; } = null!;
 
     /// <summary>The three buttons on the support card. All are plain links, so none needs a busy state.</summary>
@@ -1054,6 +1073,7 @@ public sealed partial class MainViewModel
         StartDirectWmiCommand = new AsyncCommand(StartDirectWmiAsync);
         CheckUpdatesCommand = new AsyncCommand(() => CheckForUpdatesAsync(silent: false));
         UpdateNowCommand = new AsyncCommand(UpdateNowAsync);
+        CancelUpdateCommand = new RelayCommand(() => _updateCts?.Cancel(), () => _updateCts != null);
         ReleaseNotesCommand = new RelayCommand(OpenReleaseNotes);
         SupportKofiCommand = new RelayCommand(() => OpenUrl(SupportLinks.Kofi));
         SupportSponsorsCommand = new RelayCommand(() => OpenUrl(SupportLinks.Sponsors));
@@ -1697,12 +1717,23 @@ public sealed partial class MainViewModel
 
         if (_updateBusy) return;
         _updateBusy = true;
+        // The token is the user's way out. Without one the install could only end by the download's own deadlines,
+        // and the card's "Cancel" had nothing to cancel.
+        _updateCts = new CancellationTokenSource();
+        IsUpdateInstalling = true;
         UpdateStatus = Labels.UpdateDownloading;
 
         try
         {
             var progress = new Progress<double>(fraction => UpdateStatus = Labels.UpdateProgress(fraction));
-            var result = await _updates.InstallAsync(pending, progress).ConfigureAwait(true);
+            var result = await _updates.InstallAsync(pending, progress, _updateCts.Token).ConfigureAwait(true);
+
+            // The user cancelled: not installed, and not a failure to report either.
+            if (result.Cancelled)
+            {
+                UpdateStatus = Labels.UpdateCancelled;
+                return;
+            }
 
             if (!result.Success || result.ExecutablePath == null)
             {
@@ -1719,6 +1750,10 @@ public sealed partial class MainViewModel
         }
         finally
         {
+            // The source goes first: "Cancel" is offered for exactly as long as there is a live install to cancel.
+            _updateCts.Dispose();
+            _updateCts = null;
+            IsUpdateInstalling = false;
             _updateBusy = false;
         }
     }

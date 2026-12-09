@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "正在下载更新…",
   "Güncelleme indiriliyor… %{0:F0}": "正在下载更新… {0:F0}%",
   "Güncelleme indiriliyor… %{0}": "正在下载更新… {0}%",
+  "Güncelleme iptal edildi.": "更新已取消。",
   "Güncelleme kurulamadı: {0}": "无法安装更新：{0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "更新已安装；请重启应用以使用新版本。",
   "Güncelleme, Teşhis ve Yedekleme": "更新、诊断与备份",

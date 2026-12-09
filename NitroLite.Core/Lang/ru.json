@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "Загрузка обновления…",
   "Güncelleme indiriliyor… %{0:F0}": "Загрузка обновления… {0:F0} %",
   "Güncelleme indiriliyor… %{0}": "Загрузка обновления… {0} %",
+  "Güncelleme iptal edildi.": "Обновление отменено.",
   "Güncelleme kurulamadı: {0}": "Не удалось установить обновление: {0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "Обновление установлено; перезапустите приложение, чтобы его использовать.",
   "Güncelleme, Teşhis ve Yedekleme": "Обновление, диагностика и резервная копия",

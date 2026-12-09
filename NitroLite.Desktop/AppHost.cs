@@ -50,7 +50,8 @@ public sealed record PlatformServices(
     INitroKeyListener? NitroKey,
     INitroSenseWatcher? NitroSense,
     SettingsLoadResult? SettingsLoad,
-    Task ProbeTask);
+    Task ProbeTask,
+    IDisposable? LinuxHelper = null);
 
 /// <summary>
 /// The composition root: settings, language, the hardware backend and the view model, wired once at startup.
@@ -105,6 +106,14 @@ public sealed class AppHost : IDisposable
     /// </remarks>
     private readonly IDisposable? _monitor;
 
+    /// <summary>
+    /// The Linux root helper client, held so its connection can be closed. It opens a Unix socket on its first
+    /// write and nothing else in the owner chain reaches it: the file system that wraps it is not disposable,
+    /// and the controller only unsubscribes from it. The client's own type is not named here, because the Windows
+    /// build does not reference the Linux assembly.
+    /// </summary>
+    private readonly IDisposable? _linuxHelper;
+
     private AppHost(PlatformServices services, IDialogService? dialogs)
     {
         _hardware = services.Hardware;
@@ -115,6 +124,7 @@ public sealed class AppHost : IDisposable
         _cpuBoost = services.CpuBoost as IDisposable;
         _schoolMode = services.SchoolMode;
         _monitor = services.Monitor as IDisposable;
+        _linuxHelper = services.LinuxHelper;
 
         // The battery's own loop is started here rather than by the page: the overcharge banner and the discharge
         // estimate have to be live while the page is closed, which is the whole point of a watchdog.
@@ -347,6 +357,13 @@ public sealed class AppHost : IDisposable
     public static AppHost Create(IDialogService? dialogs = null) => new(CreateServices(), dialogs);
 
     /// <summary>
+    /// A host around services a test assembled itself, so what the teardown releases can be checked without the
+    /// machine's own hardware.
+    /// </summary>
+    internal static AppHost Create(PlatformServices services, IDialogService? dialogs = null) =>
+        new(services, dialogs);
+
+    /// <summary>
     /// Completes when the capability probe has run, successfully or not.
     /// </summary>
     /// <remarks>
@@ -416,6 +433,9 @@ public sealed class AppHost : IDisposable
         // Completes when the capability probe has run, or immediately on a platform that has no probe. The window
         // awaits it before its first hardware read, so a slow probe delays the controls rather than the window.
         var probeTask = Task.CompletedTask;
+
+        // The root helper the Linux build talks to, handed to AppHost so it can close the connection.
+        IDisposable? linuxHelper = null;
 
 #if WINDOWS
         if (OperatingSystem.IsWindows())
@@ -491,6 +511,7 @@ public sealed class AppHost : IDisposable
                 // asking for the udev rule. Reads stay direct, and everything that is not a write keeps the real file
                 // system, so the NVIDIA reader and the logind brightness path still recognise it.
                 var helper = capture == null && OperatingSystem.IsLinux() ? new LinuxHelperClient() : null;
+                linuxHelper = helper;
                 ISysfsFileSystem writeFs = helper is { IsInstalled: true } ? new HelperBackedFileSystem(fs, helper) : fs;
 
                 var controller = capture != null
@@ -576,7 +597,7 @@ public sealed class AppHost : IDisposable
             settings, settingsPath, hardware, platform, rescan, autoStart, gameProfiles, schoolMode,
             refreshRate, powerState, cpuBoost, gameLibrary, mouseProfiles, monitor, memoryCleaner, openRgb,
             batteryHealth, storageHealth, debloat, systemTools, updates, diagnostics, directWmi, runAtStartup,
-            nitroKey, nitroSense, load, probeTask);
+            nitroKey, nitroSense, load, probeTask, linuxHelper);
     }
 
 #if WINDOWS
@@ -780,10 +801,13 @@ public sealed class AppHost : IDisposable
         }
 
         // The hardware diagnostics. One POST, only when a read-back contradicts a write or the lighting fallback chain
-        // runs out of transports, and nothing else: no setting, no button, no notification and no log line. The
-        // identity is read at the moment of the failure rather than here, because the probe runs in the background and
-        // a report sent before it lands should say "no methods known" instead of the empty answer captured at launch.
+        // runs out of transports. It follows the automatic update check's switch — the app's one network switch, read
+        // each time — so nothing is sent while that is off, and every report that is sent is a line in the log.
+        // The identity is read at the moment of the failure rather than here, because the probe runs in the background
+        // and a report sent before it lands should say "no methods known" instead of the empty answer captured at
+        // launch.
         var diagnostics = new HardwareDiagnosticClient(
+            enabled: () => settings.AutoUpdateCheck,
             identity: () =>
             {
                 var current = CurrentIdentity();
@@ -889,6 +913,9 @@ public sealed class AppHost : IDisposable
             // quirk for the next board without a release. Read without waiting, so a write during start-up never blocks
             // on the probe; until it lands, the WMI path's own profile check sends the colour to the controller.
             PreferHidKeyboard = () => probeTask.IsCompletedSuccessfully && probeTask.Result?.NitroHidKeyboard == true,
+            // The operating-mode report also goes to every vendor collection that declares it, which is where Acer's
+            // own lighting service puts it and where the mode lives on boards whose colour controller only flashes.
+            ExtraModeWriters = NitroLite.Windows.Core.Hardware.Lighting.HidLightingDevices.FindModeWriters,
             // Only a profile that lists the firmware's mode setter as unsupported switches modes through Windows; every
             // other model keeps writing its mode to the laptop's firmware. Read once, on first use.
             WindowsPowerMode = new NitroLite.Windows.Core.Hardware.WindowsPowerModeService(),
@@ -1213,5 +1240,9 @@ public sealed class AppHost : IDisposable
         _monitor?.Dispose();
 
         _hardware?.Dispose();
+
+        // The helper client last: the controller and school mode write through it, and a write still in flight when
+        // they are disposed ends as "unreachable" rather than reaching a helper that is being told goodbye.
+        _linuxHelper?.Dispose();
     }
 }

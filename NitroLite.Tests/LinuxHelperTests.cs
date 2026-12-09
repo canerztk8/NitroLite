@@ -385,8 +385,12 @@ public class LinuxHelperTests
     public async Task ConnectionsOverTheCapAreClosed_AndTheServerKeepsServing()
     {
         var (listener, socketPath) = Listen();
+        // Each hog is labelled as its own caller, so this is the helper-wide cap that is exercised and not the
+        // smaller number of waiting places one caller may hold (NetworkAndLinuxHardeningTests covers that one).
+        int callers = 0;
         using (listener)
-        using (var server = new LinuxHelperServer(listener, Policy(Machine()), AsRoot(), new Allow(), TimeSpan.FromSeconds(30)))
+        using (var server = new LinuxHelperServer(listener, Policy(Machine()), AsRoot(), new Allow(), TimeSpan.FromSeconds(30),
+            peerUid: _ => Interlocked.Increment(ref callers)))
         {
             using var stop = new CancellationTokenSource();
             var serving = server.RunAsync(stop.Token);

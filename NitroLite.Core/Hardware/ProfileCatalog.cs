@@ -221,28 +221,18 @@ public sealed class ProfileCatalog
         return collected.Count == 0 && parsed.Count > 0;
     }
 
-    /// <summary>Lowest ceiling a profile may declare. Below this a fan command could never reach any speed.</summary>
-    private const int MinimumFanCeiling = 1000;
-
-    /// <summary>Highest ceiling a profile may declare, the same window the sensor plausibility check uses.</summary>
-    private const int MaximumFanCeiling = 12000;
-
     /// <summary>Highest sensor id the firmware enum is known to reach.</summary>
     private const int MaximumSensorId = 63;
 
     /// <summary>
-    /// Why a parsed profile is not plausible, or null when it is. A downloaded table can name a fan ceiling or a
-    /// sensor id that no machine has; those are the fields a wrong value would turn into a fan command or a reading
-    /// from the wrong register, so they are bounded before the file is kept.
+    /// Why a parsed profile is not plausible, or null when it is. This is the sensor id: a downloaded table can name
+    /// one that no firmware enum reaches, and a wrong value would be read from the wrong register. The fan ceiling is
+    /// not checked here: <see cref="ParseProfile"/> has already refused every record whose ceiling is outside
+    /// <see cref="MinReferenceRpm"/>..<see cref="MaxReferenceRpm"/>, so the same check on a parsed record could never
+    /// fire.
     /// </summary>
     private static string? DescribeImplausible(ModelProfile profile)
     {
-        if (profile.MaxCpuFanRpm is < MinimumFanCeiling or > MaximumFanCeiling)
-            return $"fan ceiling {profile.MaxCpuFanRpm} RPM is outside {MinimumFanCeiling}..{MaximumFanCeiling}";
-
-        if (profile.MaxGpuFanRpm is < MinimumFanCeiling or > MaximumFanCeiling)
-            return $"fan ceiling {profile.MaxGpuFanRpm} RPM is outside {MinimumFanCeiling}..{MaximumFanCeiling}";
-
         var sensors = profile.Sensors;
         foreach (var id in new[]
                  {
@@ -397,15 +387,17 @@ public sealed class ProfileCatalog
 
     /// <summary>
     /// "verified" skips the live sensor probe, so a non-embedded profile keeps the claim only when the embedded table
-    /// has a verified profile with the same id and exactly the same sensor ids. Anything else (unknown id, changed
-    /// ids) is data an attacker or a bad edit can change, and loses the flag.
+    /// has a verified profile with the same id, exactly the same sensor ids and match rules that claim no machine the
+    /// embedded record does not already claim. Anything else (unknown id, changed ids, a model code or a pattern added
+    /// to reach a machine nobody measured) is data an attacker or a bad edit can change, and loses the flag.
     /// </summary>
     private static ModelProfile DowngradeUnconfirmed(ModelProfile profile, List<ModelProfile> embedded)
     {
         if (!profile.Sensors.Verified) return profile;
 
         var reference = embedded.FirstOrDefault(e => e.Id == profile.Id && e.Sensors.Verified);
-        if (reference != null && SameSensorIds(reference.Sensors, profile.Sensors)) return profile;
+        if (reference != null && SameSensorIds(reference.Sensors, profile.Sensors) && ClaimsNothingNew(reference, profile))
+            return profile;
 
         return profile with { Sensors = profile.Sensors with { Verified = false } };
     }
@@ -414,6 +406,28 @@ public sealed class ProfileCatalog
         a.CpuTempSensor == b.CpuTempSensor && a.GpuTempSensor == b.GpuTempSensor &&
         a.Sys1TempSensor == b.Sys1TempSensor && a.CpuFanRpmSensor == b.CpuFanRpmSensor &&
         a.GpuFanRpmSensor == b.GpuFanRpmSensor;
+
+    /// <summary>
+    /// True when <paramref name="profile"/> claims no machine that <paramref name="reference"/>, the embedded record
+    /// it borrows the flag from, does not claim already. The model codes have to be the same set: a model-code hit
+    /// hands the profile's sensor layout to that machine as measured, so one added code would make a machine nobody
+    /// read back look measured. Board and family patterns only have to add nothing, because a board or family hit is
+    /// reported as a guess and carries no layout either way. A catch-all is never allowed unless the embedded record
+    /// is one too.
+    /// </summary>
+    private static bool ClaimsNothingNew(ModelProfile reference, ModelProfile profile) =>
+        SameModelCodes(reference.ModelCodes, profile.ModelCodes)
+        && AddsNothingNew(reference.BoardPatterns, profile.BoardPatterns)
+        && AddsNothingNew(reference.FamilyPatterns, profile.FamilyPatterns)
+        && (!profile.AnyAcer || reference.AnyAcer);
+
+    // Both comparisons ignore case, the way ModelProfile.Matches and MatchesModelCode do: two codes or patterns that
+    // differ only in case match the same machines, so they are the same rule.
+    private static bool SameModelCodes(IReadOnlyList<string> reference, IReadOnlyList<string> profile) =>
+        new HashSet<string>(reference, StringComparer.OrdinalIgnoreCase).SetEquals(profile);
+
+    private static bool AddsNothingNew(IReadOnlyList<string> reference, IReadOnlyList<string> profile) =>
+        profile.All(pattern => reference.Contains(pattern, StringComparer.OrdinalIgnoreCase));
 
     private static List<ModelProfile> ParseDocument(
         string json, string fileName, string origin, List<string> rejections, ref SensorLayout defaultSensors)

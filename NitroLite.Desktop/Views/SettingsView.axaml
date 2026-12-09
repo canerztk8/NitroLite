@@ -267,6 +267,8 @@
                     FontSize="11" Command="{Binding CheckUpdatesCommand}" />
             <Button Classes="primary" Content="{Binding UpdateNowText}" Margin="0,0,6,6" Padding="12,7"
                     FontSize="11" Command="{Binding UpdateNowCommand}" IsVisible="{Binding HasPendingUpdate}" />
+            <Button Content="{Binding Labels.CancelUpdate}" Margin="0,0,6,6" Padding="12,7"
+                    FontSize="11" Command="{Binding CancelUpdateCommand}" IsVisible="{Binding IsUpdateInstalling}" />
             <Button Classes="primary" Content="{Binding Labels.ReleaseNotes}" Margin="0,0,6,6" Padding="12,7"
                     FontSize="11" Command="{Binding ReleaseNotesCommand}" />
           </WrapPanel>

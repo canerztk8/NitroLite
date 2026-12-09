@@ -41,7 +41,8 @@ public sealed class ScreenBrightnessService : IScreenBrightnessService
                     using var inParams = row.GetMethodParameters("WmiSetBrightness");
                     inParams["Timeout"] = 1u;
                     inParams["Brightness"] = target;
-                    row.InvokeMethod("WmiSetBrightness", inParams, null);
+                    // The object the call returns is a COM wrapper like the one it was given; both are released here.
+                    using var outParams = row.InvokeMethod("WmiSetBrightness", inParams, null);
                     return true;
                 }
             }

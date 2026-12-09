@@ -58,12 +58,37 @@ public sealed class WindowsUpdateService : IUpdateService
     /// The digest is not optional. NitroLite is unsigned, so the SHA-256 GitHub publishes for the asset is the only
     /// thing standing between the user and a tampered build; a release without one is not installed automatically.
     /// </remarks>
-    public async Task<UpdateInstallResult> InstallAsync(
+    public Task<UpdateInstallResult> InstallAsync(
         UpdateCheckResult result, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
-    {
-        if (!IsPackaged) return UpdateInstallResult.Fail(Loc.T("Bu derleme kendini güncelleyemez."));
+        => InstallCoreAsync(
+            result, AppContext.BaseDirectory, IsPackaged, UpdateService.IsTrustedDownloadUrl,
+            (url, sizeBytes, onProgress, token) => UpdateService.DownloadAsync(url, sizeBytes, onProgress, token),
+            progress, cancellationToken);
 
-        if (result.DownloadUrl is not { Length: > 0 } url || !UpdateService.IsTrustedDownloadUrl(url))
+    /// <summary>
+    /// The install without the facts of this process — where the app runs from, whether this build is packaged, which
+    /// addresses are trusted and how a package is fetched. <see cref="InstallAsync"/> supplies the real ones; a test
+    /// supplies a folder of its own and a download that needs no network.
+    /// </summary>
+    /// <param name="result">The release to install.</param>
+    /// <param name="installDirectory">The folder the package's files are copied into.</param>
+    /// <param name="isPackaged">Whether the running build can replace itself.</param>
+    /// <param name="isTrusted">Decides whether the release's download address may be used.</param>
+    /// <param name="download">Fetches the package and returns its path; the caller deletes it afterwards.</param>
+    /// <param name="cancellationToken">The user's cancellation. A download it ends is reported as
+    /// <see cref="UpdateInstallResult.CancelledByUser()"/>, not as a failure.</param>
+    internal static async Task<UpdateInstallResult> InstallCoreAsync(
+        UpdateCheckResult result,
+        string installDirectory,
+        bool isPackaged,
+        Func<string?, bool> isTrusted,
+        Func<string, long, IProgress<double>?, CancellationToken, Task<string>> download,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
+    {
+        if (!isPackaged) return UpdateInstallResult.Fail(Loc.T("Bu derleme kendini güncelleyemez."));
+
+        if (result.DownloadUrl is not { Length: > 0 } url || !isTrusted(url))
             return UpdateInstallResult.Fail(Loc.T("Sürüm paketi için güvenli bir indirme adresi yok."));
 
         if (string.IsNullOrWhiteSpace(result.Sha256))
@@ -74,8 +99,7 @@ public sealed class WindowsUpdateService : IUpdateService
         string? staging = null;
         try
         {
-            package = await UpdateService.DownloadAsync(url, result.SizeBytes, progress, cancellationToken)
-                .ConfigureAwait(false);
+            package = await download(url, result.SizeBytes, progress, cancellationToken).ConfigureAwait(false);
 
             // One open handle for the digest check and the extraction, so the file that was verified is the file that
             // is unpacked; every staged file is checked again as it is copied into the install folder.
@@ -83,10 +107,16 @@ public sealed class WindowsUpdateService : IUpdateService
                 return UpdateInstallResult.Fail(Loc.T("İndirilen paket yayınlanan özetle eşleşmiyor; kurulmadı."));
 
             staging = staged.Directory;
-            var executable = UpdateService.InstallFromStaging(staged, AppContext.BaseDirectory);
+            var executable = UpdateService.InstallFromStaging(staged, installDirectory);
 
             AppLog.Info("Update installed", $"{result.DisplayVersion} → {executable}");
             return UpdateInstallResult.Installed(executable);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The user cancelled from the card. It is the one "failure" that is not one, so it is not logged as a
+            // warning and the card does not print it as an error.
+            return UpdateInstallResult.CancelledByUser();
         }
         catch (Exception ex)
         {

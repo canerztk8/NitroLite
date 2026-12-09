@@ -299,6 +299,7 @@
   "Güncelleme indiriliyor…": "अपडेट डाउनलोड हो रहा है…",
   "Güncelleme indiriliyor… %{0:F0}": "अपडेट डाउनलोड हो रहा है… {0:F0}%",
   "Güncelleme indiriliyor… %{0}": "अपडेट डाउनलोड हो रहा है… {0}%",
+  "Güncelleme iptal edildi.": "अपडेट रद्द कर दिया गया।",
   "Güncelleme kurulamadı: {0}": "अपडेट इंस्टॉल नहीं हो सका: {0}",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "अपडेट इंस्टॉल हो गया; इसका उपयोग करने के लिए ऐप को पुनः आरंभ करें।",
   "Güncelleme, Teşhis ve Yedekleme": "अपडेट, निदान और बैकअप",

@@ -343,9 +343,17 @@ public static class WmiWorkerProtocol
     /// Reads the length prefix and then exactly that many bytes, both into pooled buffers. The caller owns the
     /// payload buffer and returns it; the header buffer is returned here.
     /// </summary>
-    private static async Task<(byte[] Buffer, int Length)?> ReadFrameAsync(Stream stream, CancellationToken cancellationToken)
+    private static Task<(byte[] Buffer, int Length)?> ReadFrameAsync(
+        Stream stream, CancellationToken cancellationToken)
+        => ReadFrameAsync(stream, ArrayPool<byte>.Shared, cancellationToken);
+
+    /// <summary>
+    /// The same read with the pool as a parameter, so a test can see every buffer it rents being returned.
+    /// </summary>
+    internal static async Task<(byte[] Buffer, int Length)?> ReadFrameAsync(
+        Stream stream, ArrayPool<byte> pool, CancellationToken cancellationToken)
     {
-        var header = ArrayPool<byte>.Shared.Rent(FrameHeaderBytes);
+        var header = pool.Rent(FrameHeaderBytes);
         int length;
         try
         {
@@ -362,29 +370,36 @@ public static class WmiWorkerProtocol
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(header);
+            pool.Return(header);
         }
 
         if (length <= 0 || length > MaxFrameBytes) return null;
 
-        var payload = ArrayPool<byte>.Shared.Rent(length);
+        var payload = pool.Rent(length);
+        // The buffer becomes the caller's only when the whole frame has been read. A read that ends any other way —
+        // the stream ends, it fails, it is disposed under the read, or the caller cancels (a command timeout, the
+        // parent process going away) — gives it back here.
+        var handedOff = false;
         try
         {
             await stream.ReadExactlyAsync(payload.AsMemory(0, length), cancellationToken).ConfigureAwait(false);
+            handedOff = true;
+            return (payload, length);
         }
         catch (EndOfStreamException)
         {
-            ArrayPool<byte>.Shared.Return(payload);
             return null;
         }
         catch (IOException)
         {
-            ArrayPool<byte>.Shared.Return(payload);
             return null;
         }
-
-        return (payload, length);
+        finally
+        {
+            if (!handedOff) pool.Return(payload);
+        }
     }
+
 
     /// <summary>
     /// A pooled <see cref="IBufferWriter{T}"/> that starts four bytes in, so the length prefix can be written into the

@@ -342,6 +342,8 @@ public class ChaosAndConcurrencyTests
     [Fact]
     public void AUserProfileWithAnImpossibleFanCeilingIsRejected()
     {
+        // The ceiling is the real field, maxFanRpm. The profile used to write "maxCpuFanRpm", a name the parser does
+        // not know, so the record was refused for an unknown field and this test never reached the ceiling rule.
         const string user = """
             {
               "schemaVersion": 1,
@@ -350,7 +352,7 @@ public class ChaosAndConcurrencyTests
                   "id": "too-fast",
                   "match": { "modelCodes": ["AN16-41"] },
                   "sensors": { "supported": true },
-                  "maxCpuFanRpm": 999999
+                  "maxFanRpm": { "cpu": 999999, "gpu": 6000 }
                 }
               ]
             }
@@ -359,7 +361,11 @@ public class ChaosAndConcurrencyTests
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), user, out var rejections);
 
         Assert.DoesNotContain(catalog.Profiles, p => p.Id == "too-fast");
-        Assert.NotEmpty(rejections);
+        // The ceiling rule is what refused it, and nothing else: the reason names the allowed range, and the record
+        // is not also reported for an unknown field.
+        Assert.Contains(rejections, r => r.Contains("too-fast", StringComparison.Ordinal)
+                                         && r.Contains("referans RPM", StringComparison.Ordinal));
+        Assert.DoesNotContain(rejections, r => r.Contains("bilinmeyen alan", StringComparison.Ordinal));
     }
 
     [Fact]
