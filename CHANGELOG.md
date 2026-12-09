@@ -101,10 +101,10 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
   what the log showed. The mode report now also goes to each recognised Acer controller whose report descriptor declares
   report `0xA4` (`HidOperatingModeCarriers`), padded to the length it offers; nothing is sent to a collection that does
   not declare it, or to a keyboard's own input collection. Colour frames still go only to the documented ENE controller.
-- **A mode-route discovery that changed nothing no longer saves "no route works"** (issue #3). The discovery counted
-  route 2 as tried while writing the Windows power mode that was already set, so a machine whose power mode already
-  matched was recorded as having no working route and never discovered again. That case is now "not tried": nothing is
-  saved and the next Turbo write tries again.
+- **A mode-route check no longer writes a Windows power mode that is already set** (issue #3). Route 2 wrote the value
+  that was already in effect and counted as a route that had been tried, so the log said two routes had failed when one
+  of them had not been tried at all. The state it would set is already part of what route 1 measured, so it is not
+  written again and the answer is saved without writing or restoring anything.
 - **The external mode observer no longer spends its one block on a few watts of drift** (issue #3). Its smallest
   counted change was 0.5 W, so the enforced limit drifting from 85 W to 79.4 W and 74.6 W with the mode unchanged was
   reported as an outside mode change, and the 60-second block gap then demoted the real 85 W → 115 W change to a line
