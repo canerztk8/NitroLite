@@ -690,12 +690,32 @@ public static class UpdateService
     }
 
     /// <summary>
+    /// Where a package entry named <paramref name="relative"/> is written under <paramref name="staging"/>, or
+    /// <see cref="InvalidDataException"/> when that would be anywhere else.
+    /// </summary>
+    /// <remarks>
+    /// The package list is checked before this, and nothing on it climbs out, so an extraction never reaches the
+    /// refusal through its own entries. This is the second line behind the list, kept on its own so that it can be
+    /// tested directly (Zip-Slip: an entry named <c>../../Windows/System32/evil.dll</c>).
+    /// </remarks>
+    internal static string ResolveStagingDestination(string staging, string relative)
+    {
+        // The separator is appended so that a sibling folder whose name starts with the staging name is not taken
+        // for the staging folder itself.
+        string stagingRoot = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
+        string destination = Path.GetFullPath(Path.Combine(staging, relative));
+        if (!destination.StartsWith(stagingRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Package entry escapes the staging folder: {relative}");
+
+        return destination;
+    }
+
+    /// <summary>
     /// Unpacks a package into an already created staging folder, or throws with the reason. Returns the SHA-256 of
     /// every file written, keyed by its <see cref="PackageFiles"/> name.
     /// </summary>
     private static Dictionary<string, string> ExtractInto(string staging, Stream package)
     {
-        var stagingRoot = Path.GetFullPath(staging) + Path.DirectorySeparatorChar;
         var digests = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
@@ -726,9 +746,7 @@ public static class UpdateService
             if (entry.Length > MaxEntryBytes)
                 throw new InvalidDataException($"Package entry is too large: {relative} ({entry.Length} bytes)");
 
-            var destination = Path.GetFullPath(Path.Combine(staging, relative));
-            if (!destination.StartsWith(stagingRoot, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Package entry escapes the staging folder: {relative}");
+            var destination = ResolveStagingDestination(staging, relative);
 
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 

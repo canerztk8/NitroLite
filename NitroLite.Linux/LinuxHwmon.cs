@@ -5,12 +5,20 @@ using NitroLite.Linux.Sysfs;
 
 namespace NitroLite.Linux;
 
-/// <summary>One hwmon device: its kernel name and the readings it exposes.</summary>
+/// <summary>
+/// One hwmon device: its kernel name and the readings it exposes.
+/// </summary>
+/// <param name="FanIndexes">
+/// The kernel's own number for every entry of <see cref="FanRpms"/>, in the same order: the first entry is
+/// <c>fan{FanIndexes[0]}_input</c>. Null for a device built without them, which is then read as if its fans were
+/// numbered from one.
+/// </param>
 public sealed record LinuxHwmonDevice(
     string Path,
     string Name,
     IReadOnlyList<int> TemperaturesC,
-    IReadOnlyList<int> FanRpms);
+    IReadOnlyList<int> FanRpms,
+    IReadOnlyList<int>? FanIndexes = null);
 
 /// <summary>
 /// One telemetry sample, already mapped onto the four readings NitroLite shows.
@@ -18,7 +26,9 @@ public sealed record LinuxHwmonDevice(
 /// <remarks>
 /// <see cref="HasMeasuredFanRpm"/> is the Linux counterpart of <c>MonitorData.IsFanRpmMeasured</c>: a real
 /// <c>fan*_input</c> is a tachometer, so the fan-stall watchdog may judge it. When no fan node exists the value is
-/// null rather than zero, because "no tachometer" and "the fan has stopped" are different facts.
+/// null rather than zero, because "no tachometer" and "the fan has stopped" are different facts - and that holds per
+/// fan: <c>fan1</c> is the processor's fan and <c>fan2</c> the graphics fan's, each read by its own kernel index, so
+/// a machine that exposes only one of them has one reading and one null, never one reading shown as the other fan's.
 /// </remarks>
 public sealed record LinuxSensorSample(
     int? CpuTemperatureC,
@@ -71,11 +81,11 @@ public static class LinuxHwmon
             var name = fs.ReadAllText(LinuxPaths.Combine(directory, "name"));
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var temperatures = ReadIndexed(fs, directory, "temp", millidegrees: true);
-            var fans = ReadIndexed(fs, directory, "fan", millidegrees: false);
+            var temperatures = ReadIndexed(fs, directory, "temp", millidegrees: true, withIndexes: false, out _);
+            var fans = ReadIndexed(fs, directory, "fan", millidegrees: false, withIndexes: true, out var fanIndexes);
             if (temperatures.Length == 0 && fans.Length == 0) continue;
 
-            into.Add(new LinuxHwmonDevice(directory, name.Trim(), temperatures, fans));
+            into.Add(new LinuxHwmonDevice(directory, name.Trim(), temperatures, fans, fanIndexes));
         }
     }
 
@@ -104,9 +114,15 @@ public static class LinuxHwmon
             PlausibleTemperature(cpuTemp),
             PlausibleTemperature(gpuTemp),
             PlausibleTemperature(sysTemp),
-            PlausibleFan(acer, 0),
-            PlausibleFan(acer, 1));
+            PlausibleFan(acer, CpuFanIndex),
+            PlausibleFan(acer, GpuFanIndex));
     }
+
+    /// <summary>The kernel's number for the processor fan's tachometer, <c>fan1_input</c>.</summary>
+    private const int CpuFanIndex = 1;
+
+    /// <summary>The kernel's number for the graphics fan's tachometer, <c>fan2_input</c>.</summary>
+    private const int GpuFanIndex = 2;
 
     /// <summary>
     /// A hand-written loop rather than <c>FirstOrDefault</c> with a predicate: the predicate would capture
@@ -128,11 +144,31 @@ public static class LinuxHwmon
     private static int? PlausibleTemperature(int? value) =>
         value.HasValue && SensorPlausibility.IsPlausibleTemperature(value.Value) ? value : null;
 
-    private static int? PlausibleFan(LinuxHwmonDevice? device, int index)
+    /// <summary>
+    /// The reading of the fan the kernel numbers <paramref name="kernelIndex"/>, or null when the device has no such
+    /// fan or its reading is implausible.
+    /// </summary>
+    /// <remarks>
+    /// Looked up by the kernel's index, not by position in the list. The list only holds the fans that answered, so a
+    /// machine whose firmware exposes <c>fan2_input</c> and not <c>fan1_input</c> used to have that one reading
+    /// published as the processor fan's, with the graphics fan's left as "measured 0 RPM".
+    /// </remarks>
+    private static int? PlausibleFan(LinuxHwmonDevice? device, int kernelIndex)
     {
-        if (device == null || device.FanRpms.Count <= index) return null;
-        var value = device.FanRpms[index];
-        return SensorPlausibility.IsPlausibleFanRpm(value) ? value : null;
+        if (device == null) return null;
+
+        var fans = device.FanRpms;
+        var indexes = device.FanIndexes;
+        for (var i = 0; i < fans.Count; i++)
+        {
+            int index = indexes != null && i < indexes.Count ? indexes[i] : i + 1;
+            if (index != kernelIndex) continue;
+
+            var value = fans[i];
+            return SensorPlausibility.IsPlausibleFanRpm(value) ? value : null;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -140,11 +176,17 @@ public static class LinuxHwmon
     /// converted here, once, so no caller has to remember the factor.
     /// </summary>
     /// <remarks>
+    /// With <paramref name="withIndexes"/> set, <paramref name="indexes"/> receives the kernel's number of every value
+    /// returned, in the same order — otherwise it is empty, because the temperatures are only ever read in order and
+    /// an array per device per tick for a number nobody looks at is a waste on the hot path.
+    /// </remarks>
+    /// <remarks>
     /// The file name is parsed by hand rather than matched with a <see cref="Regex"/>. A regex allocates a
     /// <see cref="Match"/> per file per tick, and the grammar here is two fixed affixes around a run of digits — the
     /// kind of thing a span comparison answers without allocating anything at all.
     /// </remarks>
-    private static int[] ReadIndexed(ISysfsFileSystem fs, string directory, string prefix, bool millidegrees)
+    private static int[] ReadIndexed(
+        ISysfsFileSystem fs, string directory, string prefix, bool millidegrees, bool withIndexes, out int[] indexes)
     {
         // Allocated on the first match rather than up front: a CPU die sensor has temperatures and no fan, so half the
         // calls this makes on a real machine find nothing and would have rented a list to hold nothing.
@@ -162,14 +204,24 @@ public static class LinuxHwmon
             (found ??= new List<(int Index, int Value)>()).Add((index, scaled));
         }
 
-        if (found == null) return Array.Empty<int>();
+        if (found == null)
+        {
+            indexes = Array.Empty<int>();
+            return Array.Empty<int>();
+        }
 
         // Sorted in place and copied once. The LINQ form this replaces built three objects — the ordering enumerable,
         // the projection enumerable and the array — for the same answer.
         found.Sort(static (a, b) => a.Index.CompareTo(b.Index));
 
         var values = new int[found.Count];
-        for (var i = 0; i < found.Count; i++) values[i] = found[i].Value;
+        indexes = withIndexes ? new int[found.Count] : Array.Empty<int>();
+        for (var i = 0; i < found.Count; i++)
+        {
+            values[i] = found[i].Value;
+            if (withIndexes) indexes[i] = found[i].Index;
+        }
+
         return values;
     }
 

@@ -13,11 +13,13 @@ exits with a non-zero code instead of reporting success. The script is read-only
 no root and installs nothing. It records every `/sys` and `/proc` file the Linux backend reads, which of them the
 user may write, and the output of `busctl`, `powerprofilesctl` and `nvidia-smi` exactly as the app calls them. It does
 not record serial numbers, the machine UUID, MAC addresses, the host name, the user name or the home folder. The DMI
-serial and UUID files are never read; the input device list leaves out its `Uniq=` and `Phys=` lines and the names of
-USB and Bluetooth devices, which a user can rename; and the finished file has the home folder written as
-`/home/<user>` and a host or user name replaced where it stands as a word of its own in an output. Nothing else is
-rewritten: a user called `acer` does not change `/sys/module/acer_wmi`, and a machine called `ubuntu` leaves
-`ID=ubuntu` as it is.
+serial and UUID files are never read; the input device list leaves out its `Uniq=` and `Phys=` lines; and the name of
+a USB or Bluetooth device, which a user can rename, is written as `<USB device, name left out>` or `<Bluetooth device,
+name left out>` in the `HID_NAME=` line of the device's uevent and in the `N: Name=` line of the input device list
+(`i8042` and I2C devices keep their names). NitroLite's own capture (Settings, Send Linux info) writes the same
+placeholders. The finished file has the home folder written as `/home/<user>` and a host or user name replaced where
+it stands as a word of its own in an output. Nothing else is rewritten: a user called `acer` does not change
+`/sys/module/acer_wmi`, and a machine called `ubuntu` leaves `ID=ubuntu` as it is.
 
 ## 2. Anywhere else
 

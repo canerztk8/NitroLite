@@ -13,8 +13,9 @@ namespace NitroLite.Linux;
 /// <para>
 /// It only reads. The same privacy rules as the script apply: the DMI serial and UUID files are never read, a HID
 /// uevent is cut down to its driver, ids and name (its <c>HID_UNIQ</c> is a device serial on many dongles), the input
-/// device list loses its <c>Uniq=</c> and <c>Phys=</c> lines, and the finished text goes through
-/// <see cref="Redaction.Scrub"/>, which replaces the home folder and the machine name.
+/// device list loses its <c>Uniq=</c> and <c>Phys=</c> lines, the name of a USB or Bluetooth device is replaced by a
+/// placeholder in both (those are the devices a user renames, so the name can be a person's), and the finished text
+/// goes through <see cref="Redaction.Scrub"/>, which replaces the home folder and the machine name.
 /// </para>
 /// <para>
 /// The output parses with <see cref="LinuxCapture.Parse"/>, which is what the tests check, so a capture made by the
@@ -48,6 +49,15 @@ public sealed class LinuxCaptureWriter
     };
 
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// What the name of a USB device is written as, here and in <c>tools/linux-capture/nitrolite-capture.sh</c>:
+    /// a user can rename those, so the name can be a person's.
+    /// </summary>
+    internal const string UsbDeviceNameLeftOut = "<USB device, name left out>";
+
+    /// <summary>What the name of a Bluetooth device is written as; see <see cref="UsbDeviceNameLeftOut"/>.</summary>
+    internal const string BluetoothDeviceNameLeftOut = "<Bluetooth device, name left out>";
 
     private readonly ISysfsFileSystem _fs;
     private readonly ICommandRunner _runner;
@@ -241,16 +251,31 @@ public sealed class LinuxCaptureWriter
         var text = _fs.ReadAllText(path);
         if (text == null) return;
 
-        Line("@@ file " + path);
+        // The bus that decides about the name is on the HID_ID line, which need not come before HID_NAME, so the
+        // lines are collected first and written once the bus is known.
+        string? leftOut = null;
+        var kept = new List<string>();
         foreach (var raw in text.Split('\n'))
         {
             var line = raw.Trim();
+            if (line.StartsWith("HID_ID=", StringComparison.Ordinal) && line.Length >= 11)
+            {
+                leftOut = NameLeftOut(line.Substring(7, 4));
+            }
+
             if (line.StartsWith("DRIVER=", StringComparison.Ordinal) ||
                 line.StartsWith("HID_ID=", StringComparison.Ordinal) ||
                 line.StartsWith("HID_NAME=", StringComparison.Ordinal))
             {
-                Line("| " + line);
+                kept.Add(line);
             }
+        }
+
+        Line("@@ file " + path);
+        foreach (var line in kept)
+        {
+            var nameLeftOut = line.StartsWith("HID_NAME=", StringComparison.Ordinal) ? leftOut : null;
+            Line("| " + (nameLeftOut == null ? line : "HID_NAME=" + nameLeftOut));
         }
     }
 
@@ -260,12 +285,38 @@ public sealed class LinuxCaptureWriter
         if (text == null) return;
 
         Line("@@ info input-devices");
+        string? leftOut = null;
         foreach (var raw in text.Split('\n'))
         {
             if (raw.StartsWith("U: Uniq=", StringComparison.Ordinal) || raw.StartsWith("P: Phys=", StringComparison.Ordinal)) continue;
+
+            // I: Bus=0003 Vendor=… belongs to the device whose lines follow it, up to the next I: line.
+            if (raw.StartsWith("I: Bus=", StringComparison.Ordinal) && raw.Length >= 11)
+            {
+                leftOut = NameLeftOut(raw.Substring(7, 4));
+            }
+            else if (leftOut != null && raw.StartsWith("N: Name=", StringComparison.Ordinal))
+            {
+                Line("| N: Name=\"" + leftOut + "\"");
+                continue;
+            }
+
             Line("| " + raw);
         }
     }
+
+    /// <summary>
+    /// What the name of a device on <paramref name="bus"/> is written as: a placeholder on USB and Bluetooth, the
+    /// two buses a device can be renamed on, so the name can be a person's; null on every other bus (I2C, i8042,
+    /// the platform), where the name is fixed by the hardware and stays. <paramref name="bus"/> is the four hex
+    /// digits after <c>HID_ID=</c> or <c>I: Bus=</c>. The same rule as in the capture script.
+    /// </summary>
+    private static string? NameLeftOut(string bus) => bus switch
+    {
+        "0003" => UsbDeviceNameLeftOut,
+        "0005" => BluetoothDeviceNameLeftOut,
+        _ => null
+    };
 
     // ---------------------------------------------------------------- primitives
 

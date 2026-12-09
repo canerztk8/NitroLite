@@ -19,16 +19,22 @@ namespace NitroLite.Windows;
 public sealed class ElevatedAutoStartService : IAutoStartService
 {
     private readonly ElevatedStartupService _service;
+    private readonly Func<bool> _repairLegacyRunEntry;
 
     /// <summary>The real Task Scheduler entry.</summary>
     public ElevatedAutoStartService() : this(new ElevatedStartupService())
     {
     }
 
-    /// <summary>A supplied service, so a test can drive the adapter without touching the task store.</summary>
-    public ElevatedAutoStartService(ElevatedStartupService service)
+    /// <summary>
+    /// A supplied service, so a test can drive the adapter without touching the task store.
+    /// <paramref name="repairLegacyRunEntry"/> replaces the one step that writes the Run key; a test passes a script
+    /// so that neither the task store nor the registry is touched.
+    /// </summary>
+    public ElevatedAutoStartService(ElevatedStartupService service, Func<bool>? repairLegacyRunEntry = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
+        _repairLegacyRunEntry = repairLegacyRunEntry ?? RepairLegacyRunEntry;
 
         // Two registrations would start NitroLite twice at logon. The task wins because the user just chose it, and
         // the Run entry the retired WPF build wrote is exactly the one that has to go.
@@ -67,8 +73,26 @@ public sealed class ElevatedAutoStartService : IAutoStartService
 
         // With the task gone the Run entry is the only autostart left, so it has to name an executable that exists.
         // A WPF-era entry pointing at the retired NitroLite.exe would fail at logon with nothing on screen to say why.
-        if (result.Applied) RepairLegacyRunEntry();
+        if (result.Applied) _repairLegacyRunEntry();
 
         return result.Applied;
+    }
+
+    /// <inheritdoc />
+    public async Task<AutoStartRegistration> ReconcileRegistrationAsync(CancellationToken cancellationToken = default)
+    {
+        var registration = await _service.InspectRegistrationAsync(cancellationToken).ConfigureAwait(false);
+
+        // Removing the task takes an administrator token. A prompt nobody asked for is not raised here: when this
+        // process is not elevated, the entry is reported and the switch on the settings page is what removes it.
+        if (registration != AutoStartRegistration.Untrusted || !_service.IsElevated)
+        {
+            return registration;
+        }
+
+        AppLog.Warn("Removing the registered autostart task",
+            "Its target can be changed without an administrator token, so the task must not be relied on.");
+        bool removed = await DisableAsync(cancellationToken).ConfigureAwait(false);
+        return removed ? AutoStartRegistration.None : AutoStartRegistration.Untrusted;
     }
 }

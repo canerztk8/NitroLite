@@ -118,6 +118,93 @@ public class SystemToolsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RestoreMuxSwitchAsync_RemovesOnlyTheLegacyTaskInTheRootFolder_AndOnlyWhenItRunsTheOldScript()
+    {
+        var script = await CaptureScriptAsync(() => SystemToolsService.RestoreMuxSwitchAsync());
+
+        // Looked up and removed by folder and name, never by name alone: a task of the same name in another folder
+        // is not the one the old scripts left behind, and this script never sees it.
+        Assert.Contains(@"$taskPath = '\'", script);
+        Assert.Contains("Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue", script);
+        Assert.Contains("Unregister-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Confirm:$false", script);
+        Assert.DoesNotContain("Get-ScheduledTask -TaskName 'AcerNitroSenseMuxRestore'", script);
+        Assert.DoesNotContain("Unregister-ScheduledTask -TaskName 'AcerNitroSenseMuxRestore'", script);
+
+        // The action is read before anything is removed, and it has to be the old script's: one of the two script
+        // names, or the command line both of them registered, which writes discrete_gpu_support.
+        const string check = @"if ($actionText -notmatch 'Restore-Mux-Setting\.ps1|Fix-NitroSense-Service\.ps1|discrete_gpu_support') {";
+        const string remove = "Unregister-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Confirm:$false";
+        var checkedAt = script.IndexOf(check, StringComparison.Ordinal);
+        var removedAt = script.IndexOf(remove, StringComparison.Ordinal);
+        Assert.True(checkedAt >= 0, "the action of the legacy task is not checked");
+        Assert.True(removedAt >= 0, "the legacy task is not removed");
+        Assert.True(checkedAt < removedAt, "the action has to be checked before the task is removed");
+
+        // A task that is not ours stops the repair before the value is written, so a failure leaves nothing half done.
+        var writtenAt = script.IndexOf("Set-ItemProperty -LiteralPath $regPath -Name 'discrete_gpu_support' -Value 1", StringComparison.Ordinal);
+        Assert.True(writtenAt >= 0, "the repair no longer writes discrete_gpu_support");
+        Assert.True(removedAt < writtenAt, "the legacy task is handled before the value is written");
+
+        // A removal that fails is not swallowed, and the task is looked up again afterwards.
+        Assert.DoesNotContain(remove + " -ErrorAction SilentlyContinue", script);
+        Assert.Equal(2, Occurrences(script, "Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath"));
+    }
+
+    [Fact]
+    public async Task RestoreMuxSwitchAsync_ScriptParsesAsPowerShell()
+    {
+        // The script is built by string concatenation, so a snippet that reads correctly in C# can still be invalid
+        // PowerShell, and the failure would only show up on a user's machine as an elevated script that exits
+        // without doing anything. Parsing compiles the text without running a single command.
+        if (!OperatingSystem.IsWindows()) return;
+
+        var script = await CaptureScriptAsync(() => SystemToolsService.RestoreMuxSwitchAsync());
+        string path = Path.Combine(Path.GetTempPath(), "nitrolite-parse-restore-mux-" + Guid.NewGuid().ToString("N") + ".ps1");
+        File.WriteAllText(path, script, System.Text.Encoding.UTF8);
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add(
+                "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('" +
+                path.Replace("'", "''") + "', [ref]$null, [ref]$e); " +
+                "if ($e) { $e | ForEach-Object { $_.Message }; exit 1 } else { exit 0 }");
+
+            using var process = System.Diagnostics.Process.Start(psi)!;
+            string stdout = process.StandardOutput.ReadToEnd();
+            string stderr = process.StandardError.ReadToEnd();
+            Assert.True(process.WaitForExit(30000), "PowerShell did not finish");
+
+            Assert.True(process.ExitCode == 0, "RestoreMuxSwitchAsync does not build valid PowerShell: " + stdout + stderr);
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { }
+        }
+    }
+
+    private static int Occurrences(string text, string part)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0;
+             at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    [Fact]
     public async Task RestoreMuxSwitchAsync_RepairsAnExistingKeyInsteadOfCreatingOne()
     {
         var script = await CaptureScriptAsync(() => SystemToolsService.RestoreMuxSwitchAsync());

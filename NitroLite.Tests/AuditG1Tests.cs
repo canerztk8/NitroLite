@@ -126,10 +126,15 @@ public class AuditG1Tests
     }
 
     [Fact]
-    public async Task AHandBackThatThrewIsTriedAgainOnTheNextStep()
+    public async Task AHandBackThatThrewIsTriedAgainAfterTheRetryInterval()
     {
+        // The "done" flag used to be set before the write, so a write that threw left it true and the fans were
+        // never handed back. It is not remembered as done — but a write that failed is asked for again at a slow
+        // rhythm rather than on every step (audit HW-32), so the second attempt is half a minute away.
+        var clock = new CleanupA1Tests.FakeClock();
         var hardware = new RecordingHardware { Sample = Hot(70), ThrowOnNextAuto = true };
         using var vm = await ReadyAsync(hardware);
+        vm.FanClock = clock.Now;
         await vm.RefreshTelemetryAsync();
         vm.CurveEnabled = true;
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
@@ -138,7 +143,14 @@ public class AuditG1Tests
         hardware.Sample = new MonitorData { CpuTemperature = 0, GpuTemperature = 0, IsFanRpmMeasured = false };
         await vm.RefreshTelemetryAsync();
 
-        // The first Auto write throws; the second one, on a later step, is the hand-back.
+        // The first Auto write throws, and is not repeated while the loop keeps stepping.
+        await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Auto) >= 1, 5000);
+        await Task.Delay(4000);
+        Assert.Equal(1, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
+
+        // Half a minute later, with the reading still gone, the hand-back is tried again and lands.
+        clock.Advance(31_000);
+        await vm.RefreshTelemetryAsync();
         await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Auto) >= 2, 5000);
         await WaitUntilAsync(() => vm.SelectedFanMode?.Mode == FanMode.Auto, 2000);
     }

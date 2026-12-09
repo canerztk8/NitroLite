@@ -154,11 +154,11 @@ public sealed class WmiWorkerServer : IDisposable
         {
             var clientUser = pipe.GetImpersonationUserName();
             using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-            if (!string.IsNullOrEmpty(clientUser) && !string.IsNullOrEmpty(identity.Name)
-                && !string.Equals(clientUser, identity.Name, StringComparison.OrdinalIgnoreCase))
+            if (!IsSameAccount(clientUser, identity.Name))
             {
-                AppLog.Warn("--wmi-worker connection refused",
-                    $"client account '{clientUser}', expected '{identity.Name}'");
+                // The two account names are not written. The log is scrubbed only for the name of the user this
+                // worker process runs as, so the client's name would reach the log file as it was.
+                AppLog.Warn("--wmi-worker connection refused", AccountMismatchDetail);
                 return false;
             }
         }
@@ -170,6 +170,18 @@ public sealed class WmiWorkerServer : IDisposable
 
         return true;
     }
+
+    /// <summary>The log line for a refused connection whose account is not the worker's. Names no account.</summary>
+    internal const string AccountMismatchDetail = "the client account is not the account the worker runs as";
+
+    /// <summary>
+    /// True when the client's account may be the worker's own. An account the pipe did not report on either side is
+    /// not a mismatch: the process id has already been checked by then, and a pipe that cannot report an account is
+    /// not a reason to refuse.
+    /// </summary>
+    internal static bool IsSameAccount(string? clientUser, string? workerUser) =>
+        string.IsNullOrEmpty(clientUser) || string.IsNullOrEmpty(workerUser)
+        || string.Equals(clientUser, workerUser, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Drops the current connection so the accept loop can take the next one.</summary>
     private void Disconnect()

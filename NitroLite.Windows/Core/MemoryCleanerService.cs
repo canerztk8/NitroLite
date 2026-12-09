@@ -331,24 +331,37 @@ public class MemoryCleanerService
     public const int ExitCopyUntrusted = 0x4E4C;
 
     /// <summary>
-    /// The elevated launch: copy <paramref name="verifiedTool"/> alone into a new folder under <c>%SystemRoot%\Temp</c>
-    /// whose DACL grants only Administrators and SYSTEM (inheritance off), re-check the copy's SHA-256 against
-    /// <see cref="KnownGoodSha256"/>, run it from there with <see cref="CleanArguments"/>, and delete the folder.
-    /// The script exits with the tool's exit code, or <see cref="ExitCopyUntrusted"/> when the copy does not match.
+    /// The elevated launch: copy <paramref name="verifiedTool"/> alone into a new folder under the Windows Temp
+    /// folder, resolved by the unelevated process, whose DACL grants only Administrators and SYSTEM (inheritance off),
+    /// re-check the copy's SHA-256 against <see cref="KnownGoodSha256"/>, run it from there with
+    /// <see cref="CleanArguments"/>, and delete the folder. The script exits with the tool's exit code, or
+    /// <see cref="ExitCopyUntrusted"/> when the copy does not match.
     /// </summary>
     /// <remarks>
-    /// <c>%SystemRoot%\Temp</c> lets users create entries but not delete or rename other users' entries, so the folder
-    /// cannot be swapped once it exists, and its name is a fresh GUID. Nothing in it can be written by the user, so no
-    /// <c>.config</c> or DLL can be placed beside the exe; the working directory is the same folder.
+    /// <para>
+    /// The Windows Temp folder lets users create entries but not delete or rename other users' entries, so the folder
+    /// cannot be swapped once it exists, and its name is a fresh GUID. Nothing in it can be written by the user, so
+    /// no <c>.config</c> or DLL can be placed beside the exe; the working directory is the same folder.
+    /// </para>
+    /// <para>
+    /// The folder is fixed text written in by <see cref="WindowsPaths.WindowsFolderForScript"/>, never read from the
+    /// environment: the user can redefine the SystemRoot variable for this elevated process, and would then own the
+    /// parent of the folder the tool runs from. After the folder is created it is checked to be under that root and
+    /// not to be a link, before the copy is taken.
+    /// </para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">When the Windows folder cannot be resolved; the tool is then not run.</exception>
     internal static string BuildIsolatedLaunchScript(string verifiedTool)
     {
         var known = string.Join(", ", KnownGoodSha256.Select(h => "'" + Loc.PsQuote(h.ToLowerInvariant()) + "'"));
+        string win = WindowsPaths.WindowsFolderForScript();
         return @"
 $ErrorActionPreference = 'Stop'
 $src = '" + Loc.PsQuote(verifiedTool) + @"'
 $known = @(" + known + @")
-$dir = Join-Path (Join-Path $env:SystemRoot 'Temp') ('nitrolite-wmc-' + [guid]::NewGuid().ToString('N'))
+$win = '" + win + @"'
+$tempRoot = [IO.Path]::GetFullPath((Join-Path $win 'Temp')).TrimEnd('\') + '\'
+$dir = Join-Path $tempRoot ('nitrolite-wmc-' + [guid]::NewGuid().ToString('N'))
 $code = 1
 try {
     $acl = New-Object System.Security.AccessControl.DirectorySecurity
@@ -359,6 +372,13 @@ try {
     }
     if (Test-Path -LiteralPath $dir) { throw 'the folder already exists' }
     [void][System.IO.Directory]::CreateDirectory($dir, $acl)
+    # The folder just created must be the one under the fixed root, and not a link put in its place. Checked before
+    # the copy is taken, so nothing runs from anywhere else.
+    $created = Get-Item -LiteralPath $dir -Force
+    if (-not ([IO.Path]::GetFullPath($created.FullName).StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'the isolated folder is not under the Windows Temp folder'
+    }
+    if (($created.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'the isolated folder is a link' }
     $dst = Join-Path $dir '" + ToolFileName + @"'
     [System.IO.File]::Copy($src, $dst, $false)
     $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -428,7 +448,20 @@ exit $code
             // can write to — the data folder, the winget links, a portable or scoop install — would run inside the
             // elevated process. An elevated helper copies the exe alone into a fresh folder only administrators can
             // write to, checks the copy's digest again there, runs it from that folder and deletes it.
-            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(BuildIsolatedLaunchScript(tool)));
+            string script;
+            try
+            {
+                script = BuildIsolatedLaunchScript(tool);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // No Windows folder, no folder to isolate the copy in: nothing is started, and no prompt is raised.
+                AppLog.Warn("The memory cleaner was not run", ex.Message);
+                result.Error = "The Windows folder could not be determined; the tool was not started.";
+                return result;
+            }
+
+            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
             var startInfo = new ProcessStartInfo(WindowsPaths.WindowsPowerShell)
             {
                 UseShellExecute = true,

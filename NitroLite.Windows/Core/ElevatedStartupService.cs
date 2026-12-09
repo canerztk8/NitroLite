@@ -93,6 +93,7 @@ public sealed class ElevatedStartupService
     private readonly Func<string?> _userId;
     private readonly Func<string> _tempFilePath;
     private readonly Func<string, string, string, string, string?> _registerTask;
+    private readonly Func<string, AutoStartRefusal> _checkLocation;
 
     /// <summary>
     /// Every dependency is injectable so the XML, the mutual exclusion and the cancelled prompt can be tested without
@@ -103,13 +104,20 @@ public sealed class ElevatedStartupService
     /// arguments and the user SID; returns null on success and the reason on failure. The default is
     /// <see cref="TryRegisterWithCom"/>; the tests inject a stub so a run never touches the real Task Scheduler.
     /// </param>
+    /// <param name="checkLocation">
+    /// Decides whether the executable may be registered where it sits: <see cref="AutoStartRefusal.None"/> when it
+    /// may, otherwise the reason. The default is <see cref="CheckLocation"/>, which reads the real permissions of the
+    /// file and of every folder above it; the tests inject an answer so a case about another gate can name a path
+    /// that does not exist.
+    /// </param>
     public ElevatedStartupService(
         IProcessRunner? runner = null,
         Func<bool>? isElevated = null,
         Func<string?>? executablePath = null,
         Func<string?>? userId = null,
         Func<string>? tempFilePath = null,
-        Func<string, string, string, string, string?>? registerTask = null)
+        Func<string, string, string, string, string?>? registerTask = null,
+        Func<string, AutoStartRefusal>? checkLocation = null)
     {
         _runner = runner ?? new ProcessRunner();
         _isElevated = isElevated ?? MemoryCleanerService.IsRunningAsAdministrator;
@@ -117,7 +125,11 @@ public sealed class ElevatedStartupService
         _userId = userId ?? CurrentUserSid;
         _tempFilePath = tempFilePath ?? (() => Path.Combine(Path.GetTempPath(), $"nitrolite-task-{Guid.NewGuid():N}.xml"));
         _registerTask = registerTask ?? TryRegisterWithCom;
+        _checkLocation = checkLocation ?? CheckLocation;
     }
+
+    /// <summary>True when this process already holds an administrator token, so a change raises no prompt.</summary>
+    public bool IsElevated => _isElevated();
 
     /// <summary>The current user's SID, which is what the task's principal and logon trigger are keyed on.</summary>
     public static string? CurrentUserSid()
@@ -360,7 +372,97 @@ public sealed class ElevatedStartupService
         int end = xml.IndexOf(close, start, StringComparison.OrdinalIgnoreCase);
         if (end < 0) return "";
 
-        return xml[start..end].Trim();
+        // The command is quoted in the definition, and an XML writer may spell a quote as &quot;. Both are the same
+        // command, and the path handed to the location gate has to be the one the task engine runs.
+        return DecodeXmlText(xml[start..end].Trim());
+    }
+
+    private static string DecodeXmlText(string text) =>
+        text.Replace("&quot;", "\"")
+            .Replace("&apos;", "'")
+            .Replace("&lt;", "<")
+            .Replace("&gt;", ">")
+            .Replace("&amp;", "&");
+
+    /// <summary>
+    /// Decides whether the executable may be registered for a sign-in launch with an administrator token and no
+    /// prompt, from the real permissions of the file and of every folder above it. The two questions are asked in
+    /// the order that gives the user the more useful reason.
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>
+    /// <see cref="DirectoryTrust.IsExecutableTrusted(string)"/> — another account can change the file, its folder or
+    /// a folder above it. This is the same predicate the elevated WMI helper is launched behind (WmiWorkerLauncher):
+    /// the two paths hand out the same thing, an administrator token for a file at a path, so they have to agree
+    /// about which paths are safe.
+    /// </item>
+    /// <item>
+    /// <see cref="DirectoryTrust.IsAdministratorOnly(string)"/> — the signed-in user can change the file, add a file
+    /// beside it, or owns something on the way to it. The helper question allows the user, because the user approves
+    /// that launch every time; this one does not, because nobody approves it.
+    /// </item>
+    /// </list>
+    /// <para>
+    /// Both refuse what they cannot read. The entry is registered once and runs at every sign-in after that, so a
+    /// location nobody could check is not a location to hand an administrator token to.
+    /// </para>
+    /// </remarks>
+    public static AutoStartRefusal CheckLocation(string exePath)
+    {
+        if (!DirectoryTrust.IsExecutableTrusted(exePath, out var reason))
+        {
+            AppLog.Warn("The autostart location was refused", reason ?? exePath);
+            return AutoStartRefusal.WritableFolder;
+        }
+
+        if (!DirectoryTrust.IsAdministratorOnly(exePath, out reason))
+        {
+            AppLog.Warn("The autostart location can be changed by the signed-in user", reason ?? exePath);
+            return AutoStartRefusal.UserWritableFolder;
+        }
+
+        return AutoStartRefusal.None;
+    }
+
+    /// <summary>
+    /// Reads the task that is registered and decides whether it may stay. Nothing is changed here.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An entry this build would refuse to create may still be registered: an earlier build pointed it at a folder
+    /// under the profile, and it still launches whatever is at that path with an administrator token at every
+    /// sign-in. So the command is read back from the task definition and asked the same question
+    /// (<see cref="CheckLocation"/>).
+    /// </para>
+    /// <para>
+    /// The query is not elevated, and it does not have to be: reading a task is allowed to the account it runs as.
+    /// A definition that cannot be read is answered <see cref="AutoStartRegistration.Untrusted"/> rather than
+    /// trusted: an entry nobody can check is an entry nobody can vouch for.
+    /// </para>
+    /// </remarks>
+    public async Task<AutoStartRegistration> InspectRegistrationAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await IsEnabledAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return AutoStartRegistration.None;
+        }
+
+        var result = await _runner.RunAsync(
+            "schtasks.exe", $"/Query /TN \"{TaskName}\" /XML", elevate: false, cancellationToken).ConfigureAwait(false);
+
+        string command = result.Success ? ReadCommandFromTaskXml(result.StandardOutput) : "";
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            AppLog.Warn("The registered autostart task could not be read",
+                $"exit code {result.ExitCode}: {FirstLine(result.StandardError)}");
+            return AutoStartRegistration.Untrusted;
+        }
+
+        string target = Unquote(Environment.ExpandEnvironmentVariables(command));
+        return _checkLocation(target) == AutoStartRefusal.None
+            ? AutoStartRegistration.Trusted
+            : AutoStartRegistration.Untrusted;
     }
 
     /// <summary>
@@ -400,15 +502,18 @@ public sealed class ElevatedStartupService
         // and the logon that runs it. The task is registered at HighestAvailable, so that replacement would run with
         // an administrator token and no prompt.
         //
-        // This is the same predicate the elevated WMI helper is launched behind (WmiWorkerLauncher), and the two
-        // paths hand out the same thing — an administrator token for a file at a path — so they have to agree about
-        // which paths are safe. Without this, the app refuses to elevate the helper from C:\WinTools and then
-        // happily registers a logon task there.
-        if (!DirectoryTrust.IsExecutableTrusted(exePath))
+        // The second question is the one the audit added: the signed-in user's own processes, at medium integrity,
+        // must not be able to change the file either. The task runs at sign-in with no prompt, so a folder under the
+        // profile — which the UAC-asking helper path accepts, because the user approves that launch every time — is
+        // not a home for it.
+        var location = _checkLocation(exePath);
+        if (location != AutoStartRefusal.None)
         {
-            var refused = Fail("the executable sits in a folder another local account can write to, so it must not be " +
-                               $"registered for an elevated autostart: {exePath}");
-            LastRefusal = AutoStartRefusal.WritableFolder;
+            string why = location == AutoStartRefusal.WritableFolder
+                ? "the executable sits in a folder another local account can write to"
+                : "the executable sits in a folder the signed-in user can change without an administrator token";
+            var refused = Fail($"{why}, so it must not be registered for an elevated autostart: {exePath}");
+            LastRefusal = location;
             return refused;
         }
 

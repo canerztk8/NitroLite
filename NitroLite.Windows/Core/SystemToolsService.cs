@@ -22,14 +22,14 @@ public static class SystemToolsService
     private static readonly char[] ErrorLineBreaks = { '\r', '\n' };
 
     /// <summary>
-    /// Fixes keyboard RGB backlight service (AcerLightingService) registry path and startup type,
-    /// then restarts AcerLightingService and AASSvc.
+    /// The two functions both service repairs use to accept a service image. They are the ones
+    /// <see cref="BuildUndoRepairScript"/> defines for itself: a path is accepted only when it is a plain path (no
+    /// arguments) to an existing, Acer-signed <c>.exe</c> under one of <c>$trustedRoots</c>. The repair scripts list
+    /// their candidates from the driver store and check the signature there; this gate is applied once more to the
+    /// path that is about to be written into a SYSTEM service, so a change to the listing cannot let anything else
+    /// through. The calling script defines <c>$trustedRoots</c> first.
     /// </summary>
-    public static async Task<ToolExecutionResult> FixKeyboardLightingAsync()
-    {
-        string script = @"
-$ErrorActionPreference = 'Stop'
-$repo = Join-Path $env:windir 'System32\DriverStore\FileRepository'
+    internal const string TrustedImageGate = @"
 function Test-AcerSigned([string]$path) {
     try {
         $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
@@ -38,6 +38,74 @@ function Test-AcerSigned([string]$path) {
         return ($sig.SignerCertificate.Subject -match 'Acer')
     } catch { return $false }
 }
+function Resolve-TrustedImage([string]$image) {
+    if ([string]::IsNullOrWhiteSpace($image)) { return $null }
+    $p = $image.Trim()
+    if ($p.StartsWith('""')) {
+        if ($p.Length -lt 3 -or -not $p.EndsWith('""')) { return $null }
+        $p = $p.Substring(1, $p.Length - 2)
+    }
+    if ($p.IndexOf('""') -ge 0) { return $null }
+    $p = [Environment]::ExpandEnvironmentVariables($p)
+    if (-not [IO.Path]::IsPathRooted($p)) { return $null }
+    $full = [IO.Path]::GetFullPath($p)
+    if (-not $full.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $inside = $false
+    foreach ($r in $trustedRoots) {
+        $root = [IO.Path]::GetFullPath($r).TrimEnd('\') + '\'
+        if ($full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { $inside = $true }
+    }
+    if (-not $inside) { return $null }
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { return $null }
+    if (-not (Test-AcerSigned $full)) { return $null }
+    return $full
+}
+";
+
+    /// <summary>
+    /// The statement that gives an elevated script the Windows folder, as fixed text resolved by the unelevated
+    /// process (<see cref="WindowsPaths.WindowsFolderForScript"/>). Null when no folder could be resolved: the tool
+    /// then starts nothing, because an elevated script that cannot say where Windows is has no root to trust.
+    /// </summary>
+    private static string? WindowsFolderLine()
+    {
+        try
+        {
+            return "$win = '" + WindowsPaths.WindowsFolderForScript() + "'";
+        }
+        catch (InvalidOperationException ex)
+        {
+            AppLog.Warn("The Windows folder could not be resolved; nothing was started", ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>What a tool answers when it would have started an elevated script and did not.</summary>
+    private static ToolExecutionResult NothingStarted() => new()
+    {
+        Success = false,
+        Message = Loc.T("Windows klasörü belirlenemedi; yükseltilmiş işlem başlatılmadı. Hiçbir ayar değiştirilmedi.")
+    };
+
+    /// <summary>
+    /// Fixes keyboard RGB backlight service (AcerLightingService) registry path and startup type,
+    /// then restarts AcerLightingService and AASSvc.
+    /// </summary>
+    public static async Task<ToolExecutionResult> FixKeyboardLightingAsync()
+    {
+        string? win = WindowsFolderLine();
+        if (win == null) return NothingStarted();
+
+        string script = @"
+$ErrorActionPreference = 'Stop'
+# The Windows folder is fixed text, resolved by the unelevated app through the known-folder API. It is never read
+# from the environment: a user's HKCU\Environment can redefine those variables for this elevated process, and this
+# root is
+# what keeps a SYSTEM service's image inside the driver store.
+" + win + @"
+$repo = Join-Path $win 'System32\DriverStore\FileRepository'
+$trustedRoots = @($repo)
+" + TrustedImageGate + @"
 $dirs = Get-ChildItem -Path $repo -Filter 'predatorservice.inf_amd64_*' -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
 $lightingExe = $null
 foreach ($d in $dirs) {
@@ -45,6 +113,11 @@ foreach ($d in $dirs) {
     # The path is written into a SYSTEM service, so only an Acer-signed binary may be used.
     if ((Test-Path -LiteralPath $c -PathType Leaf) -and (Test-AcerSigned $c)) { $lightingExe = $c; break }
 }
+if (-not $lightingExe) { throw '" + Loc.Ps("AcerLightingService.exe surucu deposunda bulunamadi veya imzasi gecerli degil.") + @"' }
+
+# The path that is about to be written goes through the gate the undo script uses, so both scripts accept exactly
+# the same paths: an existing Acer-signed file under the driver store this script listed.
+$lightingExe = Resolve-TrustedImage $lightingExe
 if (-not $lightingExe) { throw '" + Loc.Ps("AcerLightingService.exe surucu deposunda bulunamadi veya imzasi gecerli degil.") + @"' }
 
 # The previous registry values are kept so a repair that does not end in a running service can be undone.
@@ -61,7 +134,7 @@ try {
     Stop-Service -Name 'AcerLightingService' -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 600
 
-    Set-ItemProperty -LiteralPath $svcKey -Name 'ImagePath' -Value $lightingExe -Force
+    Set-ItemProperty -LiteralPath $svcKey -Name 'ImagePath' -Value ('""' + $lightingExe + '""') -Force
     Set-ItemProperty -LiteralPath $svcKey -Name 'Start' -Value 2 -Type DWord -Force
     Set-Service -Name 'AcerLightingService' -StartupType Automatic -ErrorAction SilentlyContinue
 
@@ -99,17 +172,19 @@ exit 0
     /// </summary>
     public static async Task<ToolExecutionResult> FixAcerServicesAsync()
     {
+        string? win = WindowsFolderLine();
+        if (win == null) return NothingStarted();
+
         string script = @"
 $ErrorActionPreference = 'Stop'
-$repo = Join-Path $env:windir 'System32\DriverStore\FileRepository'
-function Test-AcerSigned([string]$path) {
-    try {
-        $sig = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop
-        if ($sig.Status -ne 'Valid') { return $false }
-        if ($null -eq $sig.SignerCertificate) { return $false }
-        return ($sig.SignerCertificate.Subject -match 'Acer')
-    } catch { return $false }
-}
+# The Windows folder is fixed text, resolved by the unelevated app through the known-folder API. It is never read
+# from the environment: a user's HKCU\Environment can redefine those variables for this elevated process, and this
+# root is
+# what keeps a SYSTEM service's image inside the driver store.
+" + win + @"
+$repo = Join-Path $win 'System32\DriverStore\FileRepository'
+$trustedRoots = @($repo)
+" + TrustedImageGate + @"
 $dirs = @(Get-ChildItem -Path $repo -Filter 'predatorservice.inf_amd64_*' -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
 # The package the services already run from comes first. The newest folder by date is only a guess — a driver store
 # can hold an older package that was touched last — and replacing a working image path with it is the repair that
@@ -147,6 +222,12 @@ foreach ($d in $dirs) {
 }
 if (-not $centralExe) { throw '" + Loc.Ps("Gerekli Acer servis dosyalari (AcerCentralService / AcerLightingService) surucu deposunda bulunamadi veya imzalari gecerli degil.") + @"' }
 
+# The paths that are about to be written go through the gate the undo script uses, so both scripts accept exactly
+# the same paths: existing Acer-signed files under the driver store this script listed.
+$centralExe = Resolve-TrustedImage $centralExe
+$lightingExe = Resolve-TrustedImage $lightingExe
+if (-not $centralExe -or -not $lightingExe) { throw '" + Loc.Ps("Gerekli Acer servis dosyalari (AcerCentralService / AcerLightingService) surucu deposunda bulunamadi veya imzalari gecerli degil.") + @"' }
+
 # Both service images are SYSTEM binaries; the previous values are kept so a failed repair can be undone.
 $agentKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\AASSvc'
 $lightingKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\AcerLightingService'
@@ -169,9 +250,9 @@ try {
     Stop-Process -Name 'AcerAgentService','AcerHardwareService','AcerCentralService','NitroSense' -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 600
 
-    Set-ItemProperty -LiteralPath $agentKey -Name 'ImagePath' -Value $centralExe -Force
+    Set-ItemProperty -LiteralPath $agentKey -Name 'ImagePath' -Value ('""' + $centralExe + '""') -Force
     Set-ItemProperty -LiteralPath $agentKey -Name 'Start' -Value 2 -Type DWord -Force
-    Set-ItemProperty -LiteralPath $lightingKey -Name 'ImagePath' -Value $lightingExe -Force
+    Set-ItemProperty -LiteralPath $lightingKey -Name 'ImagePath' -Value ('""' + $lightingExe + '""') -Force
     Set-ItemProperty -LiteralPath $lightingKey -Name 'Start' -Value 2 -Type DWord -Force
 
     Set-Service -Name 'AASSvc' -StartupType Automatic -ErrorAction SilentlyContinue
@@ -223,6 +304,26 @@ $regPath = 'HKLM:\SOFTWARE\OEM\AcerAgentService\AdvanceSettings'
 if (-not (Test-Path -LiteralPath $regPath)) {
     throw '" + Loc.Ps("Acer Agent ayar anahtari bulunamadi; bu bilgisayarda MUX switch kaydi yok.") + @"'
 }
+
+# The logon task that older versions of Restore-Mux-Setting.ps1 / Fix-NitroSense-Service.ps1 left behind is removed
+# first, before anything is written. Only the task of that name in the root folder is looked at, and only when its
+# action is that old script: one of the two file names, or the command line both of them registered, which writes
+# discrete_gpu_support. A task with another action is not ours to remove. It is left alone and the repair stops
+# here with nothing changed, instead of deleting it or reporting a cleanup that did not happen.
+$taskName = 'AcerNitroSenseMuxRestore'
+$taskPath = '\'
+$oldTask = Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue
+if ($null -ne $oldTask) {
+    $actionText = ($oldTask.Actions | ForEach-Object { ""$($_.Execute) $($_.Arguments)"" }) -join ""`n""
+    if ($actionText -notmatch 'Restore-Mux-Setting\.ps1|Fix-NitroSense-Service\.ps1|discrete_gpu_support') {
+        throw ('AcerNitroSenseMuxRestore: the task in the root folder does not run Restore-Mux-Setting.ps1 / Fix-NitroSense-Service.ps1, so it was left alone and nothing was changed. Its action: ' + $actionText)
+    }
+    Unregister-ScheduledTask -TaskName $taskName -TaskPath $taskPath -Confirm:$false
+    if (Get-ScheduledTask -TaskName $taskName -TaskPath $taskPath -ErrorAction SilentlyContinue) {
+        throw 'AcerNitroSenseMuxRestore could not be removed; nothing was changed.'
+    }
+}
+
 $old = $null
 try { $old = (Get-ItemProperty -LiteralPath $regPath -Name 'discrete_gpu_support' -ErrorAction Stop).discrete_gpu_support } catch { }
 
@@ -232,12 +333,6 @@ if ($written -ne 1) {
     if ($null -ne $old) { try { Set-ItemProperty -LiteralPath $regPath -Name 'discrete_gpu_support' -Value ([int]$old) -Type DWord -Force } catch { } }
     throw '" + Loc.Ps("discrete_gpu_support yazilamadi.") + @"'
 }
-
-$oldTask = Get-ScheduledTask -TaskName 'AcerNitroSenseMuxRestore' -ErrorAction SilentlyContinue
-if ($null -ne $oldTask) {
-    Unregister-ScheduledTask -TaskName 'AcerNitroSenseMuxRestore' -Confirm:$false -ErrorAction SilentlyContinue
-}
-
 Start-Service -Name 'AcerQAAgentSvis' -ErrorAction SilentlyContinue
 Stop-Process -Name 'NitroSense' -Force -ErrorAction SilentlyContinue
 exit 0
@@ -591,6 +686,10 @@ if ($null -ne $backup.mux) {
     /// </remarks>
     public static async Task<ToolExecutionResult> OptimizePcAsync()
     {
+        // Asked first: without the Windows folder there is no script to run, and the undo record must not be
+        // written for a run that changes nothing.
+        if (WindowsFolderLine() == null) return NothingStarted();
+
         string backupPath = OptimizeBackupPath;
 
         // The undo record is read first and written before the first change. A second run must not replace the
@@ -669,6 +768,9 @@ if ($null -ne $backup.mux) {
             .Where(wanted.Contains)
             .Select(name => "'" + Loc.PsQuote(name) + "'");
         string taskList = "@(" + string.Join(", ", tasks) + ")";
+        // Throws when no Windows folder can be resolved; OptimizePcAsync asks for the folder before anything else.
+        string win = WindowsFolderLine()
+            ?? throw new InvalidOperationException("The Windows folder could not be resolved.");
 
         return @"
 $ErrorActionPreference = 'Stop'
@@ -676,6 +778,7 @@ $errs = @()
 
 # The undo record was written by the unelevated app before this script was started. This script writes nothing
 # into the user's data folder.
+" + win + @"
 $gfxPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
 $ceip = '" + Loc.PsQuote(CeipTaskPath) + @"'
 $idleServices = 'ClickToRunSvc', 'Plastic Server 6'
@@ -705,9 +808,10 @@ if (Test-Path 'D:\') {
 }
 
 # Windows Temp cache: top-level files only. Recursing would follow junctions that any user can create
-# under C:\Windows\Temp and delete files elsewhere with administrator rights.
+# under the Windows Temp folder and delete files elsewhere with administrator rights. The folder is the fixed
+# one named at the top of this script, never taken from the environment, which the user can point somewhere else.
 try {
-    Get-ChildItem -LiteralPath (Join-Path $env:windir 'Temp') -Force -ErrorAction Stop |
+    Get-ChildItem -LiteralPath (Join-Path $win 'Temp') -Force -ErrorAction Stop |
         Where-Object { -not $_.PSIsContainer -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
         ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } }
 } catch { $errs += ('Temp: ' + $_.Exception.Message) }

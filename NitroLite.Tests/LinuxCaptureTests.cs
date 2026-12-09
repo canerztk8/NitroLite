@@ -3,6 +3,7 @@ using NitroLite.Core;
 using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Wmi;
 using NitroLite.Linux;
+using NitroLite.Linux.Sysfs;
 using Xunit;
 
 namespace NitroLite.Tests;
@@ -157,6 +158,84 @@ public class LinuxCaptureTests
         Assert.NotNull(sample);
         Assert.Equal("NVIDIA GeForce RTX 4070 Laptop GPU", sample!.Name);
         Assert.Equal(48, sample.TemperatureC);
+    }
+
+    [Fact]
+    public void InAppCapture_LeavesOutTheNamesOfUsbAndBluetoothDevices()
+    {
+        // The rule of the script, in the capture the app writes itself: a USB or Bluetooth device carries the name
+        // its owner gave it, so the name is left out and the ids stay, which is what the Linux backend recognises a
+        // controller by. A name on another bus (I2C, i8042, the platform) is fixed by the hardware and is written.
+        var fs = new InMemorySysfsFileSystem();
+        fs.WithDirectory("/sys/class/hidraw/hidraw0");
+        fs.WithFile("/sys/class/hidraw/hidraw0/device/uevent",
+            "DRIVER=hid-generic\nHID_ID=0003:000004B3:0000A901\nHID_NAME=Zorblat Quimby Headset\n" +
+            "HID_PHYS=usb-0000:00:14.0-6/input0\nHID_UNIQ=541505796617\nMODALIAS=hid:b0003g0001v000004B3p0000A901\n");
+        fs.WithDirectory("/sys/class/hidraw/hidraw1");
+        fs.WithFile("/sys/class/hidraw/hidraw1/device/uevent",
+            "DRIVER=hid-generic\nHID_ID=0005:0000048D:0000C966\nHID_NAME=Xanadu Mythic Pad\n" +
+            "HID_PHYS=aa:bb:cc:dd:ee:ff\nHID_UNIQ=\n");
+        fs.WithDirectory("/sys/class/hidraw/hidraw2");
+        fs.WithFile("/sys/class/hidraw/hidraw2/device/uevent",
+            "DRIVER=i2c_hid_acpi\nHID_ID=0018:00000CF2:00005130\nHID_NAME=ENEK5130:00 0CF2:5130\n" +
+            "HID_PHYS=i2c-ENEK5130:00\n");
+        // The kernel writes HID_ID before HID_NAME, but the rule follows the bus, not the order of the lines.
+        fs.WithDirectory("/sys/class/hidraw/hidraw3");
+        fs.WithFile("/sys/class/hidraw/hidraw3/device/uevent",
+            "HID_NAME=Quimby First\nDRIVER=hid-generic\nHID_ID=0003:0000373B:000012DA\n");
+        fs.WithFile("/proc/bus/input/devices",
+            "I: Bus=0011 Vendor=0001 Product=0001 Version=ab41\nN: Name=\"AT Translated Set 2 keyboard\"\n" +
+            "P: Phys=isa0060/serio0/input0\nS: Sysfs=/devices/platform/i8042/serio0/input/input3\nU: Uniq=\n\n" +
+            "I: Bus=0003 Vendor=04b3 Product=a901 Version=0111\nN: Name=\"Zorblat Quimby Headset\"\n" +
+            "P: Phys=usb-0000:00:14.0-6/input0\nS: Sysfs=/devices/pci0000:00/usb1/1-6/input/input8\nU: Uniq=\n\n" +
+            "I: Bus=0005 Vendor=048d Product=c966 Version=0000\nN: Name=\"Xanadu Mythic Pad\"\n" +
+            "P: Phys=aa:bb:cc:dd:ee:ff\nS: Sysfs=/devices/pci0000:00/usb1/1-8/input/input9\nU: Uniq=aa:bb:cc:dd:ee:ff\n\n" +
+            "I: Bus=0018 Vendor=04f3 Product=3215 Version=0100\nN: Name=\"ELAN0524:00 04F3:3215\"\n" +
+            "P: Phys=i2c-ELAN0524:00\nS: Sysfs=...\nU: Uniq=\n\n" +
+            "I: Bus=0019 Vendor=0000 Product=0000 Version=0000\nN: Name=\"Acer WMI hotkeys\"\n" +
+            "P: Phys=\nS: Sysfs=...\nU: Uniq=\n");
+
+        var text = new LinuxCaptureWriter(fs, new NoTools(), _ => null)
+            .Capture(new DateTime(2026, 11, 21, 12, 0, 0, DateTimeKind.Utc));
+
+        // The names a person chose are gone, whichever line they stood on and in whichever order the file had them.
+        Assert.DoesNotContain("Zorblat", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Quimby", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Xanadu", text, StringComparison.Ordinal);
+        Assert.Contains("| HID_NAME=<USB device, name left out>", text, StringComparison.Ordinal);
+        Assert.Contains("| HID_NAME=<Bluetooth device, name left out>", text, StringComparison.Ordinal);
+        Assert.Contains("| N: Name=\"<USB device, name left out>\"", text, StringComparison.Ordinal);
+        Assert.Contains("| N: Name=\"<Bluetooth device, name left out>\"", text, StringComparison.Ordinal);
+
+        // Everything the backend needs is still there.
+        Assert.Contains("| HID_ID=0003:000004B3:0000A901", text, StringComparison.Ordinal);
+        Assert.Contains("| HID_ID=0005:0000048D:0000C966", text, StringComparison.Ordinal);
+        Assert.Contains("| I: Bus=0003 Vendor=04b3 Product=a901 Version=0111", text, StringComparison.Ordinal);
+        Assert.Contains("| HID_NAME=ENEK5130:00 0CF2:5130", text, StringComparison.Ordinal);
+        Assert.Contains("| N: Name=\"ELAN0524:00 04F3:3215\"", text, StringComparison.Ordinal);
+        Assert.Contains("| N: Name=\"AT Translated Set 2 keyboard\"", text, StringComparison.Ordinal);
+        Assert.Contains("| N: Name=\"Acer WMI hotkeys\"", text, StringComparison.Ordinal);
+
+        // The lines that were already left out still are.
+        Assert.DoesNotContain("HID_PHYS", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("HID_UNIQ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("| U: Uniq=", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("| P: Phys=", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("541505796617", text, StringComparison.Ordinal);
+
+        // And the replay reads a placeholder like any other line.
+        var replay = LinuxCapture.Parse(text);
+        Assert.Contains("HID_NAME=<Bluetooth device, name left out>",
+            replay.FileSystem.ReadAllText("/sys/class/hidraw/hidraw1/device/uevent"), StringComparison.Ordinal);
+        Assert.Contains("N: Name=\"<USB device, name left out>\"", replay.Info["input-devices"], StringComparison.Ordinal);
+    }
+
+    /// <summary>A machine that has none of the tools the capture runs, so the output holds the files and nothing else.</summary>
+    private sealed class NoTools : ICommandRunner
+    {
+        public string? Find(string name) => null;
+
+        public CommandResult Run(string fileName, IReadOnlyList<string> arguments, TimeSpan timeout) => new(1, "", "");
     }
 
     [Fact]

@@ -1134,21 +1134,33 @@ public sealed partial class MainViewModel
         RefreshHelperFolderWarning();
         if (_batteryHealth == null) return;
 
-        // A replug changes the state sentence and the remaining-time row, and waiting up to a minute for it would make
-        // the card look stuck. The comparison is free after the first tick.
+        // A replug changes the state sentence and the remaining-time row, and waiting up to the next periodic read for
+        // it would make the card look stuck. The comparison is free after the first tick.
         if (_lastBatteryOnAc != OnAcPower)
         {
-            _lastBatteryOnAc = OnAcPower;
-            await RefreshBatteryHealthAsync().ConfigureAwait(true);
+            // Marked as seen only once a read has really been started for it. A read that is still out — the battery
+            // page's, say — makes the refresh return at once, and marking the change here all the same left the card
+            // on the old source's figures until the periodic read, five minutes away. Left unmarked, every tick asks
+            // again, and the first one after the read has finished gets it.
+            //
+            // The value that caused the refresh is the one marked, not whatever the power source is by the time the
+            // read has answered: a plug that changed again while the read was out is a new change, and the next tick
+            // has to see it.
+            bool? onAc = OnAcPower;
+            if (await RefreshBatteryHealthAsync().ConfigureAwait(true)) _lastBatteryOnAc = onAc;
             return;
         }
 
         if (PeriodElapsed(ref _lastBatteryHealthMs, BatteryHealthPeriodMs)) await RefreshBatteryHealthAsync().ConfigureAwait(true);
     }
 
-    private async Task RefreshBatteryHealthAsync()
+    /// <returns>
+    /// True when a read was started for this call. False when there is nothing to read, or when a read is still
+    /// running — one caller's slow read is not another caller's refresh.
+    /// </returns>
+    private async Task<bool> RefreshBatteryHealthAsync()
     {
-        if (_batteryHealth == null || _batteryBusy) return;
+        if (_batteryHealth == null || _batteryBusy) return false;
 
         _batteryBusy = true;
         try
@@ -1170,6 +1182,8 @@ public sealed partial class MainViewModel
         {
             _batteryBusy = false;
         }
+
+        return true;
     }
 
     private void RefreshWearTrend()

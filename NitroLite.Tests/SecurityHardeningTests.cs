@@ -24,6 +24,10 @@ namespace NitroLite.Tests;
 public class SecurityHardeningTests
 {
     private const string UserSid = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+    /// <summary>
+    /// A path that does not exist. The location gate reads the real permissions of the executable and refuses what it
+    /// cannot read, so the cases that are about another gate answer that gate with a script (checkLocation).
+    /// </summary>
     private const string InstalledExe = @"C:\Program Files\NitroLite\NitroLite.Desktop.exe";
 
     // ---------------------------------------------------------------- SEC-01: no secret on the command line
@@ -88,7 +92,8 @@ public class SecurityHardeningTests
             isElevated: () => false,
             executablePath: () => Path.Combine(Path.GetTempPath(), "NitroLite.Desktop.exe"),
             userId: () => UserSid,
-            registerTask: (_, _, _, _) => "not exercised");
+            registerTask: (_, _, _, _) => "not exercised",
+            checkLocation: _ => AutoStartRefusal.None);
 
         var result = await service.EnableAsync(startMinimized: false);
 
@@ -138,7 +143,8 @@ public class SecurityHardeningTests
             executablePath: () => InstalledExe,
             userId: () => UserSid,
             tempFilePath: () => tempPath ??= Path.Combine(Path.GetTempPath(), $"nitrolite-task-{Guid.NewGuid():N}.xml"),
-            registerTask: (_, _, _, _) => "not exercised");
+            registerTask: (_, _, _, _) => "not exercised",
+            checkLocation: _ => AutoStartRefusal.None);
 
         var result = await service.EnableAsync(startMinimized: false);
 
@@ -169,7 +175,8 @@ public class SecurityHardeningTests
                 Assert.Equal("--autostart", arguments);
                 Assert.Equal(UserSid, userId);
                 return null;
-            });
+            },
+            checkLocation: _ => AutoStartRefusal.None);
 
         var result = await service.EnableAsync(startMinimized: false);
 
@@ -191,7 +198,8 @@ public class SecurityHardeningTests
             executablePath: () => InstalledExe,
             userId: () => UserSid,
             tempFilePath: () => Path.Combine(Path.GetTempPath(), $"nitrolite-task-{Guid.NewGuid():N}.xml"),
-            registerTask: (_, _, _, _) => "the COM server refused");
+            registerTask: (_, _, _, _) => "the COM server refused",
+            checkLocation: _ => AutoStartRefusal.None);
 
         var result = await service.EnableAsync(startMinimized: false);
 
@@ -330,19 +338,47 @@ public class SecurityHardeningTests
     {
         // A portable or Scoop build lives under the profile. Refusing it would break every build that does not ship
         // an installer, which is why the check is "can another account write here", not "is this Program Files".
-        string portable = Path.Combine(
+        //
+        // The file has to exist: since the allow-list change a location whose permissions cannot be read is refused
+        // rather than trusted, so the question is asked of a real file with a real descriptor.
+        string folder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NitroLite", "NitroLite.Desktop.exe");
+            "NitroLiteTrustTest-" + Guid.NewGuid().ToString("N"));
+        string portable = Path.Combine(folder, "NitroLite.Desktop.exe");
+        try
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(portable, "MZ");
 
-        Assert.True(WmiWorkerLauncher.IsTrustedHelperLocation(portable));
+            Assert.True(WmiWorkerLauncher.IsTrustedHelperLocation(portable));
+        }
+        finally
+        {
+            try { File.Delete(portable); Directory.Delete(folder); } catch { }
+        }
     }
 
     [Fact]
-    public void IsExecutableTrusted_ProfilePathIsTrusted_EmptyIsNot()
+    public void IsExecutableTrusted_ProfilePathIsTrustedWhenItsPermissionsAreRead_EmptyIsNot()
     {
-        string profile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "NitroLite", "x.exe");
-        Assert.True(DirectoryTrust.IsExecutableTrusted(profile));
+        // The profile is read like every other path now. The entry that makes this file trusted is the signed-in
+        // user's own, which is why the file has to exist for the answer to be yes.
+        string folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "NitroLiteTrustTest-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Combine(folder, "NitroLite", "x.exe");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(profile)!);
+            File.WriteAllText(profile, "MZ");
+
+            Assert.True(DirectoryTrust.IsExecutableTrusted(profile, out var reason), reason);
+        }
+        finally
+        {
+            try { File.Delete(profile); Directory.Delete(folder, recursive: true); } catch { }
+        }
+
         Assert.False(DirectoryTrust.IsExecutableTrusted(null));
         Assert.False(DirectoryTrust.IsExecutableTrusted(""));
     }
@@ -565,12 +601,25 @@ public class SecurityHardeningTests
     [Fact]
     public void SingleInstanceGuard_SecondAcquireInTheSameProcessIsNotTheFirst()
     {
-        using var first = SingleInstanceGuard.Acquire();
+        // TEST-17: the slot is decided from evidence now, so the test names its own names and describes the machine
+        // instead of relying on whatever copy happens to run on this one. Two guards on one thread are not two copies —
+        // a mutex is recursive, so the same thread would take the name over — and the evidence that does make a second
+        // copy is a window of this session, which is what the second guard is given.
+        string machineWide = "NitroLiteTest_" + Guid.NewGuid().ToString("N");
+        string session = machineWide + "_session";
+        string pipe = "NitroLite.Test." + Guid.NewGuid().ToString("N");
 
-        // A real NitroLite owns the slot on a developer machine; there is nothing to assert in that case.
-        if (!first.IsFirstInstance) return;
+        using var firstMachine = new ScriptedSingleInstance();
+        firstMachine.Free(machineWide);
 
-        using var second = SingleInstanceGuard.Acquire();
+        using var first = SingleInstanceGuard.Acquire(machineWide, session, pipe, firstMachine);
+        Assert.True(first.IsFirstInstance);
+
+        using var secondMachine = new ScriptedSingleInstance();
+        secondMachine.Exists(machineWide);
+        secondMachine.Processes.Add(new SingleInstanceGuard.SessionProcess(9001, secondMachine.SelfSessionId, null));
+
+        using var second = SingleInstanceGuard.Acquire(machineWide, session, pipe, secondMachine);
         Assert.False(second.IsFirstInstance);
     }
 

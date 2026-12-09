@@ -25,7 +25,30 @@ public enum AutoStartRefusal
     DownloadOrTempFolder,
 
     /// <summary>NitroLite runs from a folder other local accounts can write to, such as one directly under C:\.</summary>
-    WritableFolder
+    WritableFolder,
+
+    /// <summary>
+    /// NitroLite runs from a folder the signed-in user can change without an administrator token: a portable build
+    /// under the profile, for example. The user may still launch it with a prompt; a sign-in task that runs it with an
+    /// administrator token and no prompt may not point at a file the user can replace.
+    /// </summary>
+    UserWritableFolder
+}
+
+/// <summary>What the sign-in entry registered for this build looks like right now.</summary>
+public enum AutoStartRegistration
+{
+    /// <summary>No entry is registered.</summary>
+    None = 0,
+
+    /// <summary>Registered, and its target sits where only an administrator can change it.</summary>
+    Trusted = 1,
+
+    /// <summary>
+    /// Registered, but its target can be changed without an administrator, or could not be checked. Such an entry
+    /// still launches NitroLite with an administrator token at sign-in, so it is reported rather than relied on.
+    /// </summary>
+    Untrusted = 2
 }
 
 public interface IAutoStartService
@@ -44,4 +67,18 @@ public interface IAutoStartService
     /// other outcome, and for a platform that never refuses on location.
     /// </summary>
     AutoStartRefusal LastRefusal => AutoStartRefusal.None;
+
+    /// <summary>
+    /// Reads the registered entry, and removes it without a prompt when it must not be relied on and this process is
+    /// already elevated. Answers what is registered once the call returns: <see cref="AutoStartRegistration.None"/>
+    /// when nothing is left, <see cref="AutoStartRegistration.Trusted"/> when the entry may stay, and
+    /// <see cref="AutoStartRegistration.Untrusted"/> when an entry that must not be relied on is still there because
+    /// removing it would have needed a prompt the user did not ask for.
+    /// </summary>
+    /// <remarks>
+    /// An entry left by an earlier build may point at a folder the user can change. This build refuses to create
+    /// such an entry; this call is what finds the ones that already exist.
+    /// </remarks>
+    Task<AutoStartRegistration> ReconcileRegistrationAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(AutoStartRegistration.None);
 }

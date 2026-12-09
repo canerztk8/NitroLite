@@ -334,7 +334,9 @@ public class HardwareMatrixAndChaosTests
                     CpuTemperatureText: "55 °C",
                     GpuTemperatureText: "-- °C",
                     CpuFanRpmText: "1800 RPM",
-                    GpuFanRpmText: "-- RPM"));
+                    // One tachometer. The graphics fan has none, so its speed is derived from the 50 % the module
+                    // reports and the window captions it as derived — it is not a measured zero reading as a dash.
+                    GpuFanRpmText: "2700 RPM"));
 
             case Chassis.UnsupportedVm:
                 Dmi(fs, "VMware Virtual Platform", "440BX Desktop Reference Platform", "VMware, Inc.", "6.00");
@@ -688,8 +690,15 @@ public class HardwareMatrixAndChaosTests
 
         Assert.NotNull(data);
         Assert.Equal(0, data!.GpuTemperature);
-        Assert.Equal(0, data.GpuFanSpeed);
+
+        // The processor's tachometer is still its own reading, and the graphics fan — which has none — is derived
+        // from the 50 % the module reports and flagged as derived on its own. It used to be published as a measured
+        // 0 RPM, which the stall watchdog then judged.
         Assert.Equal(2436, data.CpuFanSpeed);
+        Assert.True(data.IsCpuFanRpmMeasured);
+        Assert.Equal(LinuxSysfsHardwareController.DeriveRpm(50, 6000), data.GpuFanSpeed);
+        Assert.False(data.IsGpuFanRpmMeasured);
+        Assert.False(data.IsFanRpmMeasured);
         Assert.Null(await controller.GetLightingConfigAsync());
         Assert.False(await controller.SetLightingAsync("STATIC", 5, 3, 1, "#FF0000", null));
     }

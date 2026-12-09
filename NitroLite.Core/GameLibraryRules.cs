@@ -231,9 +231,19 @@ public static class GameLibraryRules
     /// already listed — and returns how many went.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Deliberately not called by the scan. The scan already filters its own candidates, and running this afterwards
     /// would silently delete a profile the user added by hand for a game whose name happens to contain "server" or
     /// "console". It belongs on the load path, where a settings file written by an older build is cleaned up.
+    /// </para>
+    /// <para>
+    /// On the load path that deletion happened anyway, one start later: a game added by hand whose name or folder
+    /// contains a helper's keyword — "Crash Bandicoot", "Trials Fusion", a folder called "support" — was accepted and
+    /// then removed here, because the keyword filter does not know who added the profile. A profile marked
+    /// <see cref="GameProfile.ManuallyAdded"/> is therefore kept whatever its name contains. A profile without the
+    /// mark is treated as it always was: those come from the scan, which never produces a helper, or from a settings
+    /// file an older build wrote, which is what this cleans.
+    /// </para>
     /// </remarks>
     public static int SanitizeProfiles(IList<GameProfile> profiles)
     {
@@ -243,7 +253,16 @@ public static class GameLibraryRules
         for (int i = profiles.Count - 1; i >= 0; i--)
         {
             var profile = profiles[i];
-            if (profile == null || IsJunkOrHelperExecutable(profile.ExeName, profile.InstallPath))
+
+            // A rule without an executable can never match a running game, whoever added it.
+            if (profile == null || string.IsNullOrWhiteSpace(profile.ExeName))
+            {
+                profiles.RemoveAt(i);
+                removed++;
+                continue;
+            }
+
+            if (!profile.ManuallyAdded && IsJunkOrHelperExecutable(profile.ExeName, profile.InstallPath))
             {
                 profiles.RemoveAt(i);
                 removed++;

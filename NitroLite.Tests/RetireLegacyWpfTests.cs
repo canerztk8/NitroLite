@@ -555,13 +555,17 @@ public class RetireLegacyWpfTests
             return Ok();
         });
 
+        // C:\Apps\NitroLite\NitroLite.exe does not exist on a test machine, and the location gate now refuses a path
+        // whose permissions it cannot read. The gate has its own tests (PrivilegeHardeningTests); this case is about
+        // the name the task is registered under, so the gate is answered with a script.
         var service = new ElevatedStartupService(
             runner,
             isElevated: () => true,
             executablePath: () => @"C:\Apps\NitroLite\NitroLite.exe",
             userId: () => "S-1-5-21-1",
             tempFilePath: () => Path.Combine(Path.GetTempPath(), $"nitrolite_task_{Guid.NewGuid():N}.xml"),
-            registerTask: (_, _, _, _) => "the COM path is not exercised here");
+            registerTask: (_, _, _, _) => "the COM path is not exercised here",
+            checkLocation: _ => AutoStartRefusal.None);
 
         var result = await service.EnableAsync(startMinimized: false);
 

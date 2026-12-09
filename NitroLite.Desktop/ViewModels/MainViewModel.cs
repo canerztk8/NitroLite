@@ -3099,13 +3099,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // "the GPU slider has no effect".
         var (cpuPercent, gpuPercent) = EffectiveCustomPercents();
 
-        bool ok = await RunWriteAsync(
+        // The conditions above were checked before the gate was taken, and this write is sent after a pause: in
+        // between the fan loop may have handed the fans back to the firmware. The gate-side check is what keeps the
+        // last hardware write from being a fixed speed (RunFixedSpeedWriteAsync).
+        bool? applied = await RunFixedSpeedWriteAsync(
             () => WriteFanModeAsync(FanMode.Custom, cpuPercent, gpuPercent),
             Labels.FanMode).ConfigureAwait(true);
 
         // The loop must not immediately rewrite what this call just wrote, and a refused write must not be recorded
         // as applied, so the tracker is updated only on success, with the pair that was written.
-        if (ok)
+        if (applied == true)
         {
             _manualFanFloor.Commit(cpuPercent, gpuPercent, temperature);
             ForgetKeptRecoveryPart(fan: true);
@@ -5948,7 +5951,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // The shared rules answer when this platform has no library scanner.
             TargetCpuBoost = _gameLibrary?.DetermineOptimalCpuBoost(exe) ?? GameLibraryRules.DetermineOptimalCpuBoost(exe),
             TargetFanMode = NewGameFanMode?.Mode ?? FanMode.Auto,
-            AutoApply = true
+            AutoApply = true,
+            // The user typed this name, so it is a game whatever it contains: the clean-up on the load path leaves it
+            // alone (see GameLibraryRules.SanitizeProfiles).
+            ManuallyAdded = true
         };
 
         _settings.GameProfiles.Add(profile);
@@ -6112,7 +6118,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (existing != null)
         {
             // The rule is kept as the user configured it; only the path is refreshed, because the game may have moved.
+            // Picking the file is the user saying this is a game, so the rule is marked as theirs: the folder it now
+            // sits in may be one the keyword filter would have removed the rule for at the next start.
             existing.InstallPath = path;
+            existing.ManuallyAdded = true;
             SaveSettings();
             BuildGameProfileRows();
             GameProfileStatus = Labels.GameAlreadyDefined;
@@ -6127,7 +6136,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             TargetCpuBoost = _gameLibrary.DetermineOptimalCpuBoost(exeName),
             TargetFanMode = FanMode.Auto,
             InstallPath = path,
-            AutoApply = true
+            AutoApply = true,
+            // Added by hand, and the file picker is not the scan: it does not apply the helper-keyword filter, so
+            // this may be "Crash Bandicoot" or a game in a folder called "support". The clean-up on the load path
+            // leaves a rule marked this way alone.
+            ManuallyAdded = true
         };
 
         _settings.GameProfiles.Add(profile);
@@ -8181,9 +8194,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // page's property moves. Two separate fields let a step on the loop's thread pair a new thermal-zone value
             // with the previous sample's "firmware" flag and follow it for one step.
             bool fromFallback = IsCpuTemperatureFromFallback(data);
+
+            // A channel whose owner could not be verified is not a measurement: any local program that wins the loopback
+            // port can answer a temperature, and a number nothing vouched for must not steer a fan. The page still shows
+            // it; the loop treats it as a lost reading and hands the fans back to the firmware.
+            bool channelUnverified = data.IsChannelVerified == false;
             int fanGpu = GpuTemperatureForFans(data);
             _fanGpuTemperatureC = fanGpu;
-            _fanReading = new FanReading(data.CpuTemperature, fromFallback, fanGpu, FanClock());
+            _fanReading = new FanReading(data.CpuTemperature, fromFallback, fanGpu, FanClock(), channelUnverified);
 
             CpuTemperature = data.CpuTemperature;
             GpuTemperature = data.GpuTemperature;
@@ -8297,6 +8315,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// the fans, and judging that would fire on every machine without the service.
     /// </para>
     /// <para>
+    /// The same holds fan by fan. A backend that reports the fans separately can have one tachometer and one fan
+    /// nobody measured; the second is passed as null, so the watchdog judges only the first. Passing the derived
+    /// number shown on the page for it — or a zero — reported a stalled fan under every hot die on a machine that
+    /// simply had no second tachometer.
+    /// </para>
+    /// <para>
     /// The switch is what decides whether the app acts. With it off the fault is still logged, because a user reading
     /// the log after a thermal shutdown deserves to know the fan had stopped, but nothing is written to the hardware:
     /// dropping the machine into Eco is a visible change and it is not one to make on a setting the user left alone.
@@ -8304,7 +8328,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void ObserveFanStall(MonitorData data)
     {
-        if (!data.IsFanRpmMeasured)
+        // Null means the backend does not report the fans separately, and then the sample's own flag stands for both.
+        bool cpuMeasured = data.IsCpuFanRpmMeasured ?? data.IsFanRpmMeasured;
+        bool gpuMeasured = data.IsGpuFanRpmMeasured ?? data.IsFanRpmMeasured;
+        if (!cpuMeasured && !gpuMeasured)
         {
             // Nothing measured the fans, so there is nothing to judge. The watchdog is reset rather than left holding
             // a timer that a later real sample would complete against a gap it never saw.
@@ -8314,7 +8341,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         var verdict = _fanStall.Observe(
-            data.CpuTemperature, data.GpuTemperature, data.CpuFanSpeed, data.GpuFanSpeed, DateTime.UtcNow);
+            data.CpuTemperature,
+            data.GpuTemperature,
+            cpuMeasured ? data.CpuFanSpeed : null,
+            gpuMeasured ? data.GpuFanSpeed : null,
+            DateTime.UtcNow);
 
         if (verdict == null) return;
 
@@ -8396,6 +8427,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var reading = _fanReading;
         long nowMs = FanClock();
         bool fromFallback = reading?.FromFallback == true;
+        bool channelUnverified = reading?.ChannelUnverified == true;
 
         // A reading that has not been refreshed for a while is not the temperature now. Telemetry that throws on every
         // tick, or a tick stuck inside an await, used to leave the last good value here for good: a machine that was at
@@ -8413,7 +8445,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _warnedStaleTemperature = false;
         }
 
-        int temperature = fromFallback || stale ? 0 : reading?.TemperatureC ?? 0;
+        int temperature = fromFallback || stale || channelUnverified ? 0 : reading?.TemperatureC ?? 0;
         if (temperature <= 0)
         {
             // A sensor that stops answering must not leave the fans at the last speed the curve wrote. This loop is
@@ -8431,7 +8463,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // produces a reading or a fallback flag, and a Custom speed used to run there with no floor and no
             // hand-back for the whole session. Once Custom has gone a while without a single usable reading, that is a
             // lost reading too.
-            if (_hadTemperatureReading || fromFallback || NoReadingGraceExpired(nowMs))
+            if (_hadTemperatureReading || fromFallback || channelUnverified || NoReadingGraceExpired(nowMs))
             {
                 // This step only runs while the card says Custom, and a hand-back moves the card to Auto. So a
                 // hand-back that is already recorded, with the card on Custom again, means Custom was entered once
@@ -8444,11 +8476,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // The reading is back, so the next loss is a new event and gets its own hand-back.
+        // The reading is back, so the next loss is a new event and gets its own hand-back — at once, with its own
+        // warning, whatever an earlier hand-back left waiting.
         _hadTemperatureReading = true;
         _handedBackOnLostTemperature = false;
         _warnedLostTemperature = false;
+        _warnedUnverifiedChannel = false;
         Interlocked.Exchange(ref _noReadingSinceMs, 0);
+        Interlocked.Exchange(ref _handBackRetryAtMs, 0);
+        _handBackFailureLogged = null;
 
         // The floor and the curve act on the hotter of the two dies. The two sensors do not share a die on a laptop
         // with a discrete GPU: in a GPU-bound game the CPU can sit at 70 °C while the GPU is at 92 °C, and deciding on
@@ -8535,6 +8571,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The gate wait is bounded and the write is best effort: this runs on the loop's thread, and a hand-back that
     /// blocks would stop the loop from ever noticing the sensor coming back.
     /// </para>
+    /// <para>
+    /// A write the firmware refused, or that failed on the way, is asked for again — but not on the next step. The
+    /// loop steps every 1.5 s, and a firmware that refuses Auto refuses it every time: that was one Auto write (up to
+    /// three, with the read-back's retries) and a warning per step for the rest of the session. The next attempt
+    /// waits for <see cref="HandBackRetryInterval"/>, and each failure is logged once until the state changes. The
+    /// card is not moved to Auto while the firmware still holds a fixed speed: it would show a mode the fans are not
+    /// in.
+    /// </para>
     /// </remarks>
     /// <param name="refused">
     /// True when the hand-back is not about the reading but about a fixed speed the firmware keeps refusing. Both say
@@ -8544,13 +8588,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_handedBackOnLostTemperature) return;
 
-        string statusLine = refused ? Labels.FanSpeedRefusedHandedBack : Labels.FanTemperatureLostHandedBack;
+        // A failed attempt is not repeated before its time. This is not giving up: the loop calls here on every step
+        // for as long as the reading is gone, and the first call after the interval asks the firmware again.
+        long retryAtMs = Interlocked.Read(ref _handBackRetryAtMs);
+        if (retryAtMs != 0 && FanClock() - retryAtMs < (long)HandBackRetryInterval.TotalMilliseconds) return;
+
+        // Three reasons, three sentences. "The temperature could not be read" is the wrong banner for a channel whose
+        // owner could not be verified: the reading arrived, and the app refused to act on it.
+        bool channelUnverified = !refused && _fanReading?.ChannelUnverified == true;
+        string statusLine = refused
+            ? Labels.FanSpeedRefusedHandedBack
+            : channelUnverified ? Labels.FanChannelUnverifiedHandedBack : Labels.FanTemperatureLostHandedBack;
 
         // The flag is set only once the firmware has taken the fans back. It used to be set here, before the write,
         // so a gate that timed out or a write that threw left it true and the hand-back was never tried again: the
         // fans stayed at the curve's last speed with no reading to change them. Every failure below now leaves it
         // false and the next step tries again.
-        if (!refused && !_warnedLostTemperature)
+        if (channelUnverified && !_warnedUnverifiedChannel)
+        {
+            _warnedUnverifiedChannel = true;
+            AppLog.Warn("The fan curve refuses the Acer service channel",
+                "the process listening on the service port could not be verified, so its temperatures are shown but not treated as measured; the fans were handed back to the firmware");
+        }
+        else if (!refused && !_warnedLostTemperature)
         {
             _warnedLostTemperature = true;
             AppLog.Warn("The fan curve lost the temperature reading",
@@ -8568,7 +8628,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!await _writeGate.WaitAsync(FanHandbackGateTimeout).ConfigureAwait(false))
             {
-                AppLog.Warn("The fans could not be set to automatic", "the write gate timed out");
+                // Our own gate, held by a write of ours that is still out: nothing reached the firmware, so there is
+                // nothing to space out and the next step may ask again.
+                WarnHandBackFailureOnce("the write gate timed out");
                 return;
             }
 
@@ -8584,14 +8646,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            AppLog.Warn("The fans could not be set to automatic", ex.Message);
+            // Not remembered as done. The write was attempted and did not land, so the next attempt waits.
+            Interlocked.Exchange(ref _handBackRetryAtMs, FanClock());
+            WarnHandBackFailureOnce(ex.Message);
             return;
         }
 
         if (!ok)
         {
-            // Not remembered as done: the next step tries again, which is what makes a transient refusal recover.
-            AppLog.Warn("The fans could not be set to automatic", "the hardware write was refused");
+            // Not remembered as done either, and for the same reason: a transient refusal still recovers, at the next
+            // attempt after the interval.
+            Interlocked.Exchange(ref _handBackRetryAtMs, FanClock());
+            WarnHandBackFailureOnce("the hardware write was refused");
             return;
         }
 
@@ -8600,6 +8666,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _manualFanFloor.Reset();
         Volatile.Write(ref _fanWriteRefusals, 0);
         _warnedFanSpeedRefused = false;
+        Interlocked.Exchange(ref _handBackRetryAtMs, 0);
+        _handBackFailureLogged = null;
 
         // The card follows the hand-back. This runs on the loop's thread, so the update is handed to the UI thread:
         // SyncControls flips the write guard, and a flip raced against the UI thread's own could leave the guard on
@@ -8631,6 +8699,53 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>True once the loss has been logged, so a hand-back that keeps failing is not one warning per step.</summary>
     private bool _warnedLostTemperature;
 
+    /// <summary>
+    /// True once an unverified channel has been logged. Cleared when a verified reading arrives, so a channel that is
+    /// verified, lost and verified again leaves one line per transition rather than one per session.
+    /// </summary>
+    private bool _warnedUnverifiedChannel;
+
+    /// <summary>
+    /// How long the loop waits before asking the firmware for Auto again after a hand-back write it refused or that
+    /// failed on the way.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The loop's own period is 1.5 s, and without this the hand-back was one Auto write per step for as long as the
+    /// firmware kept refusing — a service that owns the register refuses it for the rest of the session. Thirty
+    /// seconds is twenty steps between two attempts instead of one, and a firmware that starts accepting again is
+    /// noticed within half a minute.
+    /// </para>
+    /// <para>
+    /// The wait only delays the retry. Nothing else acts on the fans meanwhile — there is no reading to act on,
+    /// which is why the hand-back is wanted — so the card is left on Custom, which is where the fans really are.
+    /// </para>
+    /// </remarks>
+    private static readonly TimeSpan HandBackRetryInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// When the last hand-back write failed, on <see cref="FanClock"/>; 0 when no attempt is waiting.
+    /// </summary>
+    /// <remarks>
+    /// Cleared when the firmware takes the fans and when the reading comes back, so both are followed by an immediate
+    /// attempt rather than by the remainder of an interval that no longer means anything.
+    /// </remarks>
+    private long _handBackRetryAtMs;
+
+    /// <summary>
+    /// The failure that was last logged for the hand-back. A hand-back that keeps failing is one line per kind of
+    /// failure, not one per step; cleared when the state changes.
+    /// </summary>
+    private string? _handBackFailureLogged;
+
+    /// <summary>Logs a failed hand-back once per kind of failure, until the reading returns or the firmware takes the fans.</summary>
+    private void WarnHandBackFailureOnce(string reason)
+    {
+        if (_handBackFailureLogged == reason) return;
+        _handBackFailureLogged = reason;
+        AppLog.Warn("The fans could not be set to automatic", reason);
+    }
+
     /// <summary>True once a usable temperature has been seen, so "no reading yet" is not mistaken for "sensor died".</summary>
     private bool _hadTemperatureReading;
 
@@ -8650,7 +8765,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// One sample's temperatures as the fan loop sees it, with the moment it was taken on <see cref="FanClock"/>. The
     /// GPU figure is carried for the decision only (see <see cref="FanActingTemperature"/>).
     /// </summary>
-    private sealed record FanReading(int TemperatureC, bool FromFallback, int GpuTemperatureC, long TakenAtMs);
+    /// <param name="ChannelUnverified">
+    /// True when the sample arrived over a channel whose owner could not be verified. Carried here rather than read from
+    /// the page's property, because it has to travel with the number it disqualifies: two fields would let a step pair a
+    /// new temperature with the previous sample's verdict.
+    /// </param>
+    private sealed record FanReading(int TemperatureC, bool FromFallback, int GpuTemperatureC, long TakenAtMs,
+        bool ChannelUnverified = false);
 
     /// <summary>True once the stale reading has been logged, so a telemetry outage is one line and not one per step.</summary>
     private bool _warnedStaleTemperature;
@@ -8716,10 +8837,94 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (previousStep != 0 && nowMs - previousStep > (long)FanStepGapForSleep.TotalMilliseconds)
             Interlocked.Exchange(ref _readingAgeBaselineMs, nowMs);
 
+        return IsFanReadingTooOld(reading, nowMs);
+    }
+
+    /// <summary>
+    /// The age test on its own, without the loop's step bookkeeping, for a caller that is not the fan loop. A reading
+    /// older than <see cref="FanReadingMaxAge"/> is not the temperature now. The age is counted from the sample, or
+    /// from the last sleep or resume when that is later (<see cref="_readingAgeBaselineMs"/>). Before the first
+    /// sample there is nothing to judge, so the answer is false.
+    /// </summary>
+    private bool IsFanReadingTooOld(FanReading? reading, long nowMs)
+    {
         if (reading == null) return false;
 
         long since = Math.Max(reading.TakenAtMs, Interlocked.Read(ref _readingAgeBaselineMs));
         return nowMs - since > (long)FanReadingMaxAge.TotalMilliseconds;
+    }
+
+    /// <summary>
+    /// Whether a fixed speed the UI thread is about to write must be dropped. Called inside the write gate, because
+    /// the slider and the curve editor decide before they wait for it and the world changes while they wait.
+    /// </summary>
+    /// <param name="handedBack">
+    /// True when the reason is a hand-back: the firmware has been given the fans back over a lost reading or a
+    /// refused speed and the card has not followed yet, or the exit is giving them back now.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// The conditions the loop's own write (<see cref="WriteFanPercentAsync"/>) and the mode card
+    /// (<see cref="ApplyFanModeAsync"/>) check in the same place, plus the age of the reading. The page keeps
+    /// showing the last temperature it was given, and the floor a UI write computes from it is no floor when that
+    /// figure is half a minute old: telemetry that stopped answering leaves the sliders and the curve writing fixed
+    /// speeds on the strength of a number nobody has measured since. The loop treats such a reading as lost and hands
+    /// the fans back for it; a fixed speed written from here would land over that Auto.
+    /// </para>
+    /// <para>
+    /// Null before the first sample is not "too old": the loop has its own bounded wait for a first reading
+    /// (<see cref="NoReadingGrace"/>), and a user who sets a slider in the first seconds gets it written as before.
+    /// </para>
+    /// </remarks>
+    private bool FixedSpeedWriteRefused(out bool handedBack)
+    {
+        handedBack = _handBackPending || _handingBackFans;
+        return _disposed
+               || handedBack
+               || FanWritesBlocked
+               || GameActive
+               || SelectedFanMode?.Mode != FanMode.Custom
+               || IsFanReadingTooOld(_fanReading, FanClock());
+    }
+
+    /// <summary>
+    /// Runs one fixed-speed write for the slider or the curve editor behind the gate, with everything that could have
+    /// changed while it waited re-checked there (<see cref="FixedSpeedWriteRefused"/>).
+    /// </summary>
+    /// <returns>
+    /// True when the firmware took the write, false when it refused it or it threw, and null when the write was
+    /// dropped because the fans were no longer NitroLite's to set.
+    /// </returns>
+    /// <remarks>
+    /// The slider and the curve editor decide on the UI thread and send a moment later, after their pause, so their
+    /// checks used to end before the gate was taken. A hand-back takes the gate to write Auto and releases it before
+    /// the card follows on the UI thread; a write that queued on the gate in that window landed right after the Auto
+    /// and left the fans at a fixed speed with no reading to raise it. The write is not retried: the loop writes the
+    /// next speed the moment there is something to write one for.
+    /// </remarks>
+    private async Task<bool?> RunFixedSpeedWriteAsync(Func<Task<bool>> write, string what)
+    {
+        string? dropped = null;
+        bool ok = await RunWriteAsync(
+            () =>
+            {
+                if (FixedSpeedWriteRefused(out bool handedBack))
+                {
+                    // RunWriteAsync would report the dropped write as applied. What the machine is doing is going to
+                    // the firmware's own control (a hand-back), or staying in the mode the card shows, and that is
+                    // what the status line says.
+                    dropped = handedBack
+                        ? $"{Labels.FanMode}: {Labels.Auto}"
+                        : $"{Labels.FanMode}: {SelectedFanMode?.Label}";
+                    return Task.FromResult(true);
+                }
+
+                return write();
+            },
+            what).ConfigureAwait(true);
+
+        if (dropped != null) Status = dropped;
+        return dropped == null ? ok : null;
     }
 
     /// <summary>
@@ -8747,8 +8952,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static int FanActingTemperature(int cpuC, int gpuC) =>
         gpuC is > 0 and <= MaxFanGpuTemperatureC ? Math.Max(cpuC, gpuC) : cpuC;
 
-    /// <summary>The same decision on the page's own CPU figure, for the writes the UI thread makes.</summary>
-    private int FanActingTemperature() => CpuTemperature > 0 ? FanActingTemperature(CpuTemperature, _fanGpuTemperatureC) : 0;
+    /// <summary>
+    /// The same decision on the page's own CPU figure, for the writes the UI thread makes. Zero while the sample came
+    /// over an unverified channel, so a fixed speed is written without a floor rather than with a floor computed from a
+    /// number nothing vouched for — and the loop hands the fans back on the next step regardless.
+    /// </summary>
+    private int FanActingTemperature() =>
+        _fanReading?.ChannelUnverified == true ? 0
+        : CpuTemperature > 0 ? FanActingTemperature(CpuTemperature, _fanGpuTemperatureC)
+        : 0;
 
     /// <summary>The last sample's GPU figure as the fan decision may use it; 0 when it may not.</summary>
     private volatile int _fanGpuTemperatureC;
@@ -9118,6 +9330,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     AutoStartRefusal.DownloadOrTempFolder => Labels.AutoStartRefusedDownloadFolder,
                     AutoStartRefusal.WritableFolder => Labels.AutoStartRefusedWritableFolder,
+                    AutoStartRefusal.UserWritableFolder => Labels.AutoStartRefusedUserWritableFolder,
                     _ => Labels.AutoStartFailed
                 };
 
@@ -9207,16 +9420,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Reads the entry's real state without writing anything.</summary>
+    /// <summary>
+    /// Reads the entry's real state without writing anything. An entry that is registered but points at a file the
+    /// signed-in user can replace is still named, because the switch cannot pretend it is not there.
+    /// </summary>
     private async Task RefreshAutoStartAsync()
     {
         if (_autoStart == null) return;
 
         try
         {
+            AutoStartRegistration registration =
+                await _autoStart.ReconcileRegistrationAsync().ConfigureAwait(true);
             bool enabled = await _autoStart.IsEnabledAsync().ConfigureAwait(true);
 
             SyncControls(() => AutoStartOn = enabled);
+
+            if (registration == AutoStartRegistration.Untrusted && enabled)
+            {
+                AutoStartStatus = Labels.AutoStartRegistrationUntrusted;
+            }
         }
         catch (Exception ex)
         {
@@ -9355,6 +9578,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // A game's own fan rule owns the fans while it runs; writing here would fight it.
         if (GameActive) return;
 
+        // The firmware has the fans back — over a lost reading or a refused speed, and the card has not followed
+        // yet — or the exit is giving them back now. Applying the curve used to pull the card back to Custom in that
+        // window and write the curve's speed over the Auto the hand-back had just written. The card is left alone and
+        // so are the fans: the user's edit is kept (the shape is stored as it is drawn) and is written the moment the
+        // curve is applied with the fans to set.
+        if (_handBackPending || _handingBackFans)
+        {
+            Status = $"{Labels.FanMode}: {Labels.Auto}";
+            return;
+        }
+
         // The curve only drives anything in custom mode, so applying it also selects that mode. The selection is made
         // with the guard on: the setter would otherwise send its own write, using the manual sliders, a moment before
         // the curve's own answer. Two writes per edit is one too many, and the first one put the fans at a speed the
@@ -9376,14 +9610,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : EffectiveCustomPercents();
 
         var now = DateTime.UtcNow;
-        bool ok = await RunWriteAsync(
+
+        // Checked again inside the gate: this write is sent after a pause, and the card may have been switched away
+        // from Custom, or the fans handed back, while it waited (RunFixedSpeedWriteAsync).
+        bool? ok = await RunFixedSpeedWriteAsync(
             () => WriteFanModeAsync(FanMode.Custom, cpu, gpu),
             Labels.FanCurve).ConfigureAwait(true);
 
         // Committed only when the firmware accepted it, so the loop does not immediately write the same speed again
         // and a refused write is proposed again on the next step.
-        if (ok && followCurve) evaluator.Commit(cpu, temperature, now);
-        if (ok) ForgetKeptRecoveryPart(fan: true);
+        if (ok == true && followCurve) evaluator.Commit(cpu, temperature, now);
+        if (ok == true) ForgetKeptRecoveryPart(fan: true);
     }
 
     /// <summary>

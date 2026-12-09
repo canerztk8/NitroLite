@@ -178,19 +178,38 @@ if (-not (Test-Path $Exe)) { throw "Not found: $Exe" }
 
 # ---- a copy left over from an earlier run -----------------------------------------------------
 # Only a NitroLite.Desktop that an earlier run of this script started is stopped, and it is recognised by the
-# pid that run wrote into its own data folder. Another NitroLite.Desktop (a Debug build under a debugger, say)
-# is left running and the script stops here instead: it does not close a controller it did not start. The
-# installed NitroLite.exe is never touched either way.
-foreach ($leftover in @(Get-ChildItem -Path ([IO.Path]::GetTempPath()) -Directory -Filter 'nl-shot-*' -ErrorAction SilentlyContinue)) {
+# pid that run wrote into its own data folder together with the times around it: a pid can be reused, so the
+# process also has to have started after the folder was made and no later than the pid file was written.
+# Another NitroLite.Desktop (a Debug build under a debugger, say) is left running and the script stops here
+# instead: it does not close a controller it did not start. The installed NitroLite.exe is never touched
+# either way. A run that is over leaves nothing behind: its data folder and pid file are removed once its
+# process is gone, so a stale folder neither hides the next leftover nor keeps growing the temp folder.
+$tempPath = [IO.Path]::GetTempPath()
+foreach ($leftover in @(Get-ChildItem -Path $tempPath -Directory -Filter 'nl-shot-*' -ErrorAction SilentlyContinue)) {
     $pidFile = Join-Path $leftover.FullName 'nl-shot.pid'
     if (-not (Test-Path $pidFile)) { continue }
     $oldId = 0
     if (-not [int]::TryParse([IO.File]::ReadAllText($pidFile).Trim(), [ref]$oldId)) { continue }
     $old = Get-Process -Id $oldId -ErrorAction SilentlyContinue
+    $ours = $false
     if ($old -and $old.ProcessName -eq 'NitroLite.Desktop') {
+        $ours = $true
+        try {
+            $started = $old.StartTime
+            if ($started -lt $leftover.CreationTime.AddSeconds(-5) -or
+                $started -gt (Get-Item -LiteralPath $pidFile).LastWriteTime.AddSeconds(5)) { $ours = $false }
+        } catch { $ours = $false }
+        if (-not $ours) { continue }   # a reused pid: leave that controller and this folder alone
         Write-Host "Stopping the NitroLite.Desktop an earlier run of this script left running (pid $oldId)." -ForegroundColor Yellow
         Stop-Process -Id $oldId -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 1200
+        $old.WaitForExit(3000) | Out-Null
+    }
+    # The run is over: its process was stopped above, or the pid is gone and only the folder is left. The
+    # folder goes with it; a removal that fails (a file still held) only warns, it does not stop the capture.
+    try {
+        Remove-Item -LiteralPath $leftover.FullName -Recurse -Force -ErrorAction Stop
+    } catch {
+        Write-Host "Could not remove the data folder of an earlier run: $($leftover.FullName) ($($_.Exception.Message))" -ForegroundColor Yellow
     }
 }
 $foreign = @(Get-Process NitroLite.Desktop -ErrorAction SilentlyContinue)

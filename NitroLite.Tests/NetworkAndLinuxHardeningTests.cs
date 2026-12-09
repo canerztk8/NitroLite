@@ -1348,7 +1348,12 @@ public class NetworkAndLinuxHardeningTests
             callers.NextUid = 2000;
             using var silent = Stranger(socketPath);
 
-            await Phase3Fakes.WaitUntilAsync(() => server.ActiveConnections == 0, 500); // well inside the old one-second wait
+            // The observation loop is generous so a loaded machine does not fail it, but the wait itself is measured:
+            // a peer that sent nothing must be let go well inside the one-second linger the old code applied.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await Phase3Fakes.WaitUntilAsync(() => server.ActiveConnections == 0, 3000);
+            watch.Stop();
+            Assert.True(watch.Elapsed < TimeSpan.FromMilliseconds(900), $"the silent peer held its place for {watch.ElapsedMilliseconds} ms");
 
             // Nothing was lost by not waiting: the answer is in the peer's socket, then the end of the connection.
             silent.ReceiveTimeout = 5000;

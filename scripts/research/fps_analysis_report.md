@@ -129,7 +129,7 @@ Parent: PCI\VEN_10DE&DEV_2860&SUBSYS_16791025&REV_A1\4&3730A3F3&0&0009  <-- NVID
 │ HIGH         │ 3. Purge 19.32 GB NVIDIA DXCache Bloat   │ Fixes Frame Stutter    │
 │ HIGH         │ 4. Disable Audio DSP (audiodg.exe fix)   │ Smooth 1% Lows & DPC   │
 ├──────────────┼──────────────────────────────────────────┼────────────────────────┤
-│ MEDIUM       │ 5. Memory Integrity (HVCI) Gaming Toggle │ +3% to +8% CPU FPS     │
+│ MEDIUM*      │ 5. Memory Integrity (HVCI) Gaming Toggle │ +3% to +8% CPU FPS     │
 │ MEDIUM       │ 6. Update 2023 AMD Platform Drivers      │ Fixes DPC Micro-Stutter│
 │ MEDIUM       │ 7. Background App RAM/VRAM Contention    │ Reclaims 1.9GB VRAM    │
 │ MEDIUM       │ 8. Explicit High Performance GPU Mapping │ Instant dGPU Pipeline  │
@@ -137,9 +137,11 @@ Parent: PCI\VEN_10DE&DEV_2860&SUBSYS_16791025&REV_A1\4&3730A3F3&0&0009  <-- NVID
 │ LOW          │ 9. Prune Acer OEM Telemetry Services     │ Reduces CPU Interrupts │
 │ LOW          │ 10. Enable Lenovo R27q-30 180Hz OSD OC   │ +15 Hz Refresh (+9%)   │
 │ LOW          │ 11. Disable Start Menu Bing WebView2     │ Reclaims ~400MB RAM    │
-│ LOW          │ 12. Add Windows Defender Game Exclusions │ Faster Map Load Times  │
+│ LOW*         │ 12. Add Windows Defender Game Exclusions │ Faster Map Load Times  │
 └──────────────┴──────────────────────────────────────────┴────────────────────────┘
 ```
+
+`*` A personal note of the owner for his own machine and its parts, not a recommendation for readers (items 5 and 12; see the note at the start of each).
 
 ---
 
