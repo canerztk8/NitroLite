@@ -355,6 +355,121 @@ public class FanGateAndSensorTests
         Assert.Equal(vm.Labels.FanChannelUnverifiedHandedBack, vm.Status);
     }
 
+    [Fact]
+    public async Task AVErifiedChannelAfterAnUnverifiedSampleLetsTheCurveRunAgain()
+    {
+        // The other half of the client's re-check: a channel that was unverified and is not anymore must give the fan
+        // decision back. Without it a single unreadable moment closed the curve for the rest of the session.
+        var hardware = new FanGateHardware
+        {
+            Sample = new MonitorData
+            {
+                CpuTemperature = 78,
+                GpuTemperature = 70,
+                CpuFanSpeed = 2500,
+                GpuFanSpeed = 2400,
+                IsFanRpmMeasured = true,
+                IsTemperatureMeasured = false,
+                IsChannelVerified = false
+            }
+        };
+        using var vm = await ReadyAsync(hardware);
+
+        var queued = new Queue<Action>();
+        vm.UiDispatch = action => { lock (queued) queued.Enqueue(action); };
+
+        await vm.RefreshTelemetryAsync();
+        vm.CurveEnabled = true;
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 8000);
+        Assert.Equal(1, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
+
+        Action[] pending;
+        lock (queued) pending = queued.ToArray();
+        Assert.NotEmpty(pending);
+        foreach (var action in pending) action();
+        Assert.Equal(FanMode.Auto, vm.SelectedFanMode?.Mode);
+
+        // The client identified the owner on its next check: the same service, the same machine, a measured reading.
+        hardware.Sample = new MonitorData
+        {
+            CpuTemperature = 78,
+            GpuTemperature = 70,
+            CpuFanSpeed = 2500,
+            GpuFanSpeed = 2400,
+            IsFanRpmMeasured = true,
+            IsChannelVerified = true
+        };
+        await vm.RefreshTelemetryAsync();
+
+        // The user picks Custom again and the curve holds it this time: no second hand-back, and a fixed speed written
+        // on a number that counts as measured again.
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 8000);
+        await Task.Delay(2500);
+
+        Assert.Equal(1, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
+        Assert.Contains(hardware.FanWritesSnapshot(), w => w.Mode == FanMode.Custom);
+        Assert.Equal(FanMode.Custom, vm.SelectedFanMode?.Mode);
+    }
+
+    // ---------------------------------------------------------------- HW-28 + HW-29: the note that follows the write
+
+    [Fact]
+    public async Task TheNoteAboutAFixedSpeedFollowsTheFansNotTheAttempt()
+    {
+        // The note on disk is what makes the next start hand the fans back when a killed run left them at a speed the
+        // app chose. It has to follow what reached the fan: a write the gate dropped never happened, and a note that
+        // outlives its write makes the next start write Auto over a mode the user picked.
+        var marker = new FixedFanSpeedMarker(Path.Combine(Path.GetTempPath(),
+            "nitrolite-note-" + Guid.NewGuid().ToString("N") + ".marker"));
+        var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hardware = new FanGateHardware { Sample = Hot(70), AutoHold = hold.Task };
+        using var vm = await ReadyAsync(hardware, fanSpeedMarker: marker);
+
+        var queued = new Queue<Action>();
+        vm.UiDispatch = action => { lock (queued) queued.Enqueue(action); };
+
+        await vm.RefreshTelemetryAsync();
+        Assert.False(marker.IsSet);
+
+        // A fixed speed that lands leaves the note: the next start has to know the fans are at a speed this app chose.
+        vm.CurveEnabled = false;
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 8000);
+        Assert.True(marker.IsSet);
+
+        // The reading is lost, and the hand-back holds the gate with its Auto write out.
+        await Task.Delay(2000);
+        hardware.Sample = LostReading();
+        await vm.RefreshTelemetryAsync();
+        await hardware.AutoEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // The user moves the slider while the gate is held: that write passes the checks at the top and waits.
+        vm.CustomCpuPercent = 55;
+        await Task.Delay(1000);
+
+        hold.SetResult(true);
+        await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 8000);
+
+        // Longer than the slider's own pause, so the write it queued has had its turn at the gate.
+        await Task.Delay(1500);
+
+        var writes = hardware.FanWritesSnapshot();
+        int auto = writes.FindIndex(w => w.Mode == FanMode.Auto);
+        Assert.True(auto >= 0, "the hand-back wrote Auto");
+        Assert.DoesNotContain(writes.Skip(auto + 1), w => w.Mode == FanMode.Custom);
+
+        // The Auto that reached the fan took the note with it, and the fixed speed the gate dropped did not put it
+        // back: nothing reached the fan from that attempt.
+        Assert.False(marker.IsSet);
+
+        Action[] pending;
+        lock (queued) pending = queued.ToArray();
+        foreach (var action in pending) action();
+        Assert.Equal(FanMode.Auto, vm.SelectedFanMode?.Mode);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     /// <summary>How many lines of <paramref name="log"/> carry <paramref name="phrase"/>.</summary>
@@ -376,9 +491,11 @@ public class FanGateAndSensorTests
     private static string TempSettingsPath() =>
         Path.Combine(Path.GetTempPath(), "nitrolite-b2-" + Guid.NewGuid().ToString("N") + ".json");
 
-    private static async Task<MainViewModel> ReadyAsync(IHardwareController hardware, Func<long>? clock = null)
+    private static async Task<MainViewModel> ReadyAsync(IHardwareController hardware, Func<long>? clock = null,
+        FixedFanSpeedMarker? fanSpeedMarker = null)
     {
-        var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath());
+        var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(),
+            fanSpeedMarker: fanSpeedMarker);
         if (clock != null) vm.FanClock = clock;
         await vm.InitializeAsync();
         return vm;
@@ -1413,6 +1530,79 @@ public class FanGateAndSensorChannelTests
         Assert.Contains("is not a service binary under a protected directory", log, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AnUnknownPeerIsIdentifiedAgainAndTheSampleCountsOnceItAnswers()
+    {
+        // The verdict describes a moment: the agent's process could not be opened, or the query behind its session was
+        // busy. Taken as a decision about the session, it switched the fan curve off for the life of the process on a
+        // machine whose channel was the service all along.
+        using var service = new LoopbackAgent();
+        var peer = new FakePeer { Verdict = AgentPeerVerdict.Unknown };
+        var now = TimeSpan.Zero;
+        using var client = Client(service, peer, () => now);
+
+        string logBefore = AppLog.ReadAllText() ?? "";
+
+        var first = await client.GetMonitorDataAsync();
+        Assert.NotNull(first);
+        Assert.Equal(1, peer.Calls);
+        Assert.False(first!.IsChannelVerified);
+        Assert.False(first.IsTemperatureMeasured);
+        Assert.False(first.IsFanRpmMeasured);
+
+        // Inside the interval the peer is not asked again: one probe a minute, not one per poll.
+        now = TimeSpan.FromSeconds(45);
+        var inside = await client.GetMonitorDataAsync();
+        Assert.NotNull(inside);
+        Assert.Equal(1, peer.Calls);
+        Assert.False(inside!.IsChannelVerified);
+
+        // A minute later the owner can be identified, and the sample carrying the new verdict is measured again.
+        now = AcerAgentClient.PeerRecheckInterval;
+        peer.Verdict = AgentPeerVerdict.Verified;
+        var recovered = await client.GetMonitorDataAsync();
+        Assert.NotNull(recovered);
+        Assert.Equal(2, peer.Calls);
+        Assert.True(recovered!.IsChannelVerified);
+        Assert.True(recovered.IsTemperatureMeasured);
+        Assert.True(recovered.IsFanRpmMeasured);
+        Assert.Equal("verified peer", recovered.Provenance["channel"]);
+
+        // Once it is verified the client stops asking: a channel that recovered stays recovered.
+        now = TimeSpan.FromMinutes(30);
+        var settled = await client.GetMonitorDataAsync();
+        Assert.NotNull(settled);
+        Assert.Equal(2, peer.Calls);
+        Assert.True(settled!.IsChannelVerified);
+
+        // One line each way: the warning that said it was unverified, and the recovery that lets the curve run again.
+        string log = (AppLog.ReadAllText() ?? "").Substring(logBefore.Length);
+        Assert.Equal(1, CountLines(log, "The Acer service channel could not be verified"));
+        Assert.Equal(1, CountLines(log, "The Acer service channel is verified again"));
+    }
+
+    [Fact]
+    public async Task AnUnverifiedChannelIsGivenUpAfterAFixedNumberOfChecks()
+    {
+        // A port whose owner will never be identifiable must not cost a probe every minute for the whole session: the
+        // re-check is bounded, and the readings stay visible but unusable for fan control exactly as before.
+        using var service = new LoopbackAgent();
+        var peer = new FakePeer { Verdict = AgentPeerVerdict.Unknown };
+        var now = TimeSpan.Zero;
+        using var client = Client(service, peer, () => now);
+
+        Assert.NotNull(await client.GetMonitorDataAsync());
+
+        for (int i = 1; i <= 12; i++)
+        {
+            now = AcerAgentClient.PeerRecheckInterval * i;
+            Assert.NotNull(await client.GetMonitorDataAsync());
+        }
+
+        // One identification on the connection and five re-checks: the cap, not the twelve intervals that passed.
+        Assert.Equal(AcerAgentClient.MaxUnverifiedPeerChecks, peer.Calls);
+    }
+
     // ---------------------------------------------------------------- the hybrid
 
     [Fact]
@@ -1464,9 +1654,10 @@ public class FanGateAndSensorChannelTests
     private static int CountLines(string log, string phrase) =>
         log.Split('\n').Count(line => line.Contains(phrase, StringComparison.Ordinal));
 
-    private static AcerAgentClient Client(LoopbackAgent service, IAcerServicePeer peer) =>
+    private static AcerAgentClient Client(LoopbackAgent service, IAcerServicePeer peer,
+        Func<TimeSpan>? peerClock = null) =>
         new("127.0.0.1", service.Port, DeadEndService.Budget, DeadEndService.Budget, DeadEndService.Budget,
-            registry: () => AcerRegistrySnapshot.Empty, peer: peer);
+            registry: () => AcerRegistrySnapshot.Empty, peer: peer, peerClock: peerClock);
 
     /// <summary>The verdict the test decides, counted so a test can see that each connection was checked.</summary>
     private sealed class FakePeer : IAcerServicePeer

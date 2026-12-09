@@ -113,10 +113,12 @@ public class AcerAgentClient : IDisposable
     internal AcerAgentClient(string host, int port, TimeSpan? connectTimeout = null,
         TimeSpan? handshakeTimeout = null, TimeSpan? requestTimeout = null,
         Func<NitroLite.Core.Hardware.AcerRegistrySnapshot>? registry = null,
-        NitroLite.Core.Hardware.IAcerServicePeer? peer = null)
+        NitroLite.Core.Hardware.IAcerServicePeer? peer = null,
+        Func<TimeSpan>? peerClock = null)
     {
         _registry = registry ?? NitroLite.Core.Hardware.AcerRegistrySnapshot.Read;
         _peer = peer ?? NitroLite.Core.Hardware.WindowsAcerServicePeer.Instance;
+        _peerClock = peerClock ?? (() => _connectClock.Elapsed);
         _host = host;
         _port = port;
         if (connectTimeout is { } connect) _connectTimeout = connect;
@@ -149,6 +151,35 @@ public class AcerAgentClient : IDisposable
 
     /// <summary>One line about an unverified peer per client, not per reconnect.</summary>
     private bool _peerVerdictLogged;
+
+    /// <summary>
+    /// How long an answer of "I could not tell who is listening" stands before the peer is identified again. The
+    /// verdict describes a moment — a process that could not be opened, a WMI query that was busy — and a moment is
+    /// not a session: taken as one, a single unreadable answer switched the fan curve off for the life of the process
+    /// on a machine whose channel was the service all along.
+    /// </summary>
+    internal static readonly TimeSpan PeerRecheckInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How many identifications an unverified channel gets. Bounded so a port whose owner will never be identifiable
+    /// costs a fixed number of probes rather than one every <see cref="PeerRecheckInterval"/> for the whole session.
+    /// </summary>
+    internal const int MaxUnverifiedPeerChecks = 6;
+
+    /// <summary>The clock the re-check cadence runs on: monotonic, and replaced in the tests so no test waits a minute.</summary>
+    private readonly Func<TimeSpan> _peerClock;
+
+    /// <summary>Identifications spent on the current unverified verdict. Cleared the moment one comes back verified.</summary>
+    private int _unverifiedPeerChecks;
+
+    /// <summary>When the next identification may run. <see cref="TimeSpan.MinValue"/> while the channel is verified.</summary>
+    private TimeSpan _nextPeerCheckAt = TimeSpan.MinValue;
+
+    /// <summary>True once a verdict less than verified was seen, so the recovery can be logged once.</summary>
+    private bool _sawUnverifiedPeer;
+
+    /// <summary>One line for a channel that came back, mirroring the one warning an unverified channel writes.</summary>
+    private bool _peerRecoveredLogged;
 
     private int _encryptedState; // 0 unread, 1 plaintext, 2 encrypted
 
@@ -330,6 +361,10 @@ public class AcerAgentClient : IDisposable
     /// throws: a peer that cannot be identified is an unverified channel, which is a state the rest of the app has an
     /// answer for.
     /// </summary>
+    /// <remarks>
+    /// Called on every connection, and again from <see cref="MarkChannel"/> while an earlier answer was not verified.
+    /// Runs under <see cref="_lock"/> either way, so the counters below need no lock of their own.
+    /// </remarks>
     private void VerifyPeer()
     {
         NitroLite.Core.Hardware.AgentPeerVerdict verdict;
@@ -343,13 +378,54 @@ public class AcerAgentClient : IDisposable
         }
 
         _channelVerified = verdict == NitroLite.Core.Hardware.AgentPeerVerdict.Verified;
-        if (_channelVerified || _peerVerdictLogged) return;
+
+        if (_channelVerified)
+        {
+            _unverifiedPeerChecks = 0;
+            _nextPeerCheckAt = TimeSpan.MinValue;
+
+            // A channel that was unverified and is not anymore is worth one line: the fan curve it had switched off
+            // is allowed to run again, and a log that only ever warned about the failure would hide the recovery.
+            if (_sawUnverifiedPeer && !_peerRecoveredLogged)
+            {
+                _peerRecoveredLogged = true;
+                AppLog.Info("The Acer service channel is verified again",
+                    $"the process listening on {_host}:{_port} is now a service binary under a protected directory; its readings count as measured and the fan curve may follow them again");
+            }
+
+            _sawUnverifiedPeer = false;
+            return;
+        }
+
+        _sawUnverifiedPeer = true;
+        _unverifiedPeerChecks++;
+        _nextPeerCheckAt = _peerClock() + PeerRecheckInterval;
+
+        if (_peerVerdictLogged) return;
 
         _peerVerdictLogged = true;
         AppLog.Warn("The Acer service channel could not be verified",
             verdict == NitroLite.Core.Hardware.AgentPeerVerdict.WrongOwner
                 ? $"the process listening on {_host}:{_port} is not a service binary under a protected directory; its readings are shown but not used for fan control"
                 : $"the owner of the process listening on {_host}:{_port} could not be identified; its readings are shown but not used for fan control");
+    }
+
+    /// <summary>
+    /// Identifies the peer again when an earlier answer was "cannot tell" and the interval has passed, so a verdict
+    /// taken while the machine was busy is not a decision about the rest of the session.
+    /// </summary>
+    /// <remarks>
+    /// Bounded twice: by <see cref="PeerRecheckInterval"/> (a probe per poll would be one per two seconds) and by
+    /// <see cref="MaxUnverifiedPeerChecks"/> (a port whose owner can never be named must not cost a probe a minute
+    /// forever). Every reconnect asks once more on its own, because a new connection is a new listener to identify.
+    /// </remarks>
+    private void RecheckPeerIfDue()
+    {
+        if (_channelVerified) return;
+        if (_unverifiedPeerChecks >= MaxUnverifiedPeerChecks) return;
+        if (_peerClock() < _nextPeerCheckAt) return;
+
+        VerifyPeer();
     }
 
     /// <summary>
@@ -364,6 +440,10 @@ public class AcerAgentClient : IDisposable
     private void MarkChannel(MonitorData? data)
     {
         if (data == null) return;
+
+        // A verdict from an earlier connection or poll is not a life sentence: while the channel is unverified, the
+        // peer is identified again on this client's own cadence, before this sample is marked with the answer.
+        RecheckPeerIfDue();
 
         data.IsChannelVerified = _channelVerified;
         data.Provenance["channel"] = _channelVerified ? "verified peer" : "unverified peer";
