@@ -69,6 +69,17 @@ public interface IEvdevDevice : IDisposable
     /// out.
     /// </summary>
     int Read(Span<byte> buffer, TimeSpan timeout) => Read(buffer);
+
+    /// <summary>
+    /// Wakes a reader parked in <see cref="Read(Span{byte})"/>, so it can look at its stop flag.
+    /// </summary>
+    /// <remarks>
+    /// A blocking <c>read()</c> on an evdev node does not return when another thread closes the descriptor, so a
+    /// listener that wants to stop has to unblock it from outside. The real device holds a pipe beside the event
+    /// descriptor and polls both, which is what makes "wait for the key, wake up for nothing else" possible. A device
+    /// that only knows the timed read has nothing to wake and leaves this empty.
+    /// </remarks>
+    void Wake() { }
 }
 
 /// <summary>Finds and opens the input devices on this machine.</summary>
@@ -176,6 +187,12 @@ public sealed class RealEvdevSource : IEvdevSource
         private readonly object _readGate = new();
         private volatile bool _closing;
 
+        /// <summary>Read end of the wake pipe, or -1 until the first blocking read has created it.</summary>
+        private int _wakeRead = -1;
+
+        /// <summary>Write end of the wake pipe: one byte written here ends the wait inside the blocking read.</summary>
+        private int _wakeWrite = -1;
+
         private RealEvdevDevice(FileStream stream, string name)
         {
             _stream = stream;
@@ -270,14 +287,112 @@ public sealed class RealEvdevSource : IEvdevSource
         /// <summary><c>_IOC(_IOC_READ, 'E', nr, size)</c>, which is how every evdev ioctl number is built.</summary>
         private static nuint Request(uint nr, int size) => IoctlRequest(nr, size);
 
+        /// <summary>
+        /// Waits for an event with no timeout at all, and reads only when one is there.
+        /// </summary>
+        /// <remarks>
+        /// <c>poll()</c> waits on the device and on the wake pipe at once, so an idle device costs no wake-ups: the four
+        /// per second the old 250 ms slice caused were pure idle cost, and the slice existed only because a close
+        /// cannot unblock a parked <c>read()</c>. <see cref="Wake"/> writes the pipe, which is the signal that replaces
+        /// the slice, and the closing flag is checked after every wake so a stop is never missed.
+        /// </remarks>
         public int Read(Span<byte> buffer)
         {
-            // Never an unbounded read(): the wait is a poll in short slices, so a close is noticed within one slice.
-            while (true)
+            lock (_readGate)
             {
-                var read = Read(buffer, TimeSpan.FromMilliseconds(250));
-                if (read >= 0) return read;
+                if (_closing) return 0;
+
+                // A pipe that cannot be created leaves nothing to wake the reader with, and the timed read is then the
+                // only correct wait: a stop would otherwise wait for the next key press.
+                if (!EnsureWakePipe()) return ReadSliceCore(buffer, TimeSpan.FromMilliseconds(250));
+
+                var fds = new PollFd[2];
+                fds[0] = new PollFd { Fd = _fd, Events = PollIn };
+
+                // The wake pipe is level-triggered: a byte left over from an earlier wake would make every later wait
+                // return at once, so it is drained before the wait rather than after it.
+                DrainWakePipe();
+                fds[1] = new PollFd { Fd = _wakeRead, Events = PollIn };
+
+                var ready = Poll(ref fds[0], 2, -1);
+                if (ready < 0) return -1; // EINTR and friends: the caller looks at its stop flag and waits again
+                if (_closing) return 0;
+
+                if ((fds[0].Revents & (PollErr | PollHup | PollNval)) != 0 && (fds[0].Revents & PollIn) == 0) return 0;
+                if ((fds[0].Revents & PollIn) == 0) return -1; // woken by the pipe, or a spurious wake-up
+
+                return _stream.Read(buffer);
             }
+        }
+
+        /// <summary>Wakes a reader parked in the blocking read. Harmless when no reader is waiting.</summary>
+        public void Wake()
+        {
+            int fd = _wakeWrite;
+            if (fd < 0) return;
+
+            try
+            {
+                // One byte is the signal; the read end is drained before the next wait.
+                WriteToFd(fd);
+            }
+            catch (Exception ex)
+            {
+                // A closed pipe just means the device is already being torn down.
+                AppLog.Info("The input device could not be woken", ex.Message);
+            }
+        }
+
+        private void DrainWakePipe()
+        {
+            if (_wakeRead < 0) return;
+
+            // A plain array rather than a span: a Span parameter in a P/Invoke is not something this build can prove on
+            // Linux (the code cannot be exercised on the machine it was written on), and a managed array is unambiguous.
+            var scratch = new byte[16];
+            try
+            {
+                while (ReadFromFd(_wakeRead, scratch, (nuint)scratch.Length) > 0) { }
+            }
+            catch (Exception)
+            {
+                // Nothing left to drain, or the pipe is closing: either way the wait below is still correct.
+            }
+        }
+
+        private bool EnsureWakePipe()
+        {
+            if (_wakeRead >= 0 && _wakeWrite >= 0) return true;
+
+            var fds = new int[2];
+            try
+            {
+                if (Pipe(fds) != 0) return false;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Info("The input device has no wake pipe", ex.Message);
+                return false;
+            }
+
+            _wakeRead = fds[0];
+            _wakeWrite = fds[1];
+            return true;
+        }
+
+        /// <summary>The timed wait, kept for a machine where the wake pipe cannot be created.</summary>
+        private int ReadSliceCore(Span<byte> buffer, TimeSpan timeout)
+        {
+            if (_closing) return 0;
+
+            var fds = new PollFd { Fd = _fd, Events = PollIn };
+            var ms = (int)Math.Clamp(timeout.TotalMilliseconds, 0, 5000);
+            var ready = Poll(ref fds, 1, ms);
+            if (ready < 0) return -1; // EINTR and friends: try again on the next slice
+            if (ready == 0) return -1;
+            if ((fds.Revents & (PollErr | PollHup | PollNval)) != 0 && (fds.Revents & PollIn) == 0) return 0;
+
+            return _stream.Read(buffer);
         }
 
         /// <summary>
@@ -286,24 +401,16 @@ public sealed class RealEvdevSource : IEvdevSource
         /// </summary>
         public int Read(Span<byte> buffer, TimeSpan timeout)
         {
-            lock (_readGate)
-            {
-                if (_closing) return 0;
-
-                var fds = new PollFd { Fd = _fd, Events = PollIn };
-                var ms = (int)Math.Clamp(timeout.TotalMilliseconds, 0, 5000);
-                var ready = Poll(ref fds, 1, ms);
-                if (ready < 0) return -1; // EINTR and friends: try again on the next slice
-                if (ready == 0) return -1;
-                if ((fds.Revents & (PollErr | PollHup | PollNval)) != 0 && (fds.Revents & PollIn) == 0) return 0;
-
-                return _stream.Read(buffer);
-            }
+            lock (_readGate) return ReadSliceCore(buffer, timeout);
         }
 
         public void Dispose()
         {
             _closing = true;
+
+            // Waking first means a reader parked in the blocking wait notices the close immediately, and the pipe can
+            // then be released without leaving a writer behind.
+            Wake();
 
             // A reader inside Read(…, timeout) leaves within one poll slice. Waiting for it here means the descriptor
             // is never closed under a thread that still uses it (and the number cannot be reused by another open).
@@ -312,6 +419,13 @@ public sealed class RealEvdevSource : IEvdevSource
             {
                 taken = Monitor.TryEnter(_readGate, TimeSpan.FromSeconds(1));
                 _stream.Dispose();
+
+                int wakeRead = _wakeRead;
+                int wakeWrite = _wakeWrite;
+                _wakeRead = -1;
+                _wakeWrite = -1;
+                if (wakeRead >= 0) _ = CloseFd(wakeRead);
+                if (wakeWrite >= 0) _ = CloseFd(wakeWrite);
             }
             finally
             {
@@ -332,5 +446,20 @@ public sealed class RealEvdevSource : IEvdevSource
 
         [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
         private static extern int Ioctl(int fd, nuint request, IntPtr argument);
+
+        [DllImport("libc", EntryPoint = "pipe", SetLastError = true)]
+        private static extern int Pipe(int[] fds);
+
+        /// <summary>Writes the one byte that ends a wait on the wake pipe.</summary>
+        private static void WriteToFd(int fd) => _ = WriteFd(fd, [1], 1);
+
+        [DllImport("libc", EntryPoint = "write", SetLastError = true)]
+        private static extern nint WriteFd(int fd, byte[] buffer, nuint count);
+
+        [DllImport("libc", EntryPoint = "read", SetLastError = true)]
+        private static extern nint ReadFromFd(int fd, byte[] buffer, nuint count);
+
+        [DllImport("libc", EntryPoint = "close", SetLastError = true)]
+        private static extern int CloseFd(int fd);
     }
 }

@@ -8154,6 +8154,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Tells the monitoring backend whether anything on screen is showing the samples, so it can skip a source whose
+    /// only purpose is to be displayed. Called by the window when its visibility, its state or the overlay changes.
+    /// </summary>
+    /// <remarks>
+    /// The overlay counts as on screen: a user in a game has the window hidden and the overlay on, which is exactly the
+    /// case that reads the number.
+    /// </remarks>
+    public void SetTelemetryDisplayed(bool onScreen)
+    {
+        if (_monitor != null) _monitor.DisplayInUse = onScreen;
+    }
+
+    /// <summary>
     /// One telemetry sample. The fan curve is not stepped here: it has its own clock, so hiding the window to play a
     /// game does not slow it to the tray's five-second rate. The guard keeps a slow read from stacking up behind the
     /// next tick.

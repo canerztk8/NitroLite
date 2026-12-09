@@ -198,6 +198,20 @@ public class HardwareMonitorService : IDisposable
     /// open before PDH has enumerated a few hundred engine instances.
     /// </summary>
     private WindowsTelemetryFallbacks.GpuEngineSampler? _gpuEngineSampler;
+
+    /// <summary>The last engine reading taken while something was on screen, reused while nothing is.</summary>
+    private GpuEngineReading? _lastEngines;
+
+    /// <summary>
+    /// Whether anything on screen is showing the samples: the window, or the overlay over a game.
+    /// </summary>
+    /// <remarks>
+    /// False means nobody is reading the GPU usage, so the collect that costs a PDH query and a formatted array per
+    /// tick — for the whole session, window hidden in the tray with the overlay off — is skipped and the last reading is
+    /// reused. The safety half of the sample is unaffected: the reused reading is the one the sleep decision was already
+    /// made from, exactly as it is between two collects closer together than the sampler's own interval.
+    /// </remarks>
+    public bool DisplayInUse { get; set; } = true;
     private volatile bool _disposed;
     private TimeSpan _lastNvmlRetryAt = TimeSpan.MinValue;
     private int _nvmlFailureCount;
@@ -429,14 +443,24 @@ public class HardwareMonitorService : IDisposable
     /// One collect of the <c>GPU Engine</c> counters, or null when there is no reading. Call once per telemetry tick:
     /// the counter is a rate, and a second collect straight after the first measures a few microseconds.
     /// </summary>
+    /// <remarks>
+    /// While <see cref="DisplayInUse"/> is false the previous reading is handed back and PDH is not touched: a hidden
+    /// window with the overlay off has nobody reading the number, and the collect is the loudest thing the tick does.
+    /// </remarks>
     internal GpuEngineReading? SampleGpuEngines()
     {
-        if (GpuEngineProvider != null) return GpuEngineProvider();
-        if (_disposed) return null;
+        if (!DisplayInUse) return _lastEngines;
 
-        var sampler = LazyInitializer.EnsureInitialized(
-            ref _gpuEngineSampler, () => new WindowsTelemetryFallbacks.GpuEngineSampler());
-        return sampler.Sample();
+        var reading = GpuEngineProvider != null
+            ? GpuEngineProvider()
+            : _disposed
+                ? null
+                : LazyInitializer
+                    .EnsureInitialized(ref _gpuEngineSampler, () => new WindowsTelemetryFallbacks.GpuEngineSampler())
+                    .Sample();
+
+        _lastEngines = reading;
+        return reading;
     }
 
     /// <param name="gpuAsleepPerService">

@@ -27,15 +27,21 @@ public sealed class WindowsHardwareMonitor : IHardwareMonitor, IDisposable
     {
         _monitor = new Lazy<HardwareMonitorService>(() =>
         {
+            HardwareMonitorService service;
             try
             {
-                return new HardwareMonitorService();
+                service = new HardwareMonitorService();
             }
             catch (Exception ex)
             {
                 AppLog.Warn("Hardware monitor could not be set up", ex.Message);
-                return new HardwareMonitorService(initNvml: false);
+                service = new HardwareMonitorService(initNvml: false);
             }
+
+            // The window may already have said nobody is looking — a start in the tray with the overlay off — and the
+            // flag has to be in place before the first tick, not after it.
+            service.DisplayInUse = _displayInUse;
+            return service;
         });
 
         _info = new Lazy<MonitorInfo>(ReadInfo);
@@ -55,6 +61,23 @@ public sealed class WindowsHardwareMonitor : IHardwareMonitor, IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Forwards the "is anyone looking" flag to the OS half of the page, which is what decides whether the
+    /// <c>GPU Engine</c> counters are collected. Kept even before the lazy service exists: the Lazy reads the value
+    /// when it is first created, so a window that starts in the tray does not pay for a collect it cannot show.
+    /// </summary>
+    public bool DisplayInUse
+    {
+        get => _displayInUse;
+        set
+        {
+            _displayInUse = value;
+            if (_monitor.IsValueCreated) _monitor.Value.DisplayInUse = value;
+        }
+    }
+
+    private bool _displayInUse = true;
 
     public MonitorInfo Info
     {

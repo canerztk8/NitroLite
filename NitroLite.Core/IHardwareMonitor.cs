@@ -67,4 +67,18 @@ public interface IHardwareMonitor
 
     /// <summary>A sample built only from what the OS can measure, for a machine with no Acer backend.</summary>
     MonitorData CreateFallback();
+
+    /// <summary>
+    /// Whether anything on screen — the window or the overlay — is showing the samples.
+    /// </summary>
+    /// <remarks>
+    /// False means nobody reads them, and a source that costs a counter collect or a process per tick may reuse its
+    /// last reading instead of taking a new one. A backend with nothing expensive to skip ignores it, which is why the
+    /// default is a no-op rather than a member every implementation has to declare.
+    /// </remarks>
+    bool DisplayInUse
+    {
+        get => true;
+        set { }
+    }
 }

@@ -241,9 +241,16 @@ public class PerformanceAndHardeningTests
         // The three path patterns are skipped when the line has no separator, because none of them can match without
         // one. The machine name is not a path and must still go.
         string machine = Environment.MachineName;
-        if (machine.Length < 3) return; // A two-letter name is deliberately left alone.
-
         var scrubbed = Redaction.Scrub($"the update was built on {machine} this morning");
+
+        if (machine.Length < 3)
+        {
+            // A one- or two-letter name is deliberately left alone: every two-letter word would look like one. The test
+            // asserts that half of the rule instead of returning green on a machine whose name is short — the return it
+            // replaces left nothing asserted at all.
+            Assert.Contains(machine, scrubbed, StringComparison.Ordinal);
+            return;
+        }
 
         Assert.DoesNotContain(machine, scrubbed, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("<machine>", scrubbed, StringComparison.Ordinal);
@@ -253,9 +260,14 @@ public class PerformanceAndHardeningTests
     public void Redaction_ReplacesTheMachineName_WhenItIsLongEnoughToBeOne()
     {
         string machine = Environment.MachineName;
-        if (machine.Length < 3) return; // A two-letter name is deliberately left alone.
-
         var scrubbed = Redaction.ScrubMachineName($"opened \\\\{machine}\\share on {machine}");
+
+        if (machine.Length < 3)
+        {
+            // Short name: the same rule, asserted in the other direction rather than not at all.
+            Assert.Contains(machine, scrubbed, StringComparison.Ordinal);
+            return;
+        }
 
         Assert.DoesNotContain(machine, scrubbed, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(Redaction.MachinePlaceholder, scrubbed, StringComparison.Ordinal);

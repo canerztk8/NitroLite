@@ -56,6 +56,7 @@ public sealed record UsbHidDevice
         0x048D => "ITE Tech",
         0x0C45 => "Sonix (SONiX)",
         0x04F2 => "Chicony",
+        0x0CF2 => "ENE",
         0x04F3 => "Elan",
         0x04D9 => "Holtek",
         0x0B05 => "ASUS",

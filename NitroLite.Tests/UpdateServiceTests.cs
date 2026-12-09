@@ -597,9 +597,12 @@ public class UpdateServiceTests : IDisposable
         var payload = File.ReadAllBytes(BuildPackage());
         using var server = new TinyHttpServer(payload, truncate: true);
 
-        var before = Directory.GetFiles(Path.GetTempPath(), "NitroLite-update-*.zip").Length;
+        // A private temp folder: the download writes its temporary file where Path.GetTempPath points, so this test no
+        // longer counts every other run's leftovers.
+        using var temp = new ScopedTempRoot();
+        var before = temp.Files("NitroLite-update-*.zip").Length;
         await Assert.ThrowsAnyAsync<Exception>(() => DownloadFromLoopback(server.Url, payload.Length));
-        var after = Directory.GetFiles(Path.GetTempPath(), "NitroLite-update-*.zip").Length;
+        var after = temp.Files("NitroLite-update-*.zip").Length;
 
         Assert.Equal(before, after);
     }

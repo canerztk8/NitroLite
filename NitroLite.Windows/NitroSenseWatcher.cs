@@ -158,6 +158,23 @@ public sealed class NitroSenseWatcher : INitroSenseWatcher
     /// <summary>The last foreground window read, kept so an unchanged handle costs one call instead of six.</summary>
     private ForegroundWindowInfo? _lastWindow;
 
+    /// <summary>The process id <see cref="_classifiedIsNitroSense"/> belongs to, for a caller that supplies no name.</summary>
+    private int _classifiedProcessId;
+
+    /// <summary>What <see cref="_classifiedProcessId"/> turned out to be.</summary>
+    private bool _classifiedIsNitroSense;
+
+    /// <summary>
+    /// The process names read so far, by process id. A re-read of a dialog or a packaged-app frame would otherwise open
+    /// the same process handle again on every poll; the name cannot change while the process lives, and the entry is
+    /// dropped once the table grows past <see cref="ProcessNameCacheLimit"/> so a long session cannot accumulate one
+    /// entry per process it has ever seen in front.
+    /// </summary>
+    private readonly Dictionary<int, string> _processNames = new();
+
+    /// <summary>How many process names are kept. The foreground window changes rarely; a handful is the whole working set.</summary>
+    private const int ProcessNameCacheLimit = 16;
+
     private long _quietUntilTicks;
 
     /// <summary>How long the close loop keeps sweeping. Extended by every press, so a burst is one sweep.</summary>
@@ -253,7 +270,7 @@ public sealed class NitroSenseWatcher : INitroSenseWatcher
         // The same window staying in front is not a second press.
         if (window.ProcessId == _lastProcessId) return;
 
-        var kind = Classify(window, _isNitroSense(window.ProcessId));
+        var kind = Classify(window, IsNitroSenseProcess(window));
         if (kind == NitroSenseWindowKind.None)
         {
             _lastProcessId = 0;
@@ -457,40 +474,40 @@ public sealed class NitroSenseWatcher : INitroSenseWatcher
     {
         bool closed = false;
 
+        // One traversal for the whole sweep. Each name used to get its own Process.GetProcessesByName, and every one of
+        // those reads the entire process table: three full reads every fifty milliseconds while the Nitro key holds the
+        // sweep open. One snapshot answers all three.
+        var rows = (ProcessTable ?? WindowsProcessTable.Snapshot)();
+        if (rows == null)
+        {
+            AppLog.Warn("The NitroSense processes could not be listed", "the Toolhelp snapshot was refused");
+            return false;
+        }
+
         // Launcher first: it is the process that opens the window, so closing it before the others means the window
         // never gets a chance to appear.
         foreach (var name in ProcessNames)
         {
-            Process[] processes;
-            try
+            foreach (var row in rows)
             {
-                processes = Process.GetProcessesByName(name);
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("The NitroSense processes could not be listed", $"{name}: {ex.Message}");
-                continue;
-            }
+                if (!string.Equals(row.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
 
-            foreach (var process in processes)
-            {
-                using (process)
+                try
                 {
-                    try
-                    {
-                        if (process.HasExited) continue;
+                    using var process = Process.GetProcessById(row.Pid);
+                    if (process.HasExited) continue;
 
-                        // Killed outright rather than asked to close. NitroSense has no document to save, and a polite
-                        // close that waits on the window would spend seconds per process — longer than the sweep it
-                        // runs inside, which would leave the window it was meant to remove.
-                        process.Kill(entireProcessTree: true);
-                        closed = true;
-                        AppLog.Info("The NitroSense process was closed", name);
-                    }
-                    catch (Exception ex)
-                    {
-                        AppLog.Warn("NitroSense could not be closed", $"{name}: {ex.Message}");
-                    }
+                    // Killed outright rather than asked to close. NitroSense has no document to save, and a polite
+                    // close that waits on the window would spend seconds per process — longer than the sweep it runs
+                    // inside, which would leave the window it was meant to remove.
+                    process.Kill(entireProcessTree: true);
+                    closed = true;
+                    AppLog.Info("The NitroSense process was closed", name);
+                }
+                catch (Exception ex)
+                {
+                    // A process that exited between the snapshot and this handle is the normal race, not a failure.
+                    AppLog.Warn("NitroSense could not be closed", $"{name}: {ex.Message}");
                 }
             }
         }
@@ -522,6 +539,47 @@ public sealed class NitroSenseWatcher : INitroSenseWatcher
     }
 
     // -------------------------------------------------------------- interop
+
+    /// <summary>
+    /// Test seams: the process-name read and the process table, both of which reach outside this process.
+    /// </summary>
+    /// <remarks>
+    /// Null in production. They exist so a test can count how often a poll or a sweep asks the operating system, which is
+    /// the whole point of the caching here — an assertion on the answer alone would pass either way.
+    /// </remarks>
+    internal Func<int, string>? ProcessNameReader { get; set; }
+
+    /// <inheritdoc cref="ProcessNameReader"/>
+    internal Func<IReadOnlyList<WindowsProcessRow>?>? ProcessTable { get; set; }
+
+    /// <summary>The process name for an id, from the cache when it has been read before. Internal for the test.</summary>
+    internal string ProcessNameFor(int processId) => ReadProcessName(processId);
+
+    /// <summary>
+    /// Whether the window's owner is NitroSense, answered without opening a process handle when the name is known.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The window read already resolves the process name, and <see cref="NeedsReRead"/> keeps it across a re-read, so on
+    /// the ordinary poll this is one string comparison. The old code asked <see cref="_isNitroSense"/> here on every
+    /// poll, which opened and closed a process handle two and a half times a second forever — the cost the foreground
+    /// cache right below exists to avoid, paid one line after it.
+    /// </para>
+    /// <para>
+    /// A caller that injected only a process id has no name to compare, so its answer is remembered per process: the
+    /// same window in front is not asked about twice.
+    /// </para>
+    /// </remarks>
+    private bool IsNitroSenseProcess(in ForegroundWindowInfo window)
+    {
+        if (window.ProcessName.Length > 0) return IsNitroSenseName(window.ProcessName);
+
+        if (window.ProcessId == _classifiedProcessId) return _classifiedIsNitroSense;
+
+        _classifiedIsNitroSense = _isNitroSense(window.ProcessId);
+        _classifiedProcessId = window.ProcessId;
+        return _classifiedIsNitroSense;
+    }
 
     /// <summary>
     /// The foreground window, re-read only when the handle changed.
@@ -560,7 +618,7 @@ public sealed class NitroSenseWatcher : INitroSenseWatcher
     /// The foreground window, read once per poll. Every failure answers <see cref="ForegroundWindowInfo.None"/>: a
     /// window that closed between the read and the query is not an error, and a poll that threw would stop the timer.
     /// </summary>
-    private static ForegroundWindowInfo ReadForegroundWindow(IntPtr window)
+    private ForegroundWindowInfo ReadForegroundWindow(IntPtr window)
     {
         try
         {
@@ -630,7 +688,36 @@ public sealed class NitroSenseWatcher : INitroSenseWatcher
         return string.Join(' ', parts);
     }
 
-    private static string ReadProcessName(int processId)
+    /// <summary>
+    /// The process name, from the cache when this process has been read before.
+    /// </summary>
+    /// <remarks>
+    /// A dialog or a packaged-app frame that keeps classifying as "not NitroSense" is re-read on every poll, and the
+    /// name inside it cannot change while the process lives. Without the cache that re-read opened a process handle four
+    /// times a second for an answer the watcher already had. A process id can be reused after its owner exits, which is
+    /// why the table is small and thrown away whole when it would grow: the stale entry then lasts one session at most
+    /// and only for an id that comes back as somebody's foreground window.
+    /// </remarks>
+    private string ReadProcessName(int processId)
+    {
+        lock (_processNames)
+        {
+            if (_processNames.TryGetValue(processId, out var known)) return known;
+        }
+
+        var name = ProcessNameReader?.Invoke(processId) ?? ReadProcessNameCore(processId);
+        if (name.Length == 0) return name;
+
+        lock (_processNames)
+        {
+            if (_processNames.Count >= ProcessNameCacheLimit) _processNames.Clear();
+            _processNames[processId] = name;
+        }
+
+        return name;
+    }
+
+    private static string ReadProcessNameCore(int processId)
     {
         try
         {

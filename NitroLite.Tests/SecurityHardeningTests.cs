@@ -386,55 +386,40 @@ public class SecurityHardeningTests
     [Fact]
     public void IsExecutableTrusted_RefusesAFileEveryoneCanOverwrite()
     {
-        // A folder outside the profile (ProgramData is creatable by every user) with an explicit
-        // "Everyone: full control" rule on the executable is exactly the swap-the-binary case.
-        string dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "NitroLiteTrustTest-" + Guid.NewGuid().ToString("N"));
-        string exe = Path.Combine(dir, "NitroLite.exe");
-        try
-        {
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(exe, "MZ");
+        // A folder outside the profile with an explicit "Everyone: full control" rule on the executable is exactly the
+        // swap-the-binary case. The folder is under the temp path rather than ProgramData: a two-byte .exe with a
+        // world-writable rule has no business in a machine-wide folder, and a killed run used to leave it there. The
+        // rule being tested is the ACL, and the ACL is the test's own either way.
+        using var folder = new TempFolder(
+            "NitroLiteTrustTest", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        string exe = folder.Write("NitroLite.exe");
 
-            var fileSecurity = new FileInfo(exe).GetAccessControl(AccessControlSections.Access);
-            fileSecurity.AddAccessRule(new FileSystemAccessRule(
-                new SecurityIdentifier(WellKnownSidType.WorldSid, null),
-                FileSystemRights.FullControl,
-                AccessControlType.Allow));
-            new FileInfo(exe).SetAccessControl(fileSecurity);
+        var fileSecurity = new FileInfo(exe).GetAccessControl(AccessControlSections.Access);
+        fileSecurity.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            FileSystemRights.FullControl,
+            AccessControlType.Allow));
+        new FileInfo(exe).SetAccessControl(fileSecurity);
 
-            Assert.False(DirectoryTrust.IsExecutableTrusted(exe));
-            Assert.False(WmiWorkerLauncher.IsTrustedHelperLocation(exe));
-        }
-        finally
-        {
-            try { File.Delete(exe); Directory.Delete(dir); } catch { }
-        }
+        Assert.False(DirectoryTrust.IsExecutableTrusted(exe));
+        Assert.False(WmiWorkerLauncher.IsTrustedHelperLocation(exe));
     }
 
     [Fact]
     public void IsExecutableTrusted_AnExistingFileTheUserCreatedIsTrusted()
     {
-        // What this models is a file the signed-in user created in a folder outside the profile whose ACL hands the
-        // creator full control of its own files (the ProgramData default): nothing wider than the user can replace it,
-        // so the answer is yes. It is deliberately not the C:\WinTools case — see the drive-root test below, where the
-        // inherited Authenticated Users:Modify makes that install refused.
-        string dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "NitroLiteTrustTest-" + Guid.NewGuid().ToString("N"));
-        string exe = Path.Combine(dir, "NitroLite.exe");
-        try
-        {
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(exe, "MZ");
-            Assert.True(DirectoryTrust.IsExecutableTrusted(exe));
-            Assert.True(WmiWorkerLauncher.IsTrustedHelperLocation(exe));
-        }
-        finally
-        {
-            try { File.Delete(exe); Directory.Delete(dir); } catch { }
-        }
+        // What this models is a file the signed-in user created in a folder that grants nobody else the right to replace
+        // it: nothing wider than the user holds a change right, so the answer is yes. It used to be written under
+        // ProgramData to lean on that folder's stock inheritance, which made the test's result a property of the machine
+        // rather than of the rule — and left a world-readable .exe behind when a run was killed. The folder is the test's
+        // own now. It is deliberately not the C:\WinTools case: see the drive-root test below, where the inherited
+        // Authenticated Users:Modify makes that install refused.
+        using var folder = new TempFolder(
+            "NitroLiteTrustTest", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        string exe = folder.Write("NitroLite.exe");
+
+        Assert.True(DirectoryTrust.IsExecutableTrusted(exe));
+        Assert.True(WmiWorkerLauncher.IsTrustedHelperLocation(exe));
     }
 
     [Fact]

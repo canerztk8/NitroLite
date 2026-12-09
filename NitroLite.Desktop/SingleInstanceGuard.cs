@@ -66,6 +66,17 @@ public sealed class SingleInstanceGuard : IDisposable
     private Task? _listener;
     private Timer? _wakeWatch;
     private long _wakeSeen;
+
+    /// <summary>
+    /// Completes when the wake-file poll has answered a request.
+    /// </summary>
+    /// <remarks>
+    /// A test used to prove "the poll answered" by sleeping for two and a half seconds and hoping. This is the signal
+    /// that replaces the guess: the poller completes it the moment it raises the activation, so the test waits exactly as
+    /// long as the work takes, on this machine and on a slower one.
+    /// </remarks>
+    private readonly TaskCompletionSource _wakeAnswered =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _disposed;
 
     private SingleInstanceGuard(Mutex? mutex, FileStream? lockFile, bool isFirst, bool standalone = false,
@@ -817,6 +828,9 @@ public sealed class SingleInstanceGuard : IDisposable
         }
     }
 
+    /// <summary>Completes when the wake-file poll has answered one request. A test waits on this instead of sleeping.</summary>
+    internal Task WakeRequestAnswered => _wakeAnswered.Task;
+
     /// <summary>Starts looking for wake requests. <see cref="Listen"/> calls this; the tests call it directly.</summary>
     /// <remarks>
     /// Split out because a developer machine already runs a NitroLite that owns the slot and the pipe name, so the
@@ -845,6 +859,7 @@ public sealed class SingleInstanceGuard : IDisposable
 
         _wakeSeen = stamp.Value;
         RaiseActivation();
+        _wakeAnswered.TrySetResult();
     }
 
     public void Dispose()

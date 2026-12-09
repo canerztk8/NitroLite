@@ -151,6 +151,12 @@ public sealed class GameProfileService
     private GameProfile? _active;
     private GameSessionSnapshot? _snapshot;
 
+    /// <summary>
+    /// The process the session started on, or 0 when it is unknown. Kept so the "is it still running" question can be
+    /// asked about one process instead of reading the whole table every five seconds.
+    /// </summary>
+    private int _activePid;
+
     /// <summary>Set by <see cref="StopWriting"/>; checked before every hardware write.</summary>
     private volatile bool _writesStopped;
 
@@ -311,7 +317,7 @@ public sealed class GameProfileService
             var match = await FindRunningGameAsync(candidates).ConfigureAwait(false);
             return match == null
                 ? GameDetectionResult.Nothing
-                : await StartAsync(match.Value.Profile, caller).ConfigureAwait(false);
+                : await StartAsync(match.Value.Profile, match.Value.Process.Pid, caller).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -444,10 +450,21 @@ public sealed class GameProfileService
         return false;
     }
 
-    /// <summary>True when the profile's executable is still in the process table.</summary>
+    /// <summary>
+    /// True when the profile's executable is still running.
+    /// </summary>
+    /// <remarks>
+    /// The process the session started on is asked about first, and while it is still that process the whole table is
+    /// never read: the id and the name are both already known, and a scan per poll was the cost of rediscovering them.
+    /// When the id no longer answers for the game — it exited, or its launcher handed over to a new process — the table
+    /// is read as before, so a game that restarted under a different pid keeps its session. A scanner that cannot answer
+    /// about a single pid returns null, and the table answers the whole question, which is the old behaviour.
+    /// </remarks>
     private async Task<bool> IsStillRunningAsync(GameProfile profile)
     {
         Hint([profile]);
+
+        if (ActiveProcessId is var pid and > 0 && _scanner.StillRunning(pid, profile.ExeName) == true) return true;
 
         foreach (var process in await ScanAsync().ConfigureAwait(false))
         {
@@ -455,6 +472,12 @@ public sealed class GameProfileService
         }
 
         return false;
+    }
+
+    /// <summary>The process the session started on, or 0 when it is unknown.</summary>
+    private int ActiveProcessId
+    {
+        get { lock (_stateLock) return _activePid; }
     }
 
     /// <summary>
@@ -554,7 +577,7 @@ public sealed class GameProfileService
         return NonGameExecutables.Contains(name);
     }
 
-    private async Task<GameDetectionResult> StartAsync(GameProfile profile, SynchronizationContext? caller)
+    private async Task<GameDetectionResult> StartAsync(GameProfile profile, int processId, SynchronizationContext? caller)
     {
         var snapshot = await CaptureAsync().ConfigureAwait(false);
 
@@ -562,6 +585,7 @@ public sealed class GameProfileService
         {
             _active = profile;
             _snapshot = snapshot;
+            _activePid = processId;
         }
 
         // The crash record has to exist before the first write: a process that dies between the boost write and a
@@ -594,6 +618,7 @@ public sealed class GameProfileService
             snapshot = _snapshot;
             _active = null;
             _snapshot = null;
+            _activePid = 0;
         }
 
         if (snapshot != null) await RestoreAsync(snapshot, profile).ConfigureAwait(false);
