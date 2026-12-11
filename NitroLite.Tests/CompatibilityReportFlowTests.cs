@@ -108,7 +108,8 @@ public class CompatibilityReportFlowTests
 
                 // And the file holds the whole report, not the part the link could carry.
                 var saved = File.ReadAllText(Path.Combine(AppPaths.DataDirectory, name));
-                Assert.Equal(CompatibilityReportUrl.SanitizeReport(vm.HardwareReportText), saved);
+                Assert.StartsWith(CompatibilityReportUrl.SanitizeReport(vm.HardwareReportText).TrimEnd(), saved, StringComparison.Ordinal);
+                Assert.Contains("## Application log", saved, StringComparison.Ordinal);
                 Assert.True(saved.Length > body.Length);
 
                 Assert.Equal(vm.Labels.CompatibilityReportOpened, vm.Status);
@@ -118,6 +119,61 @@ public class CompatibilityReportFlowTests
             {
                 // The shared data folder is the test run's own throw-away one, but the files are this test's to clean up,
                 // even when an assert above fails, so a later run does not find a stray report.
+                foreach (var file in SavedReports()) File.Delete(file);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheSavedFileEndsWithTheScrubbedTailOfTheLog()
+    {
+        var (vm, _) = Create(LongReport());
+        using (vm)
+        {
+            try
+            {
+                var user = Environment.UserName;
+                var log = string.Join("\n", Enumerable.Range(1, 600).Select(i => $"line {i}"))
+                          + $"\nopened C:\\Users\\{user}\\AppData\\x on {Environment.MachineName}";
+                vm.ReportLogReader = () => log;
+
+                vm.ReportCompatibilityCommand.Execute(null);
+
+                var saved = File.ReadAllText(Assert.Single(SavedReports()));
+                Assert.Contains("line 600", saved, StringComparison.Ordinal);
+                Assert.DoesNotContain("line 100\n", saved, StringComparison.Ordinal);
+                Assert.DoesNotContain($"Users\\{user}", saved, StringComparison.OrdinalIgnoreCase);
+                if (Environment.MachineName.Length >= 3)
+                    Assert.DoesNotContain(Environment.MachineName, saved, StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                foreach (var file in SavedReports()) File.Delete(file);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMissingOrUnreadableLogStillLeavesTheFile(bool throws)
+    {
+        var (vm, urls) = Create(LongReport());
+        using (vm)
+        {
+            try
+            {
+                vm.ReportLogReader = throws ? () => throw new IOException("locked") : () => null;
+
+                vm.ReportCompatibilityCommand.Execute(null);
+
+                Assert.Equal(2, urls.OpenedUrls.Count);
+                var saved = File.ReadAllText(Assert.Single(SavedReports()));
+                Assert.StartsWith(CompatibilityReportUrl.SanitizeReport(vm.HardwareReportText).TrimEnd(), saved, StringComparison.Ordinal);
+                Assert.Contains("no log available", saved, StringComparison.Ordinal);
+            }
+            finally
+            {
                 foreach (var file in SavedReports()) File.Delete(file);
             }
         }

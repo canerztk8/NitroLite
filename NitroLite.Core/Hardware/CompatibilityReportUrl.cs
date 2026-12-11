@@ -61,11 +61,11 @@ public static class CompatibilityReportUrl
         var name = Clean(fileName);
         var where = name.Length == 0
             ? "The whole report is on your clipboard: select what follows and paste over it."
-            : $"NitroLite saved the whole report as **{name}** in its data folder and opened that folder: attach"
+            : $"NitroLite saved the whole report and, when available, the end of the application log as **{name}** in its data folder and opened that folder: attach"
               + " that file to this issue, or ask for it by name.";
 
         return "> **Before you submit:** the hardware report is longer than a new-issue link can carry. " + where
-               + " The tables below are the beginning of the same report.";
+               + " What follows is a summary and the beginning of the same report.";
     }
 
     /// <summary>
@@ -127,14 +127,177 @@ public static class CompatibilityReportUrl
         if (escaped.Length <= budget) return prefix + escaped;
 
         // The note leads the body, so it is counted first: a cut that dropped it would leave the reader with a report
-        // that looks finished, which is the failure this note exists to prevent.
+        // that looks finished, which is the failure this note exists to prevent. The summary follows it, so the facts a
+        // maintainer reads first survive however little of the report is left.
         var note = CutNote(fileName);
-        var room = budget - Uri.EscapeDataString(note + "\n\n").Length;
+        var summary = BuildSummary(body);
+
+        // The summary may spend a third of the link at most: the rest is the report itself, which must not be crowded
+        // out by a long list of unconfirmed controls.
+        var summaryBudget = budget / 3;
+        if (Uri.EscapeDataString(summary).Length > summaryBudget)
+            summary = summary[..LongestLinePrefixThatFits(summary, summaryBudget)].TrimEnd();
+        if (summary == "### Summary") summary = "";
+        var head = summary.Length == 0 ? note + "\n\n" : note + "\n\n" + summary + "\n\n";
+        var room = budget - Uri.EscapeDataString(head).Length;
         if (room <= 0) return prefix + Uri.EscapeDataString(Fit(note, budget));
 
         var kept = LongestLinePrefixThatFits(body, room);
-        return prefix + Uri.EscapeDataString(note + "\n\n" + body[..kept].TrimEnd());
+        return prefix + Uri.EscapeDataString(head + body[..kept].TrimEnd());
     }
+
+    private const int MaximumSummaryValueLength = 160;
+    private const int MaximumSummaryListItems = 8;
+
+    /// <summary>
+    /// A short <c>### Summary</c> block of the facts a maintainer reads first, picked out of the report by key: model,
+    /// board, BIOS, versions, the profile match, the backend state, the capabilities that are not Supported, the
+    /// runtime verification and the unconfirmed controls. A key the report does not have is left out, and a report with
+    /// none of them gives an empty string. Reads the Windows tables (<c>| Key | value |</c>) and the Linux list
+    /// (<c>- Key: value</c>) alike.
+    /// </summary>
+    public static string BuildSummary(string? report)
+    {
+        var text = Clean(SanitizeReport(report));
+        if (text.Length == 0) return "";
+
+        var lines = text.Split('\n');
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        var unsupported = new List<string>();
+        var unknown = new List<string>();
+        var unconfirmed = new List<string>();
+        var inCapabilities = false;
+        var inUnconfirmed = false;
+
+        foreach (var raw in lines)
+        {
+            var line = raw.Trim();
+
+            if (inUnconfirmed)
+            {
+                if (line.StartsWith("- ", StringComparison.Ordinal))
+                {
+                    unconfirmed.Add(SummaryValue(line[2..]));
+                    continue;
+                }
+
+                if (line.Length == 0 && unconfirmed.Count == 0) continue;
+                inUnconfirmed = false;
+            }
+
+            if (line.StartsWith("**Unconfirmed controls", StringComparison.Ordinal))
+            {
+                inUnconfirmed = true;
+                continue;
+            }
+
+            if (line.StartsWith('|'))
+            {
+                var cells = SplitRow(line);
+                if (cells.Count == 0 || cells[0].StartsWith("---", StringComparison.Ordinal)) continue;
+
+                if (cells.Count >= 3 && cells[0] == "Capability" && cells[1] == "Outcome")
+                {
+                    inCapabilities = true;
+                    continue;
+                }
+
+                if (inCapabilities && cells.Count >= 3)
+                {
+                    if (cells[1] == "Unsupported") unsupported.Add(cells[0]);
+                    else if (cells[1] == "Unknown") unknown.Add(cells[0]);
+                    continue;
+                }
+
+                inCapabilities = false;
+                if (cells.Count >= 2 && cells[1].Length > 0) fields.TryAdd(cells[0], cells[1]);
+            }
+            else
+            {
+                inCapabilities = false; // a line that is not a table row ends the capability table
+                if (line.StartsWith("- ", StringComparison.Ordinal))
+                {
+                    var colon = line.IndexOf(": ", StringComparison.Ordinal);
+                    if (colon > 2) fields.TryAdd(line[2..colon], line[(colon + 2)..].Trim());
+                }
+            }
+        }
+
+        var summary = new List<string>();
+        void Field(string label, string key)
+        {
+            if (fields.TryGetValue(key, out var value) && value.Length > 0)
+                summary.Add($"- {label}: {SummaryValue(value)}");
+        }
+
+        Field("Model", "Model");
+        Field("Model code", "Model code");
+        Field("Board", "Board");
+        Field("BIOS", "BIOS");
+
+        fields.TryGetValue("NitroLite", out var version);
+        fields.TryGetValue("Windows", out var windows);
+        var versions = string.Join(", ", new[]
+        {
+            string.IsNullOrEmpty(version) ? "" : $"NitroLite {version}",
+            string.IsNullOrEmpty(windows) ? "" : $"Windows {windows}"
+        }.Where(s => s.Length > 0));
+        if (versions.Length > 0) summary.Add($"- Versions: {SummaryValue(versions)}");
+
+        Field("Matched", "Matched");
+        Field("Match evidence", "Match evidence");
+        Field("State", "State");
+        if (unsupported.Count > 0) summary.Add($"- Unsupported: {SummaryList(unsupported)}");
+        if (unknown.Count > 0) summary.Add($"- Unknown: {SummaryList(unknown)}");
+        Field("Runtime verification", "Runtime verification");
+
+        if (unconfirmed.Count > 0)
+        {
+            summary.Add("- Unconfirmed controls:");
+            summary.AddRange(unconfirmed.Take(MaximumSummaryListItems).Select(item => $"  - {item}"));
+            if (unconfirmed.Count > MaximumSummaryListItems) summary.Add($"  - and {unconfirmed.Count - MaximumSummaryListItems} more");
+        }
+
+        return summary.Count == 0 ? "" : "### Summary\n\n" + string.Join("\n", summary);
+    }
+
+    /// <summary>The cells of a table row, trimmed, with <c>\|</c> kept as a pipe and <c>&lt;br&gt;</c> as a space.</summary>
+    private static List<string> SplitRow(string row)
+    {
+        var cells = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inner = row.Trim().TrimStart('|');
+        for (var i = 0; i < inner.Length; i++)
+        {
+            if (inner[i] == '\\' && i + 1 < inner.Length && inner[i + 1] == '|')
+            {
+                current.Append('|');
+                i++;
+            }
+            else if (inner[i] == '|')
+            {
+                cells.Add(current.ToString().Trim());
+                current.Clear();
+            }
+            else
+            {
+                current.Append(inner[i]);
+            }
+        }
+
+        if (current.ToString().Trim().Length > 0) cells.Add(current.ToString().Trim());
+        return cells.Select(c => c.Replace("<br>", " ", StringComparison.Ordinal)).ToList();
+    }
+
+    private static string SummaryValue(string value)
+    {
+        var text = value.Trim();
+        return text.Length <= MaximumSummaryValueLength ? text : text[..MaximumSummaryValueLength].TrimEnd() + "...";
+    }
+
+    private static string SummaryList(List<string> items) =>
+        SummaryValue(string.Join(", ", items.Take(MaximumSummaryListItems))
+                     + (items.Count > MaximumSummaryListItems ? $" (+{items.Count - MaximumSummaryListItems})" : ""));
 
     /// <summary>The new-issue form and title, up to the point the escaped body begins.</summary>
     private static string Prefix(string? model, string? board) =>
