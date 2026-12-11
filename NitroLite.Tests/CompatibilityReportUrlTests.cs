@@ -380,4 +380,134 @@ public class CompatibilityReportUrlTests
         Assert.True(at > 0, "the URL carries no body");
         return Uri.UnescapeDataString(url[(at + "&body=".Length)..]);
     }
+
+    private const string RealisticReport =
+        "### NitroLite hardware report\n\n| Application | |\n| --- | --- |\n| NitroLite | 1.4.5 |\n| Windows | 10.0.26100 (X64) |\n\n"
+        + "| Device | |\n| --- | --- |\n| Model | Nitro AN515-53 |\n| Model code | AN515-53 |\n| Board | Freed_CFS |\n| BIOS | Insyde Corp. 1.28 |\n\n"
+        + "| Profile | |\n| --- | --- |\n| Matched | nitro-5-an515 (remote) |\n| Match evidence | exact model |\n\n"
+        + "| Backend | |\n| --- | --- |\n| State | active WMI; AASSvc not connected |\n\n"
+        + "| Capability | Outcome | Detail |\n| --- | --- | --- |\n| wmi.gaming | Supported | ok |\n| wmi.battery | Unsupported | none |\n| mux.switch | Unknown | n/a |\n\n"
+        + "| Other | A | B |\n| --- | --- | --- |\n| x | Unknown | y |\n\n"
+        + "| Sensors | |\n| --- | --- |\n| Runtime verification | runtime-verified (2 samples) |\n\n"
+        + "**Unconfirmed controls this session**\n\n- fan.write: not read back\n- rgb.zone: not read back\n\n";
+
+    [Fact]
+    public void TheSummaryPicksTheKeyRowsAndLeavesOutWhatTheReportLacks()
+    {
+        var summary = CompatibilityReportUrl.BuildSummary(RealisticReport);
+
+        Assert.StartsWith("### Summary", summary);
+        Assert.Contains("- Model: Nitro AN515-53", summary);
+        Assert.Contains("- Model code: AN515-53", summary);
+        Assert.Contains("- Board: Freed_CFS", summary);
+        Assert.Contains("- BIOS: Insyde Corp. 1.28", summary);
+        Assert.Contains("NitroLite 1.4.5, Windows 10.0.26100 (X64)", summary);
+        Assert.Contains("- Matched: nitro-5-an515 (remote)", summary);
+        Assert.Contains("- Match evidence: exact model", summary);
+        Assert.Contains("- State: active WMI; AASSvc not connected", summary);
+        Assert.Contains("- Unsupported: wmi.battery\n", summary);
+        Assert.Contains("- Unknown: mux.switch\n", summary);
+        Assert.DoesNotContain("wmi.gaming", summary);
+        // A row of some other table with the word Unknown in it is not a capability.
+        Assert.DoesNotContain("x\n", summary);
+        Assert.Contains("- Runtime verification: runtime-verified (2 samples)", summary);
+        Assert.Contains("  - fan.write: not read back", summary);
+        Assert.Contains("  - rgb.zone: not read back", summary);
+
+        var partial = CompatibilityReportUrl.BuildSummary("| Device | |\n| --- | --- |\n| Board | Freed_CFS |\n");
+        Assert.Equal("### Summary\n\n- Board: Freed_CFS", partial);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("nothing of interest\n| a | b |\n")]
+    public void TheSummaryOfAReportWithNoKnownKeyIsEmpty(string? report) =>
+        Assert.Equal("", CompatibilityReportUrl.BuildSummary(report));
+
+    [Fact]
+    public void ACutBodyIsNoteThenSummaryThenReport()
+    {
+        var huge = RealisticReport + string.Concat(Enumerable.Repeat(SmallReport, 200));
+        var url = CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", huge, "hardware-report-x.md");
+        var body = DecodeBody(url);
+
+        Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
+        var note = body.IndexOf("> **Before you submit:**", StringComparison.Ordinal);
+        var summary = body.IndexOf("### Summary", StringComparison.Ordinal);
+        var report = body.IndexOf("### NitroLite hardware report", StringComparison.Ordinal);
+        Assert.Equal(0, note);
+        Assert.True(summary > note && report > summary, $"order {note} {summary} {report}");
+        Assert.Contains("application log", body[..summary]);
+    }
+
+    [Fact]
+    public void AReportThatFitsGetsNoSummary()
+    {
+        Assert.True(CompatibilityReportUrl.FitsInLink("AN16-61", "EV9_SKF", SmallReport));
+        var body = DecodeBody(CompatibilityReportUrl.Build("AN16-61", "EV9_SKF", SmallReport, "f.md"));
+
+        Assert.Equal(SmallReport.Trim(), body);
+    }
+
+    [Fact]
+    public void ALongSummaryIsCappedSoTheReportStillShowsAfterIt()
+    {
+        var controls = string.Join("\n", Enumerable.Range(1, 60).Select(i => $"- control.{i}: " + new string('z', 150)));
+        var report = "| Device | |\n| --- | --- |\n| Board | Freed_CFS |\n\n| Fan | CPU 7000 RPM |\n| Fan | GPU 6000 RPM |\n\n**Unconfirmed controls this session**\n\n" + controls + "\n\n"
+                     + string.Concat(Enumerable.Repeat("| Fan | CPU 7000 RPM |\n", 400));
+        var url = CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", report, "f.md");
+        var body = DecodeBody(url);
+
+        Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
+        Assert.Contains("### Summary", body);
+        Assert.Contains("| Fan | CPU 7000 RPM |", body);
+        Assert.True(body.IndexOf("### Summary", StringComparison.Ordinal) < body.IndexOf("| Fan |", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ASummaryOfLongValuesIsCutAtAThirdOfTheLink()
+    {
+        // Every value runs to the 160-character limit and is full of spaces, which cost three characters each once
+        // escaped: the summary alone would be well past a third of the link.
+        var wordy = string.Concat(Enumerable.Repeat("a ", 80));
+        var report = string.Join("\n", new[] { "Model", "Model code", "Board", "BIOS", "Matched", "Match evidence", "State", "Runtime verification" }
+                .Select(k => $"| {k} | {wordy} |"))
+            + "\n\n" + string.Concat(Enumerable.Repeat("| Fan | CPU 7000 RPM |\n", 400));
+        Assert.True(Uri.EscapeDataString(CompatibilityReportUrl.BuildSummary(report)).Length > 2500);
+
+        var url = CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", report, "f.md");
+        var body = DecodeBody(url);
+        var summaryEnd = body.IndexOf("| Model | ", StringComparison.Ordinal);
+
+        Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
+        Assert.True(summaryEnd > 0);
+        var head = body[..body.IndexOf("| Model | ", StringComparison.Ordinal)];
+        Assert.True(Uri.EscapeDataString(head[head.IndexOf("### Summary", StringComparison.Ordinal)..]).Length <= 2300);
+        Assert.Contains("| Fan | CPU 7000 RPM |", body);
+    }
+
+    [Fact]
+    public void TheNoteSaysTheLogIsThereOnlyWhenAvailable()
+    {
+        var note = CompatibilityReportUrl.CutNote("f.md");
+
+        Assert.Contains("when available, the end of the application log", note);
+    }
+
+    [Fact]
+    public void ALinuxReportGivesItsDeviceAndProfileFacts()
+    {
+        const string linux = "# NitroLite — Linux hardware report\n\n- NitroLite: 1.4.5\n\n## Device (DMI)\n\n- Model: Nitro AN515-58\n"
+                             + "- Model code: AN515-58\n- Board: Jimny_ADH\n- BIOS: 2.21 (Insyde)\n\n## Model profile\n- Match evidence: exact model\n\n"
+                             + "- Matched: nitro-5-an515\n";
+        var summary = CompatibilityReportUrl.BuildSummary(linux);
+
+        Assert.Contains("- Model code: AN515-58\n", summary);
+        Assert.Contains("- Board: Jimny_ADH\n", summary);
+        Assert.Contains("- BIOS: 2.21 (Insyde)\n", summary);
+        Assert.Contains("- Matched: nitro-5-an515\n", summary);
+        Assert.EndsWith("- Match evidence: exact model", summary);
+        Assert.Contains("NitroLite 1.4.5", summary);
+    }
 }

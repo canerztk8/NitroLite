@@ -10442,8 +10442,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Where the saved report file gets the application log from; a test replaces it.</summary>
+    internal Func<string?> ReportLogReader { get; set; } = () => DiagnosticsFile.ReadApplicationLog();
+
     /// <summary>
-    /// Writes the report into the data folder and returns its file name, or null when it could not be written. Called
+    /// Writes the report and the end of the application log into the data folder and returns its file name, or null when it could not be written. Called
     /// only for a report the link cannot carry: the clipboard loses it as soon as the user copies anything else, and a
     /// cut issue cannot be completed once it is submitted.
     /// </summary>
@@ -10454,7 +10457,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var name = CompatibilityReportUrl.ReportFileName(model, DateTimeOffset.Now);
             var directory = AppPaths.DataDirectory;
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, name), report, new System.Text.UTF8Encoding(false));
+
+            // The log is the part of the story a report cannot tell; a log that cannot be read leaves the file with the
+            // report alone rather than with nothing.
+            string? logText = null;
+            try { logText = ReportLogReader(); }
+            catch (Exception) { /* The file is still worth writing without the log. */ }
+
+            File.WriteAllText(Path.Combine(directory, name), DiagnosticsFile.Compose(report, logText),
+                new System.Text.UTF8Encoding(false));
             AppLog.Info("The hardware report was saved for attaching", name);
             return name;
         }
