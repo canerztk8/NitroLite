@@ -10395,9 +10395,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Two steps, in this order. The clipboard first, because the URL body is cut when the report does not fit and the
-    /// note left in the issue tells the user to paste what is on the clipboard — a paste that raced the copy would
-    /// paste the previous clipboard and nothing would say so.
+    /// Two steps, in this order. The clipboard first, because a body that does not fit the link is cut and the note the
+    /// issue opens with tells the user where the rest is — a paste that raced the copy would paste the previous
+    /// clipboard and nothing would say so.
     /// </para>
     /// <para>
     /// The title and the body come from public SMBIOS strings and the report itself. Nothing is added here, so this
@@ -10406,8 +10406,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void ReportCompatibility()
     {
-        // Scrubbed the same way the issue body is (CompatibilityReportUrl.Build), so the clipboard the note asks the
-        // user to paste carries nothing the URL left out.
+        // Scrubbed the same way the issue body is (CompatibilityReportUrl.Build), so the saved file and the clipboard
+        // (the fallback when the file cannot be saved) carry nothing the URL left out.
         var report = CompatibilityReportUrl.SanitizeReport(HardwareReportText);
         if (string.IsNullOrEmpty(report))
         {
@@ -10421,18 +10421,48 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var model = string.IsNullOrWhiteSpace(identity?.ModelCode) ? identity?.Model : identity?.ModelCode;
             var board = identity?.BoardProduct;
 
-            var url = CompatibilityReportUrl.Build(model, board, report);
+            // A report that does not fit the link is saved beside the log before the link is built, so the note at the
+            // top of the issue can name the file and the folder is already open when the browser comes up.
+            var fileName = CompatibilityReportUrl.FitsInLink(model, board, report) ? null : SaveReportFile(report, model);
+            if (fileName != null) OpenUrl(AppPaths.DataDirectory);
+
+            var url = CompatibilityReportUrl.Build(model, board, report, fileName);
 
             ClipboardService.SetText(report);
             OpenUrl(url);
 
             Status = Labels.CompatibilityReportOpened;
             AppLog.Info("A compatibility report was prepared",
-                $"{CompatibilityReportUrl.BuildTitle(model, board)} · {CompatibilityReportUrl.DescribeLength(url)}");
+                $"{CompatibilityReportUrl.BuildTitle(model, board)} · {CompatibilityReportUrl.DescribeLength(url)}"
+                + (fileName == null ? "" : $" · saved as {fileName}"));
         }
         catch (Exception ex)
         {
             Status = Labels.CompatibilityReportFailed(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Writes the report into the data folder and returns its file name, or null when it could not be written. Called
+    /// only for a report the link cannot carry: the clipboard loses it as soon as the user copies anything else, and a
+    /// cut issue cannot be completed once it is submitted.
+    /// </summary>
+    private string? SaveReportFile(string report, string? model)
+    {
+        try
+        {
+            var name = CompatibilityReportUrl.ReportFileName(model, DateTimeOffset.Now);
+            var directory = AppPaths.DataDirectory;
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, name), report, new System.Text.UTF8Encoding(false));
+            AppLog.Info("The hardware report was saved for attaching", name);
+            return name;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The link still carries its first part and the clipboard has the rest, so the report is sent either way.
+            AppLog.Warn("The hardware report could not be saved", ex.Message);
+            return null;
         }
     }
 

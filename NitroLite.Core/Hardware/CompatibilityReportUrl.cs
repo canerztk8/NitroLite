@@ -15,8 +15,14 @@ namespace NitroLite.Core.Hardware;
 /// <para>
 /// What it deliberately does <em>not</em> do is decide whether the body fits: browsers, terminals and proxies all cap
 /// URL length somewhere between 2 000 and 8 192 characters and disagree about the exact point, so the body is cut to
-/// <see cref="MaximumUrlLength"/> with a note saying the untruncated report is already on the clipboard. A silent cut
-/// would leave a half report in an issue and no way to tell.
+/// <see cref="MaximumUrlLength"/>.
+/// </para>
+/// <para>
+/// The cut is the marked part of the link, not the whole report: a report that does not fit is saved to a file whose
+/// name the body names, in a note at the <em>top</em> where it is read before Submit rather than after it. The note used
+/// to sit at the end and ask for a paste from the clipboard, and two issues (#19, #21) arrived cut anyway, because
+/// nobody reads the last line of a report that looks finished. A file is also recoverable: the clipboard is gone once
+/// the user copies anything else, and the report cannot be completed after the fact.
 /// </para>
 /// <para>
 /// The title is built from the model code and the board name — public SMBIOS strings — and the body is the sanitised
@@ -35,15 +41,57 @@ public static class CompatibilityReportUrl
     /// <summary>Longest title kept. GitHub truncates the title field itself, but a cut here is predictable.</summary>
     public const int MaximumTitleLength = 120;
 
+    /// <summary>Longest model-code stem kept in the saved report's file name.</summary>
+    public const int MaximumFileStemLength = 24;
+
     /// <summary>The prefilled new-issue form for this repository.</summary>
     public static string NewIssueUrl => UpdateService.NewIssueUrl;
 
     /// <summary>
-    /// The issue body appended when the report did not fit, so the reader knows the body is incomplete and where the
-    /// rest is. Written in English like the report itself.
+    /// The note that opens a cut body. <paramref name="fileName"/> is the report NitroLite saved beside the log; when
+    /// it is empty (the save failed, or a caller has no file to offer) the note points at the clipboard instead,
+    /// which is the older path and still carries the whole report.
     /// </summary>
-    public const string TruncationNote =
-        "\n\n> The hardware report was too long for the URL and is cut here. The full report is already on your clipboard — please paste it over this section.";
+    /// <remarks>
+    /// First line, in bold, before anything a reader could mistake for the whole report — the note this replaced sat
+    /// at the end and was read by nobody. Written in English like the report itself.
+    /// </remarks>
+    public static string CutNote(string? fileName)
+    {
+        var name = Clean(fileName);
+        var where = name.Length == 0
+            ? "The whole report is on your clipboard: select what follows and paste over it."
+            : $"NitroLite saved the whole report as **{name}** in its data folder and opened that folder: attach"
+              + " that file to this issue, or ask for it by name.";
+
+        return "> **Before you submit:** the hardware report is longer than a new-issue link can carry. " + where
+               + " The tables below are the beginning of the same report.";
+    }
+
+    /// <summary>
+    /// <c>hardware-report-AN515-53-20261211-1358.md</c>: the model code says which machine the file belongs to, and
+    /// the stamp keeps two runs apart. Only letters, digits and dashes of the model survive, so the name is a file name
+    /// on every file system.
+    /// </summary>
+    public static string ReportFileName(string? model, DateTimeOffset now)
+    {
+        var stem = new string(Clean(model).Where(c => char.IsAsciiLetterOrDigit(c) || c == '-').ToArray());
+        while (stem.Contains("--", StringComparison.Ordinal)) stem = stem.Replace("--", "-", StringComparison.Ordinal);
+        stem = stem.Trim('-');
+        if (stem.Length == 0) stem = "machine";
+        if (stem.Length > MaximumFileStemLength) stem = stem[..MaximumFileStemLength].TrimEnd('-');
+        return $"hardware-report-{stem}-{now:yyyyMMdd-HHmm}.md";
+    }
+
+    /// <summary>
+    /// True when the report reaches the issue whole. A caller checks this before saving a file, so a report that fits
+    /// leaves no attachment behind.
+    /// </summary>
+    public static bool FitsInLink(string? model, string? board, string? report)
+    {
+        var body = Clean(SanitizeReport(report));
+        return Uri.EscapeDataString(body).Length <= Budget(model, board);
+    }
 
     /// <summary>
     /// <c>[Compatibility] AN16-61 (EV9_SKF)</c>, or <c>[Compatibility] AN16-61</c> when the board name is unknown.
@@ -63,14 +111,13 @@ public static class CompatibilityReportUrl
     }
 
     /// <summary>
-    /// The URL for a new issue carrying <paramref name="report"/> as its body. The body is cut when the escaped URL
-    /// would exceed <see cref="MaximumUrlLength"/>, always on a character boundary and always with
-    /// <see cref="TruncationNote"/> saying so.
+    /// The URL for a new issue carrying <paramref name="report"/> as its body. A body that would push the escaped URL
+    /// past <see cref="MaximumUrlLength"/> is cut on a line boundary — never halfway through a table row — and gets
+    /// <see cref="CutNote"/> in front of it, naming <paramref name="fileName"/> when the caller saved the report.
     /// </summary>
-    public static string Build(string? model, string? board, string? report)
+    public static string Build(string? model, string? board, string? report, string? fileName = null)
     {
-        var title = BuildTitle(model, board);
-        var prefix = $"{NewIssueUrl}?title={Uri.EscapeDataString(title)}&body=";
+        var prefix = Prefix(model, board);
         var budget = MaximumUrlLength - prefix.Length;
         var body = Clean(SanitizeReport(report));
 
@@ -79,13 +126,36 @@ public static class CompatibilityReportUrl
         var escaped = Uri.EscapeDataString(body);
         if (escaped.Length <= budget) return prefix + escaped;
 
-        // Both the note and the report are escaped, so the cut has to leave room for the note as it appears in the URL.
-        var noteCost = Uri.EscapeDataString(TruncationNote).Length;
-        var room = budget - noteCost;
-        if (room <= 0) return prefix + Uri.EscapeDataString(Fit(TruncationNote.TrimStart(), budget));
+        // The note leads the body, so it is counted first: a cut that dropped it would leave the reader with a report
+        // that looks finished, which is the failure this note exists to prevent.
+        var note = CutNote(fileName);
+        var room = budget - Uri.EscapeDataString(note + "\n\n").Length;
+        if (room <= 0) return prefix + Uri.EscapeDataString(Fit(note, budget));
 
-        var kept = LongestPrefixThatFits(body, room);
-        return prefix + Uri.EscapeDataString(body[..kept].TrimEnd() + TruncationNote);
+        var kept = LongestLinePrefixThatFits(body, room);
+        return prefix + Uri.EscapeDataString(note + "\n\n" + body[..kept].TrimEnd());
+    }
+
+    /// <summary>The new-issue form and title, up to the point the escaped body begins.</summary>
+    private static string Prefix(string? model, string? board) =>
+        $"{NewIssueUrl}?title={Uri.EscapeDataString(BuildTitle(model, board))}&body=";
+
+    /// <summary>What the escaped body may spend: the whole link minus the form, the title and the <c>body=</c> key.</summary>
+    private static int Budget(string? model, string? board) =>
+        MaximumUrlLength - Prefix(model, board).Length;
+
+    /// <summary>
+    /// The longest prefix of <paramref name="text"/> that fits <paramref name="budget"/> and ends a line, so a cut
+    /// never leaves half a table row in an issue — issue #21 arrived with <c>| unnamed vendor | 0xDEED:0xFEED |</c>
+    /// as the last line. A body with no newline at all falls back to the character boundary.
+    /// </summary>
+    private static int LongestLinePrefixThatFits(string text, int budget)
+    {
+        var kept = LongestPrefixThatFits(text, budget);
+        if (kept <= 0) return 0;
+
+        var newline = text.LastIndexOf('\n', kept - 1);
+        return newline >= 0 ? newline : kept;
     }
 
     /// <summary>

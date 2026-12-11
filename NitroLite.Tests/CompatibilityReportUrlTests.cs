@@ -104,7 +104,7 @@ public class CompatibilityReportUrlTests
     }
 
     [Fact]
-    public void ALongReportIsCutWithANoteSayingTheClipboardHasTheRest()
+    public void ALongReportIsCutWithANoteAtTheTopSayingWhereTheRestIs()
     {
         var huge = string.Concat(Enumerable.Repeat(SmallReport, 200));
         var url = CompatibilityReportUrl.Build("AN16-61", "EV9_SKF", huge);
@@ -113,11 +113,79 @@ public class CompatibilityReportUrlTests
         Assert.True(CompatibilityReportUrl.IsCompatibilityUrl(url));
 
         var body = DecodeBody(url);
-        Assert.EndsWith(CompatibilityReportUrl.TruncationNote.Trim(), body);
-        Assert.Contains("clipboard", body[(body.Length - CompatibilityReportUrl.TruncationNote.Length)..]);
+        Assert.StartsWith(CompatibilityReportUrl.CutNote(null), body);
+        Assert.Contains("clipboard", body[..CompatibilityReportUrl.CutNote(null).Length]);
 
         // The kept part is real report text, not a mangled escape: it still starts at the beginning.
-        Assert.StartsWith("### NitroLite hardware report", body);
+        Assert.Contains("### NitroLite hardware report", body);
+    }
+
+    [Fact]
+    public void ASavedReportIsNamedInTheNoteInsteadOfTheClipboard()
+    {
+        var huge = string.Concat(Enumerable.Repeat(SmallReport, 200));
+        const string name = "hardware-report-AN515-53-20261211-1358.md";
+        var url = CompatibilityReportUrl.Build("AN16-61", "EV9_SKF", huge, name);
+
+        Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
+        var body = DecodeBody(url);
+
+        Assert.StartsWith(CompatibilityReportUrl.CutNote(name), body);
+        Assert.Contains(name, body[..CompatibilityReportUrl.CutNote(name).Length]);
+        Assert.Contains("attach", body[..CompatibilityReportUrl.CutNote(name).Length]);
+
+        // Nothing in the note reads like a request to paste, because a file is what the issue asks for now.
+        Assert.DoesNotContain("clipboard", body[..CompatibilityReportUrl.CutNote(name).Length]);
+    }
+
+    [Theory]
+    [InlineData("AN515-53", "hardware-report-AN515-53-20261211-1358.md")]
+    [InlineData("Nitro AN515-53", "hardware-report-NitroAN515-53-20261211-1358.md")]
+    // A pasted or padded model field cannot smuggle a path separator or a doubled dash into a file name.
+    [InlineData("  an515--53  ", "hardware-report-an515-53-20261211-1358.md")]
+    [InlineData("AN515-53/../x", "hardware-report-AN515-53x-20261211-1358.md")]
+    public void TheSavedReportIsNamedAfterTheModelAndTheMoment(string model, string expected)
+    {
+        var name = CompatibilityReportUrl.ReportFileName(model, new DateTimeOffset(2026, 12, 11, 13, 58, 0, TimeSpan.Zero));
+
+        Assert.Equal(expected, name);
+    }
+
+    [Fact]
+    public void ASavedReportWithNoModelStillGetsAFileName()
+    {
+        Assert.Equal("hardware-report-machine-20261211-1358.md",
+            CompatibilityReportUrl.ReportFileName(null, new DateTimeOffset(2026, 12, 11, 13, 58, 0, TimeSpan.Zero)));
+        Assert.Equal("hardware-report-machine-20261211-1358.md",
+            CompatibilityReportUrl.ReportFileName("///", new DateTimeOffset(2026, 12, 11, 13, 58, 0, TimeSpan.Zero)));
+    }
+
+    [Fact]
+    public void FitInLinkSaysWhichReportsNeedAFile()
+    {
+        Assert.True(CompatibilityReportUrl.FitsInLink("AN16-61", "EV9_SKF", SmallReport));
+        Assert.False(CompatibilityReportUrl.FitsInLink("AN16-61", "EV9_SKF",
+            string.Concat(Enumerable.Repeat(SmallReport, 200))));
+
+        // The answer and the built link have to agree: a report that fits reaches the issue with no note in front.
+        Assert.False(DecodeBody(CompatibilityReportUrl.Build("AN16-61", "EV9_SKF", SmallReport))
+            .StartsWith(CompatibilityReportUrl.CutNote(null), StringComparison.Ordinal));
+        Assert.StartsWith(CompatibilityReportUrl.CutNote(null),
+            DecodeBody(CompatibilityReportUrl.Build("AN16-61", "EV9_SKF", string.Concat(Enumerable.Repeat(SmallReport, 200)))));
+    }
+
+    [Fact]
+    public void ACutBodyNeverEndsWithHalfATableRow()
+    {
+        // Issue #21: the link was cut in the middle of the USB HID row, and `| unnamed vendor | 0xDEED:0xFEED |` was
+        // the last line of a public issue — a table row missing three of its five cells.
+        var report = string.Join("\n", Enumerable.Range(1, 400).Select(i => $"| device {i} | 0x1025:{i:X4} | 0xFF00 | 1 |"));
+        var body = DecodeBody(CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", report));
+
+        var kept = body[CompatibilityReportUrl.CutNote(null).Length..].TrimStart('\n');
+        Assert.NotEqual("", kept);
+        foreach (var line in kept.Split('\n'))
+            Assert.True(line.Length == 0 || line.EndsWith('|'), $"half a row survived the cut: {line}");
     }
 
     [Fact]
@@ -222,8 +290,8 @@ public class CompatibilityReportUrlTests
         Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
         var body = DecodeBody(url);
 
-        // Too long for the link, as on the reporter's machine, and the note says where the rest is.
-        Assert.EndsWith(CompatibilityReportUrl.TruncationNote.Trim(), body);
+        // Too long for the link, as on the reporter's machine, and the note at the top says where the rest is.
+        Assert.StartsWith(CompatibilityReportUrl.CutNote(null), body);
 
         // The read-back table arrived whole. Its last row is the one the old order lost first.
         foreach (var capability in ReadBackPolicy.AllCapabilities)
@@ -238,7 +306,7 @@ public class CompatibilityReportUrlTests
     public void TheCutNeverSplitsASurrogatePair()
     {
         // A body of surrogate pairs at the exact edge of the budget is the case that would leave a lone half in the
-        // issue and render as a replacement character.
+        // issue and render as a replacement character. No line to break at, so the character boundary is the only one.
         var emoji = string.Concat(Enumerable.Repeat("😀", 4000));
         var url = CompatibilityReportUrl.Build("M", "B", emoji);
         var body = DecodeBody(url);
@@ -246,7 +314,7 @@ public class CompatibilityReportUrlTests
         Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength);
         Assert.DoesNotContain('\uFFFD', body);
 
-        var kept = body[..^CompatibilityReportUrl.TruncationNote.Length].TrimEnd();
+        var kept = body[CompatibilityReportUrl.CutNote(null).Length..].TrimStart('\n');
         Assert.True(kept.Length % 2 == 0, $"a lone surrogate survived the cut: length {kept.Length}");
         for (int i = 0; i < kept.Length; i += 2) Assert.True(char.IsSurrogatePair(kept, i));
     }
