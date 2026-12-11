@@ -150,9 +150,10 @@ public static class CompatibilityReportUrl
     private const int MaximumSummaryListItems = 8;
 
     /// <summary>
-    /// A short <c>### Summary</c> block of the facts a maintainer reads first, picked out of the report by key: model,
-    /// board, BIOS, versions, the profile match, the backend state, the capabilities that are not Supported, the
-    /// runtime verification and the unconfirmed controls. A key the report does not have is left out, and a report with
+    /// A short <c>### Summary</c> block of the facts a maintainer reads first, picked out of the report by key: the
+    /// profile match, the backend state, the capabilities that are not Supported, the runtime verification and the
+    /// unconfirmed controls. Model, board, BIOS and versions are left out on purpose: they open the report itself and
+    /// survive any cut, and repeating them here crowded the read-back table out of a cut body (the 1.4.6 release run). A key the report does not have is left out, and a report with
     /// none of them gives an empty string. Reads the Windows tables (<c>| Key | value |</c>) and the Linux list
     /// (<c>- Key: value</c>) alike.
     /// </summary>
@@ -229,20 +230,6 @@ public static class CompatibilityReportUrl
             if (fields.TryGetValue(key, out var value) && value.Length > 0)
                 summary.Add($"- {label}: {SummaryValue(value)}");
         }
-
-        Field("Model", "Model");
-        Field("Model code", "Model code");
-        Field("Board", "Board");
-        Field("BIOS", "BIOS");
-
-        fields.TryGetValue("NitroLite", out var version);
-        fields.TryGetValue("Windows", out var windows);
-        var versions = string.Join(", ", new[]
-        {
-            string.IsNullOrEmpty(version) ? "" : $"NitroLite {version}",
-            string.IsNullOrEmpty(windows) ? "" : $"Windows {windows}"
-        }.Where(s => s.Length > 0));
-        if (versions.Length > 0) summary.Add($"- Versions: {SummaryValue(versions)}");
 
         Field("Matched", "Matched");
         Field("Match evidence", "Match evidence");
