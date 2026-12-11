@@ -17,8 +17,8 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 - **A hardware report that did not fit the issue link arrived cut** (issues #19 and #21). The note that said so sat at
   the end of the report, where nobody reads it, and the cut could fall in the middle of a table row. When the report
   is too long, the issue body now opens with a note that names a file, then a short summary of what a maintainer reads
-  first (model, board, BIOS, which profile matched, the backend state, what is unsupported or unknown, the sensor
-  verification result and the controls that did not answer), then as much of the report as fits, cut on a whole line.
+  first (which profile matched, the backend state, what is unsupported or unknown, the sensor verification result
+  and the controls that did not answer; the model, board and BIOS already open the report), then as much of the report as fits, cut on a whole line.
   NitroLite saves that file next to the log and opens the folder, so it can be attached to the issue: the whole report
   plus the last 400 lines of the application log, with profile folders, the machine name, serial numbers and GUIDs
   removed. A report that fits the link is sent as before, with no file.

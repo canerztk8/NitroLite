@@ -397,11 +397,12 @@ public class CompatibilityReportUrlTests
         var summary = CompatibilityReportUrl.BuildSummary(RealisticReport);
 
         Assert.StartsWith("### Summary", summary);
-        Assert.Contains("- Model: Nitro AN515-53", summary);
-        Assert.Contains("- Model code: AN515-53", summary);
-        Assert.Contains("- Board: Freed_CFS", summary);
-        Assert.Contains("- BIOS: Insyde Corp. 1.28", summary);
-        Assert.Contains("NitroLite 1.4.5, Windows 10.0.26100 (X64)", summary);
+        // The model, board, BIOS and versions open the report itself and survive any cut: repeating them here took the
+        // room of the read-back table in a cut body, which is what failed the 1.4.6 release run.
+        Assert.DoesNotContain("Model", summary);
+        Assert.DoesNotContain("Board", summary);
+        Assert.DoesNotContain("BIOS", summary);
+        Assert.DoesNotContain("Versions", summary);
         Assert.Contains("- Matched: nitro-5-an515 (remote)", summary);
         Assert.Contains("- Match evidence: exact model", summary);
         Assert.Contains("- State: active WMI; AASSvc not connected", summary);
@@ -414,8 +415,8 @@ public class CompatibilityReportUrlTests
         Assert.Contains("  - fan.write: not read back", summary);
         Assert.Contains("  - rgb.zone: not read back", summary);
 
-        var partial = CompatibilityReportUrl.BuildSummary("| Device | |\n| --- | --- |\n| Board | Freed_CFS |\n");
-        Assert.Equal("### Summary\n\n- Board: Freed_CFS", partial);
+        var partial = CompatibilityReportUrl.BuildSummary("| Profile | |\n| --- | --- |\n| Matched | nitro-5-an515 (remote) |\n");
+        Assert.Equal("### Summary\n\n- Matched: nitro-5-an515 (remote)", partial);
     }
 
     [Theory]
@@ -471,18 +472,20 @@ public class CompatibilityReportUrlTests
         // Every value runs to the 160-character limit and is full of spaces, which cost three characters each once
         // escaped: the summary alone would be well past a third of the link.
         var wordy = string.Concat(Enumerable.Repeat("a ", 80));
-        var report = string.Join("\n", new[] { "Model", "Model code", "Board", "BIOS", "Matched", "Match evidence", "State", "Runtime verification" }
+        var report = string.Join("\n", new[] { "Matched", "Match evidence", "State", "Runtime verification" }
                 .Select(k => $"| {k} | {wordy} |"))
+            + "\n\n**Unconfirmed controls this session**\n\n"
+            + string.Join("\n", Enumerable.Range(1, 8).Select(i => $"- {wordy}{i}"))
             + "\n\n" + string.Concat(Enumerable.Repeat("| Fan | CPU 7000 RPM |\n", 400));
         Assert.True(Uri.EscapeDataString(CompatibilityReportUrl.BuildSummary(report)).Length > 2500);
 
         var url = CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", report, "f.md");
         var body = DecodeBody(url);
-        var summaryEnd = body.IndexOf("| Model | ", StringComparison.Ordinal);
+        var summaryEnd = body.IndexOf("| Matched | ", StringComparison.Ordinal);
 
         Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
         Assert.True(summaryEnd > 0);
-        var head = body[..body.IndexOf("| Model | ", StringComparison.Ordinal)];
+        var head = body[..summaryEnd];
         Assert.True(Uri.EscapeDataString(head[head.IndexOf("### Summary", StringComparison.Ordinal)..]).Length <= 2300);
         Assert.Contains("| Fan | CPU 7000 RPM |", body);
     }
@@ -503,11 +506,9 @@ public class CompatibilityReportUrlTests
                              + "- Matched: nitro-5-an515\n";
         var summary = CompatibilityReportUrl.BuildSummary(linux);
 
-        Assert.Contains("- Model code: AN515-58\n", summary);
-        Assert.Contains("- Board: Jimny_ADH\n", summary);
-        Assert.Contains("- BIOS: 2.21 (Insyde)\n", summary);
+        // The device facts open the report and are not repeated; the profile facts are what the summary carries.
+        Assert.DoesNotContain("Jimny_ADH", summary);
         Assert.Contains("- Matched: nitro-5-an515\n", summary);
         Assert.EndsWith("- Match evidence: exact model", summary);
-        Assert.Contains("NitroLite 1.4.5", summary);
     }
 }
