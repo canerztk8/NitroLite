@@ -14,6 +14,11 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ### Fixed
 
+- **Windows startup crash during HID detection** (issue #3, updated build, 2026-12-12). The operating-mode
+  probe now allocates the full Windows record size and checks the report capacity before sending a mode change.
+  If you downloaded the original 1.4.6 Windows build, download the ZIP again and replace the old copy.
+  The Turbo power limit on the AN16-61 still needs confirmation.
+
 - **A hardware report that did not fit the issue link arrived cut** (issues #19 and #21). The note that said so sat at
   the end of the report, where nobody reads it, and the cut could fall in the middle of a table row. When the report
   is too long, the issue body now opens with a note that names a file, then a short summary of what a maintainer reads

@@ -74,8 +74,7 @@ internal sealed class AcerOperatingModeWriter : IHidOperatingModeWriter
                 return false;
             }
 
-            // The buffer is the length the descriptor declares for this report, which is not necessarily the
-            // collection's largest feature report.
+            // HidD_SetFeature expects the collection's full feature buffer, including the report ID.
             var buffer = new byte[_reportLength];
             report.CopyTo(buffer, 0);
             sent = HidFeatureReport.Send(_handle, buffer, out error);
