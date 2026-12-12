@@ -217,6 +217,32 @@ public static class HardwareReport
         AppendRow(sb, "CPU vendor", identity.CpuVendor.ToString());
         sb.AppendLine();
 
+        // The issue summary already includes profile, backend and capability details. Keep the WMI,
+        // sensor and read-back tables ahead of those variable-length sections when the URL is cut.
+        sb.AppendLine("| Acer WMI | |");
+        sb.AppendLine("| --- | --- |");
+        AppendRow(sb, "AcerGamingFunction", probe.FromCache ? "not read (cached snapshot)" : probe.Wmi.Summary);
+        AppendRow(sb, "Acer classes", probe.AcerClassGuids.Count == 0
+            ? "not read (cached snapshot)"
+            : string.Join(", ", probe.AcerClassGuids.Select(p => $"{p.Key} {p.Value}")));
+        sb.AppendLine();
+
+        sb.AppendLine("| Sensors | |");
+        sb.AppendLine("| --- | --- |");
+        AppendRow(sb, "Profile layout", DescribeLayout(probe.Sensors));
+        AppendRow(sb, "Live probe", sensorProbeRan
+            ? discoveredSensors != null ? "ran, confirmed" : "ran, rejected"
+            : "not run");
+        if (discoveredSensors != null) AppendRow(sb, "Discovered layout", DescribeLayout(discoveredSensors));
+        AppendRow(sb, "Runtime verification", context?.SensorTrust?.Describe() ?? "not run (no live backend)");
+        if (context?.SensorTrust?.RuntimeVerified == true)
+            AppendRow(sb, "Runtime window", RuntimeSensorVerification.DescribeWindow());
+        AppendRow(sb, "Fan ceiling", $"CPU {probe.MaxCpuFanRpm} / GPU {probe.MaxGpuFanRpm} RPM");
+        AppendRow(sb, "Plausibility window", SensorPlausibility.Describe());
+        sb.AppendLine();
+
+        AppendReadBackSection(sb, readBack);
+
         sb.AppendLine("| Profile | |");
         sb.AppendLine("| --- | --- |");
         AppendRow(sb, "Matched", $"{probe.ProfileId} ({probe.ProfileSource})");
@@ -256,14 +282,6 @@ public static class HardwareReport
             Advertised(capabilities?.KeyboardLighting), Result(CapabilitySnapshot.KeyboardZones),
             Advertised(capabilities?.OperatingModeControl), Result(CapabilitySnapshot.MuxSwitch),
             Result(CapabilitySnapshot.WmiBatteryChargeLimit));
-        sb.AppendLine("| Acer WMI | |");
-        sb.AppendLine("| --- | --- |");
-        AppendRow(sb, "AcerGamingFunction", probe.FromCache ? "not read (cached snapshot)" : probe.Wmi.Summary);
-        AppendRow(sb, "Acer classes", probe.AcerClassGuids.Count == 0
-            ? "not read (cached snapshot)"
-            : string.Join(", ", probe.AcerClassGuids.Select(p => $"{p.Key} {p.Value}")));
-        sb.AppendLine();
-
         sb.AppendLine("| Registry signal | Reading |");
         sb.AppendLine("| --- | --- |");
         AppendRow(sb, "Key present", probe.Registry.KeyPresent ? "yes" : "no");
@@ -300,21 +318,6 @@ public static class HardwareReport
             : capabilities.WinKeyLock ? "writable" : "not writable");
         sb.AppendLine();
 
-        sb.AppendLine("| Sensors | |");
-        sb.AppendLine("| --- | --- |");
-        AppendRow(sb, "Profile layout", DescribeLayout(probe.Sensors));
-        AppendRow(sb, "Live probe", sensorProbeRan
-            ? discoveredSensors != null ? "ran, confirmed" : "ran, rejected"
-            : "not run");
-        if (discoveredSensors != null) AppendRow(sb, "Discovered layout", DescribeLayout(discoveredSensors));
-        AppendRow(sb, "Runtime verification", context?.SensorTrust?.Describe() ?? "not run (no live backend)");
-        if (context?.SensorTrust?.RuntimeVerified == true)
-            AppendRow(sb, "Runtime window", RuntimeSensorVerification.DescribeWindow());
-        AppendRow(sb, "Fan ceiling", $"CPU {probe.MaxCpuFanRpm} / GPU {probe.MaxGpuFanRpm} RPM");
-        AppendRow(sb, "Plausibility window", SensorPlausibility.Describe());
-        sb.AppendLine();
-
-        AppendReadBackSection(sb, readBack);
         AppendUnconfirmedControlsSection(sb);
 
         // The layers behind the firmware. Without this line a report showing "CPU 0 °C" cannot be told apart from a

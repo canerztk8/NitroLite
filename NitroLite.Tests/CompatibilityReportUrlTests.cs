@@ -300,6 +300,19 @@ public class CompatibilityReportUrlTests
         // What the cut costs instead: the description of the machine, which the clipboard copy still has.
         Assert.DoesNotContain("| Acer WMI methods |", body);
         Assert.Contains("| Acer WMI methods |", report);
+
+        // A busy session also spends URL space on the summary and the saved file name. Supply the
+        // controls directly so the test doesn't depend on what other tests put in SessionVerification.Shared.
+        var busyReport = report + "\n\n**Unconfirmed controls this session**\n\n"
+            + string.Join("\n", Enumerable.Range(1, 8).Select(i => $"- Control {i}: {new string('x', 150)}"));
+        var fileName = CompatibilityReportUrl.ReportFileName("AN515-58", DateTimeOffset.UnixEpoch);
+        var busyUrl = CompatibilityReportUrl.Build("AN515-58", "Jimny_ADH", busyReport, fileName);
+        Assert.True(busyUrl.Length <= CompatibilityReportUrl.MaximumUrlLength);
+        var busyBody = DecodeBody(busyUrl);
+        Assert.StartsWith(CompatibilityReportUrl.CutNote(fileName), busyBody);
+        Assert.Contains("- Unconfirmed controls:", busyBody);
+        foreach (var capability in ReadBackPolicy.AllCapabilities)
+            Assert.Contains($"| {capability} | 0 | active |", busyBody);
     }
 
     [Fact]
