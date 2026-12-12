@@ -24,7 +24,7 @@ NitroLite is a small, open-source replacement for NitroSense on Acer Nitro and P
 - **[Compatibility](https://github.com/canerztk8/NitroLite/wiki/Compatibility)**: where each answer about your laptop
   comes from, exporting a hardware report, and the NitroSense comparison tool.
 - **[Reporting a bug](https://github.com/canerztk8/NitroLite/wiki/Reporting-a-Bug)**: the in-app reporter, the
-  diagnostics bundle and the log.
+  system report and the log.
 - **[Backup and restore](https://github.com/canerztk8/NitroLite/wiki/Backup-and-Restore)**: what a backup carries to
   another machine and what it does not.
 

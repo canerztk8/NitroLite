@@ -69,7 +69,7 @@ public static class CompatibilityReportUrl
     }
 
     /// <summary>
-    /// <c>hardware-report-AN515-53-20261211-1358.md</c>: the model code says which machine the file belongs to, and
+    /// <c>system-report-AN515-53-20261211-1358.md</c>: the model code says which machine the file belongs to, and
     /// the stamp keeps two runs apart. Only letters, digits and dashes of the model survive, so the name is a file name
     /// on every file system.
     /// </summary>
@@ -80,7 +80,7 @@ public static class CompatibilityReportUrl
         stem = stem.Trim('-');
         if (stem.Length == 0) stem = "machine";
         if (stem.Length > MaximumFileStemLength) stem = stem[..MaximumFileStemLength].TrimEnd('-');
-        return $"hardware-report-{stem}-{now:yyyyMMdd-HHmm}.md";
+        return $"system-report-{stem}-{now:yyyyMMdd-HHmm}.md";
     }
 
     /// <summary>

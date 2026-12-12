@@ -31,6 +31,21 @@ namespace NitroLite.Windows;
 public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBackend, IHardwareSnapshotBackend
 {
     private readonly Func<CapabilitySnapshot?> _probe;
+    private readonly WindowsReportEvidence _evidence = new();
+    public CommandHistory? AgentExchanges { get; init; }
+
+    public Task<string> CollectReportEvidenceAsync() => _evidence.CollectAsync();
+
+    public string BuildSystemDetails()
+    {
+        var snapshot = _probe();
+        var summary = DiagnosticsBundle.BuildSystemText(snapshot);
+        var capabilities = Redaction.ScrubJson(DiagnosticsBundle.BuildCapabilitiesJson(snapshot, null));
+        var worker = _wmi?.Invoke()?.WorkerHistory.Describe() ?? "No direct WMI controller";
+        return summary + "\n" + HardwareReport.AcerSystemDetails() + "\n[Capability snapshot]\n" + capabilities
+            + "\n[WMI worker exchanges]\n" + worker
+            + (AgentExchanges == null ? "" : "\n[Acer service exchanges]\n" + AgentExchanges.Describe());
+    }
     private readonly Func<string> _backendName;
     private readonly ReadBackPolicy _readBack;
     private readonly Func<WmiHardwareController?>? _wmi;

@@ -1,8 +1,7 @@
 namespace NitroLite.Core.Hardware;
 
 /// <summary>
-/// One USB HID collection found on the machine: the vendor and product ids, the usage page and usage, and nothing
-/// else. Built for the report, so it carries no serial number, no path and no user name.
+/// A collection's public USB identifiers and numeric descriptor capabilities. No device paths or serial numbers.
 /// </summary>
 /// <remarks>
 /// The keyboard on an Acer laptop is usually not the thing that lights up: the four-zone backlight is driven over
@@ -23,6 +22,9 @@ public sealed record UsbHidDevice
 
     /// <summary>The top-level collection's usage inside that page.</summary>
     public int Usage { get; init; }
+
+    public ushort? Revision { get; init; }
+    public HidReportCaps? Caps { get; init; }
 
     /// <summary>A printable name the driver stack provided, trimmed of anything that could identify the machine.</summary>
     public string Name { get; init; } = "";
@@ -95,3 +97,8 @@ public sealed record UsbHidDevice
         _ => "other"
     };
 }
+
+public sealed record HidReportCaps(ushort InputBytes, ushort OutputBytes, ushort FeatureBytes,
+    ushort Links, ushort InputButtons, ushort OutputButtons, ushort FeatureButtons,
+    ushort InputValues, ushort OutputValues, ushort FeatureValues,
+    ushort InputIndices, ushort OutputIndices, ushort FeatureIndices);

@@ -20,8 +20,10 @@ namespace NitroLite.Core.Hardware.Wmi;
 /// go to WMI, which is the only path that can hold them — see <see cref="SetLightingAsync"/>.
 /// </para>
 /// </summary>
-public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl
+public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IHardwareHistory
 {
+    public CommandHistory History { get; } = new();
+
     private readonly IHardwareController _agent;
     private readonly Func<IHardwareController?> _wmiFactory;
     private readonly Func<bool> _useDirectWmi;
@@ -279,7 +281,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return connected;
     }
 
-    public async Task<bool> EnsureConnectedAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    public Task<bool> EnsureConnectedAsync() =>
+        History.TraceAsync(() => EnsureConnectedCoreAsync());
+
+    private async Task<bool> EnsureConnectedCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
         .EnsureConnectedAsync().ConfigureAwait(false);
 
     /// <summary>
@@ -291,7 +296,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// backlight timeout is not upgraded: AASSvc is the only provider that reads it, and on the machine that reported
     /// the problem that service is not installed, so the honest answer there stays "could not ask".
     /// </remarks>
-    public async Task<HardwareCapabilities> GetCapabilitiesAsync()
+    public Task<HardwareCapabilities> GetCapabilitiesAsync() =>
+        History.TraceAsync(() => GetCapabilitiesCoreAsync());
+
+    private async Task<HardwareCapabilities> GetCapabilitiesCoreAsync()
     {
         // The profile decides whether fans are shown, so the first scan waits for it (once, like the writes do).
         await WaitForModelProfileOnceAsync().ConfigureAwait(false);
@@ -375,7 +383,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return wmi != null && await wmi.EnsureConnectedAsync().ConfigureAwait(false) ? wmi : null;
     }
 
-    public async Task<MonitorData?> GetMonitorDataAsync()
+    public Task<MonitorData?> GetMonitorDataAsync() =>
+        History.TraceAsync(() => GetMonitorDataCoreAsync());
+
+    private async Task<MonitorData?> GetMonitorDataCoreAsync()
     {
         var direct = ConnectedModeAndTelemetryWmi;
         var backend = direct ?? await ResolveAsync().ConfigureAwait(false);
@@ -397,7 +408,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// elevated process every thirty seconds after that if the handshake kept failing. The interface now declares it,
     /// so a caller cannot reach the wrong one by accident.
     /// </remarks>
-    public async Task<MonitorData?> GetTelemetryAsync()
+    public Task<MonitorData?> GetTelemetryAsync() =>
+        History.TraceAsync(() => GetTelemetryCoreAsync());
+
+    private async Task<MonitorData?> GetTelemetryCoreAsync()
     {
         var direct = ConnectedModeAndTelemetryWmi;
         var primary = direct ?? (_wmi is { IsAvailable: true } && !await _serviceHealthy().ConfigureAwait(false) ? _wmi : _agent);
@@ -438,7 +452,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return await wmi.GetMonitorDataAsync().ConfigureAwait(false) ?? data;
     }
 
-    public async Task<OperatingMode?> GetOperatingModeAsync()
+    public Task<OperatingMode?> GetOperatingModeAsync() =>
+        History.TraceAsync(() => GetOperatingModeCoreAsync());
+
+    private async Task<OperatingMode?> GetOperatingModeCoreAsync()
     {
         // Not a firmware read: this controller cannot be asked. The last frame sent in this process is all there is.
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
@@ -456,7 +473,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     // A standalone command asks for an end state. On the ANV16-42 the direct helper
     // can report that state even when the setter reports a refusal (issue 17).
-    public async Task<bool> SetCommandModeAsync(OperatingMode mode)
+    public Task<bool> SetCommandModeAsync(OperatingMode mode) =>
+        History.TraceAsync(() => SetCommandModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetCommandModeCoreAsync(OperatingMode mode)
     {
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
             return await SetOperatingModeAsync(mode).ConfigureAwait(false);
@@ -470,7 +490,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return await direct.GetOperatingModeAsync().ConfigureAwait(false) == mode;
     }
 
-    public async Task<bool> SetOperatingModeAsync(OperatingMode mode)
+    public Task<bool> SetOperatingModeAsync(OperatingMode mode) =>
+        History.TraceAsync(() => SetOperatingModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetOperatingModeCoreAsync(OperatingMode mode)
     {
         // Decided before any backend is resolved: on this model nothing but the keyboard controller is asked for the mode
         // (no WMI 0x0B, no Acer agent, no Windows power mode), and no helper has to be started for it.
@@ -1145,21 +1168,36 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return true;
     }
 
-    public async Task<GpuOperatingMode?> GetGpuModeAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    public Task<GpuOperatingMode?> GetGpuModeAsync() =>
+        History.TraceAsync(() => GetGpuModeCoreAsync());
+
+    private async Task<GpuOperatingMode?> GetGpuModeCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
         .GetGpuModeAsync().ConfigureAwait(false);
 
-    public async Task<bool> SetGpuModeAsync(GpuOperatingMode mode) => await (await ResolveAsync().ConfigureAwait(false))
+    public Task<bool> SetGpuModeAsync(GpuOperatingMode mode) =>
+        History.TraceAsync(() => SetGpuModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetGpuModeCoreAsync(GpuOperatingMode mode) => await (await ResolveAsync().ConfigureAwait(false))
         .SetGpuModeAsync(mode).ConfigureAwait(false);
 
-    public async Task<int?> GetGpuModeCapabilityAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    public Task<int?> GetGpuModeCapabilityAsync() =>
+        History.TraceAsync(() => GetGpuModeCapabilityCoreAsync());
+
+    private async Task<int?> GetGpuModeCapabilityCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
         .GetGpuModeCapabilityAsync().ConfigureAwait(false);
 
-    public async Task<FanMode?> GetFanModeAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    public Task<FanMode?> GetFanModeAsync() =>
+        History.TraceAsync(() => GetFanModeCoreAsync());
+
+    private async Task<FanMode?> GetFanModeCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
         .GetFanModeAsync().ConfigureAwait(false);
 
     public Func<bool>? ProfileDisablesFans { get; init; }
 
-    public async Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+    public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1) =>
+        History.TraceAsync(() => SetFanModeCoreAsync(mode, cpuPercent, gpuPercent), FormattableString.Invariant($"mode={mode} cpuPercent={cpuPercent} gpuPercent={gpuPercent}"));
+
+    private async Task<bool> SetFanModeCoreAsync(FanMode mode, int cpuPercent, int gpuPercent)
     {
         await WaitForModelProfileOnceAsync().ConfigureAwait(false);
         if (ProfileDisablesFans?.Invoke() == true) return false;
@@ -1172,7 +1210,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     // single colour keeps the full feature set on the service. The 30-second backlight timeout has no WMI
     // equivalent and stays on the service path.
 
-    public async Task<LightingConfig?> GetLightingConfigAsync() =>
+    public Task<LightingConfig?> GetLightingConfigAsync() =>
+        History.TraceAsync(() => GetLightingConfigCoreAsync());
+
+    private async Task<LightingConfig?> GetLightingConfigCoreAsync() =>
         await (await ResolveAsync().ConfigureAwait(false)).GetLightingConfigAsync().ConfigureAwait(false);
 
     /// <summary>
@@ -1239,7 +1280,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// runs the full sequence, so effects, speed, direction and brightness all reach the keyboard over WMI.
     /// </para>
     /// </summary>
-    public async Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors)
+    public Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors) =>
+        History.TraceAsync(() => SetLightingCoreAsync(effect, brightness, speed, direction, primaryColor, zoneColors), FormattableString.Invariant($"brightness={brightness} speed={speed} direction={direction}"));
+
+    private async Task<bool> SetLightingCoreAsync(string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors)
     {
         LastZoneColorsApplied = null;
 
@@ -1446,6 +1490,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// over an interface the keys ignore.
     /// </summary>
     public Task<bool> TurnOffLightingAsync() =>
+        History.TraceAsync(() => TurnOffLightingCoreAsync());
+
+    private Task<bool> TurnOffLightingCoreAsync() =>
         SetLightingAsync("OFF", 0, 1, 1, "#000000", AllZonesOff);
 
     /// <summary>
@@ -1459,7 +1506,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// the one that works — and left the switch showing a default the keyboard did not share. A backend that returns
     /// no value has not answered, so the other one is asked.
     /// </remarks>
-    public async Task<bool?> GetBacklightTimeoutAsync()
+    public Task<bool?> GetBacklightTimeoutAsync() =>
+        History.TraceAsync(() => GetBacklightTimeoutCoreAsync());
+
+    private async Task<bool?> GetBacklightTimeoutCoreAsync()
     {
         var (reached, value) = await TryWmiAsync(w => w.GetBacklightTimeoutAsync(), mayStart: false).ConfigureAwait(false);
         if (reached && value.HasValue) return value;
@@ -1471,7 +1521,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// The same rule for the write: a refusal from the selector is not the last word while the service is still there
     /// to be asked.
     /// </summary>
-    public async Task<bool> SetBacklightTimeoutAsync(bool enable30s)
+    public Task<bool> SetBacklightTimeoutAsync(bool enable30s) =>
+        History.TraceAsync(() => SetBacklightTimeoutCoreAsync(enable30s), FormattableString.Invariant($"enable30s={enable30s}"));
+
+    private async Task<bool> SetBacklightTimeoutCoreAsync(bool enable30s)
     {
         var (reached, applied) = await TryWmiAsync(w => w.SetBacklightTimeoutAsync(enable30s), mayStart: true).ConfigureAwait(false);
         if (reached && applied) return true;
@@ -1479,19 +1532,28 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return await _agent.SetBacklightTimeoutAsync(enable30s).ConfigureAwait(false);
     }
 
-    public async Task<bool?> GetCoolBoostAsync()
+    public Task<bool?> GetCoolBoostAsync() =>
+        History.TraceAsync(() => GetCoolBoostCoreAsync());
+
+    private async Task<bool?> GetCoolBoostCoreAsync()
     {
         var (reached, value) = await TryWmiAsync(w => w.GetCoolBoostAsync(), mayStart: false).ConfigureAwait(false);
         return reached ? value : await _agent.GetCoolBoostAsync().ConfigureAwait(false);
     }
 
-    public async Task<bool> SetCoolBoostAsync(bool on)
+    public Task<bool> SetCoolBoostAsync(bool on) =>
+        History.TraceAsync(() => SetCoolBoostCoreAsync(on), FormattableString.Invariant($"on={on}"));
+
+    private async Task<bool> SetCoolBoostCoreAsync(bool on)
     {
         var (reached, applied) = await TryWmiAsync(w => w.SetCoolBoostAsync(on), mayStart: true).ConfigureAwait(false);
         return reached ? applied : await _agent.SetCoolBoostAsync(on).ConfigureAwait(false);
     }
 
-    public async Task<bool> SetWinKeyLockAsync(bool enabled)
+    public Task<bool> SetWinKeyLockAsync(bool enabled) =>
+        History.TraceAsync(() => SetWinKeyLockCoreAsync(enabled), FormattableString.Invariant($"enabled={enabled}"));
+
+    private async Task<bool> SetWinKeyLockCoreAsync(bool enabled)
     {
         var backend = await ResolveAsync().ConfigureAwait(false);
         if (backend == _agent && await _agent.SetWinKeyLockAsync(enabled).ConfigureAwait(false)) return true;
@@ -1548,7 +1610,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// separate loopback service from AASSvc, so it answers here even with the Acer service silent — asking it before
     /// reporting "no limit" is what makes the capability line and the card agree with the hardware.
     /// </remarks>
-    public async Task<BatteryChargeMode?> GetBatteryChargeModeAsync()
+    public Task<BatteryChargeMode?> GetBatteryChargeModeAsync() =>
+        History.TraceAsync(() => GetBatteryChargeModeCoreAsync());
+
+    private async Task<BatteryChargeMode?> GetBatteryChargeModeCoreAsync()
     {
         var backend = await ResolveAsync().ConfigureAwait(false);
         var mode = await backend.GetBatteryChargeModeAsync().ConfigureAwait(false);
@@ -1557,7 +1622,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false);
     }
 
-    public async Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode)
+    public Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode) =>
+        History.TraceAsync(() => SetBatteryChargeModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetBatteryChargeModeCoreAsync(BatteryChargeMode mode)
     {
         var backend = await ResolveAsync().ConfigureAwait(false);
 

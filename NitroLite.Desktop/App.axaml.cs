@@ -424,12 +424,15 @@ public partial class App : Application, IDisposable
     /// </summary>
     private void OnPowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
-        if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+        if (e.Mode is not (Microsoft.Win32.PowerModes.Resume or Microsoft.Win32.PowerModes.Suspend)) return;
+        var utc = DateTime.UtcNow;
 
         Dispatcher.UIThread.Post(() =>
         {
             var viewModel = _host?.ViewModel;
-            if (viewModel != null) _ = viewModel.OnSystemResumedAsync();
+            if (viewModel == null) return;
+            if (e.Mode == Microsoft.Win32.PowerModes.Suspend) viewModel.OnSystemSuspending(utc);
+            else _ = viewModel.OnSystemResumedAsync(utc);
         });
     }
 #endif

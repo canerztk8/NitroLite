@@ -34,19 +34,10 @@ reported as an error. Delete `%LOCALAPPDATA%\NitroLite\profiles.remote.json` to 
 
 ### If your model is not covered
 
-**Settings → Export hardware report** writes `hardware-report-<timestamp>.txt` and `.json` into the data folder
-and opens it. The report lists the model code, BIOS, Acer service states, the keyboard report, the operating
-modes, the GPU mode capability and whether the Acer WMI class answers. It also lists the USB HID collections the
-machine exposes — the ITE (`0x048D`), Sonix (`0x0C45`) and Chicony controllers a backlight is often wired to when
-no Acer class admits to driving it — and the sensor verdict the fan curve ran under, `runtime-verified` or
-`unverified`. Attach it to a GitHub issue: it is the difference between "the fan slider does nothing" and a fix.
-It contains no serial number, user name, file path or log content — every line goes through the same redactor the
-log uses.
-
-**Settings → Report compatibility on GitHub** does both steps at once: it copies the report to the clipboard and
-opens a new issue with `[Compatibility] <model> (<board>)` as the title and the report as the body. If the report
-is longer than a URL can safely carry, the body is cut and the note says so — the full report is already on your
-clipboard, ready to paste over it.
+Open **Settings → Report a bug → Hardware issue** to prepare a system report and open the GitHub form.
+Review the Markdown file in the `Reports` folder before attaching it. It includes the retained logs, selected settings,
+hardware capabilities and sensor history. Use **Diagnostic tools → Save system report (.md)** to save a local copy.
+See [Reporting a bug](Reporting-a-Bug.md) for what to capture and how to interpret the readings.
 
 When a setting simply does nothing, the **NitroSense snapshot diff** under **Settings → Diagnostics** narrows it
 down to the exact register. Press **Capture state A** in NitroLite, change the one setting in NitroSense, then press

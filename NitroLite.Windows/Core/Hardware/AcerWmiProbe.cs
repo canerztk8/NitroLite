@@ -329,7 +329,13 @@ public static class AcerWmiProbe
             foreach (PropertyData property in parameters.Properties)
             {
                 if (string.IsNullOrWhiteSpace(property.Name)) continue;
-                parts.Add($"{property.Name}:{property.Type}");
+                string ordinal = "";
+                try
+                {
+                    if (property.Qualifiers["ID"]?.Value is int id) ordinal = $"#{id} ";
+                }
+                catch (ManagementException) { /* ID is optional, including on return values. */ }
+                parts.Add($"{ordinal}{property.Name}:{property.Type}{(property.IsArray ? "[]" : "")}");
             }
 
             return string.Join(", ", parts);

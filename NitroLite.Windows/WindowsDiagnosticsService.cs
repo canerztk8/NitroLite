@@ -30,7 +30,9 @@ public sealed class WindowsDiagnosticsService : IDiagnosticsService
 
     public string DataDirectory => AppPaths.DataDirectory;
 
-    public string CreateBundle()
+    public string CreateBundle() => CreateBundle(null);
+
+    public string CreateBundle(string? sessionReport)
     {
         // The log is buffered, so the last lines are still in memory. Flushing first is what makes the archive carry
         // the moment the user pressed the button rather than the last time the buffer filled.
@@ -41,6 +43,6 @@ public sealed class WindowsDiagnosticsService : IDiagnosticsService
             _snapshot(),
             _capabilities(),
             AppPaths.GetDataFile("settings.json"),
-            AppLog.LogFilePath);
+            AppLog.LogFilePath, sessionReport: sessionReport);
     }
 }

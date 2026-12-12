@@ -34,6 +34,7 @@ public static class HardwareReport
     /// The Acer services worth reporting. The two required ones come first because their state explains most
     /// "the app cannot talk to my laptop" reports; the rest are the debloat candidates.
     /// </summary>
+    internal static IReadOnlyList<string> AcerServiceNames => ReportedServices;
     private static readonly string[] ReportedServices =
     {
         "AASSvc",
@@ -359,7 +360,7 @@ public static class HardwareReport
         AppendRow(sb, "Signatures", string.Join("<br>", probe.Wmi.Signatures));
         sb.AppendLine();
 
-        sb.AppendLine("_No serial number, machine UUID, user name, file path or log content is included._");
+        sb.AppendLine("_No serial number, machine UUID, user name, file path or log content is included in this hardware section._");
 
         // The footer is a promise, so it is kept here as well: a model string or a probe rejection that happens to carry
         // a path or a user name is scrubbed the same way the Linux report already is.
@@ -684,7 +685,7 @@ public static class HardwareReport
             using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{name}", false);
             if (key == null) return ("not installed", "-");
             var raw = key.GetValue("Start");
-            var value = raw is int i ? i : 2;
+            var value = raw is int i ? i : -1;
             startType = value switch
             {
                 0 => "Boot",
@@ -700,8 +701,41 @@ public static class HardwareReport
             return ("unknown", "-");
         }
 
-        var live = DebloatService.QueryServiceStatusDirect(name) ?? "Stopped";
+        var live = DebloatService.QueryServiceStatusDirect(name) ?? "unknown";
         return (startType, live);
+    }
+
+    internal static string AcerSystemDetails()
+    {
+        var sb = new StringBuilder("[Acer services]\n");
+        sb.AppendLine("Service                        State        Startup");
+        foreach (var name in ReportedServices)
+        {
+            var (startup, state) = ReadService(name);
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{name,-30} {state,-12} {startup}");
+        }
+
+        sb.AppendLine().AppendLine("[NitroSense ProfilePool settings]");
+        sb.AppendLine(ModeChangeSnapshot.DescribeProfilePool(ModeChangeSnapshot.ProfilePoolPath, forReport: true));
+        sb.AppendLine().AppendLine(@"[Live registry HKLM\" + AcerRegistrySnapshot.KeyPath + "]");
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            if (view == RegistryView.Registry64 && !Environment.Is64BitOperatingSystem) continue;
+            var data = AcerRegistrySnapshot.ReadView(view);
+            sb.AppendLine(view.ToString());
+            if (!data.KeyPresent)
+            {
+                sb.AppendLine("  absent or unreadable");
+                continue;
+            }
+            sb.AppendLine($"  AdvanceSettings/dgpu_mode_capability = {Format(data.DgpuModeCapability)}");
+            sb.AppendLine($"  AdvanceSettings/discrete_gpu_support = {Format(data.DiscreteGpuSupport)}");
+            sb.AppendLine($"  LightSetting/KeyBoardArea = {Format(data.KeyboardArea)}");
+            sb.AppendLine($"  Overclock/GPU_OC_Support = {Format(data.GpuOverclockSupport)}");
+            if (data.DgpuModeCapability is > 0)
+                sb.AppendLine("  GPU modes = " + string.Join(", ", data.SupportedGpuModes));
+        }
+        return sb.ToString();
     }
 
     /// <summary>
@@ -770,6 +804,19 @@ public static class HardwareReport
             {
                 sb.AppendLine($"| {Escape(device.Vendor)} | 0x{device.VendorId:X4}:0x{device.ProductId:X4} "
                               + $"| 0x{device.UsagePage:X4} | 0x{device.Usage:X4} | {Escape(device.Category)} |");
+            }
+            if (devices.Any(d => d.Caps != null || d.Revision != null))
+            {
+                sb.AppendLine().AppendLine("HID descriptor counts in input/output/feature order.").AppendLine();
+                sb.AppendLine("| VID:PID | Page:Usage | Revision | Bytes | Buttons | Values | Data indices | Links |");
+                sb.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- |");
+                foreach (var d in devices)
+                {
+                    sb.Append($"| {d.VendorId:X4}:{d.ProductId:X4} | {d.UsagePage:X4}:{d.Usage:X4} | {d.Revision:X4} | ");
+                    sb.AppendLine(d.Caps is { } c
+                        ? $"{c.InputBytes}/{c.OutputBytes}/{c.FeatureBytes} | {c.InputButtons}/{c.OutputButtons}/{c.FeatureButtons} | {c.InputValues}/{c.OutputValues}/{c.FeatureValues} | {c.InputIndices}/{c.OutputIndices}/{c.FeatureIndices} | {c.Links} |"
+                        : "unavailable | - | - | - | - |");
+                }
             }
         }
 

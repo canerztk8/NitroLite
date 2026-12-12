@@ -10,6 +10,35 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-12-12
+
+### Changed
+
+- **One Markdown file for a hardware report.** Settings → Report a bug → Hardware issue now always saves a single
+  `system-report-<model>-<date>.md` in the `Reports` folder of the data directory, opens that folder, copies the report
+  and opens the GitHub compatibility form, where the file is dropped in. Two reports taken in the same minute no longer
+  overwrite each other. A status message shows while the report is being prepared, because the live Windows reads take
+  a few seconds.
+- The **diagnostics bundle (.zip)** button and the **Release notes** button in the top bar were removed. The single
+  report file replaces the bundle; Settings → Diagnostic tools → Save system report (.md) keeps a local copy.
+
+### Added
+
+- The system report now carries, in one file: the hardware report, live telemetry (the last 120 samples with the raw WMI
+  status and value before filtering, and suspend/resume readings on Windows), the hardware command history (each
+  request, the device's answer, its timing and the next real reading after it, so an accepted command that changed
+  nothing is visible), the Acer WMI method schemas with parameter types and order, ACPI hardware IDs and bound drivers,
+  Acer driver packages and service binary versions, USB HID report sizes and input/output/feature counts, every Windows
+  power plan setting for AC and battery, NitroLite application errors and hangs from the last 14 days, a log summary
+  with the latest warnings and errors, and the application log.
+- Serial numbers, the user name, the machine name, profile paths and device instance IDs are removed from the file.
+  Review it before attaching it to a public issue: it contains the application log.
+
+### Fixed
+
+- A hardware read that keeps failing (for example with no Acer service or WMI helper) is logged when it starts failing
+  and when it answers again, not once a minute, so it no longer turns the log over or crowds the warning summary.
+
 ## [1.4.6] - 2026-12-11
 
 ### Fixed

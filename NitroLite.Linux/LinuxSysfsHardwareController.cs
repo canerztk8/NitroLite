@@ -33,8 +33,10 @@ namespace NitroLite.Linux;
 /// place.
 /// </para>
 /// </remarks>
-public sealed class LinuxSysfsHardwareController : IHardwareController, IRescannableBackend, IOpenRgbStatusProvider
+public sealed class LinuxSysfsHardwareController : IHardwareController, IRescannableBackend, IOpenRgbStatusProvider, IHardwareHistory
 {
+    public CommandHistory History { get; } = new();
+
     /// <summary>The four zone colours that mean "off".</summary>
     private static readonly string[] AllZonesOff = { "#000000", "#000000", "#000000", "#000000" };
 
@@ -249,7 +251,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
 
     private void OnHelperStateChanged(object? sender, EventArgs e) => Reprobe(resetHelper: false);
 
-    public Task<bool> EnsureConnectedAsync() => Task.FromResult(IsAvailable);
+    public Task<bool> EnsureConnectedAsync() =>
+        History.TraceAsync(() => EnsureConnectedCoreAsync());
+
+    private Task<bool> EnsureConnectedCoreAsync() => Task.FromResult(IsAvailable);
 
     /// <summary>
     /// The OpenRGB SDK's state, for the lighting page's status line. Null until the fallback has been tried, so a
@@ -272,7 +277,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// The probe's answer, with one correction: a keyboard whose sysfs attributes are missing but which OpenRGB can
     /// drive does have lighting. The check is a real connection attempt, cached, so it is not a guess.
     /// </summary>
-    public async Task<HardwareCapabilities> GetCapabilitiesAsync()
+    public Task<HardwareCapabilities> GetCapabilitiesAsync() =>
+        History.TraceAsync(() => GetCapabilitiesCoreAsync());
+
+    private async Task<HardwareCapabilities> GetCapabilitiesCoreAsync()
     {
         if (_caps.Hardware.KeyboardLighting || _openRgb == null) return _caps.Hardware;
 
@@ -294,7 +302,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// on its own (<see cref="MonitorData.IsCpuFanRpmMeasured"/>), so the watchdog judges the fan that was measured
     /// and leaves the other alone instead of comparing a measurement against a restatement of what the app asked for.
     /// </summary>
-    public Task<MonitorData?> GetMonitorDataAsync()
+    public Task<MonitorData?> GetMonitorDataAsync() =>
+        History.TraceAsync(() => GetMonitorDataCoreAsync());
+
+    private Task<MonitorData?> GetMonitorDataCoreAsync()
     {
         if (_disposed) return Task.FromResult<MonitorData?>(null);
 
@@ -340,7 +351,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
 
     // ---------------------------------------------------------------- operating mode
 
-    public Task<OperatingMode?> GetOperatingModeAsync()
+    public Task<OperatingMode?> GetOperatingModeAsync() =>
+        History.TraceAsync(() => GetOperatingModeCoreAsync());
+
+    private Task<OperatingMode?> GetOperatingModeCoreAsync()
     {
         // platform_profile is world-readable, so it is the answer whenever it exists — also when the daemon writes it.
         // Only a machine with the daemon and no attribute asks the bus.
@@ -360,7 +374,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// <c>balanced-performance</c> for <see cref="OperatingMode.Extreme"/> and <c>performance</c> for
     /// <see cref="OperatingMode.Turbo"/>, and comparing modes would call a correct write a failure.
     /// </summary>
-    public async Task<bool> SetOperatingModeAsync(OperatingMode mode)
+    public Task<bool> SetOperatingModeAsync(OperatingMode mode) =>
+        History.TraceAsync(() => SetOperatingModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetOperatingModeCoreAsync(OperatingMode mode)
     {
         if (_caps.ModeViaPowerProfiles) return await SetOperatingModeViaDaemonAsync(mode).ConfigureAwait(false);
 
@@ -413,7 +430,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// uses and the word form some builds print are accepted; anything else reads as "no answer" rather than as a
     /// guess, because a wrong guess here would be written back.
     /// </summary>
-    public Task<GpuOperatingMode?> GetGpuModeAsync()
+    public Task<GpuOperatingMode?> GetGpuModeAsync() =>
+        History.TraceAsync(() => GetGpuModeCoreAsync());
+
+    private Task<GpuOperatingMode?> GetGpuModeCoreAsync()
     {
         return Task.FromResult(ParseGpuMode(ReadNode(_caps.Nodes.DgpuMode)));
     }
@@ -439,7 +459,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
         _ => null
     };
 
-    public async Task<bool> SetGpuModeAsync(GpuOperatingMode mode)
+    public Task<bool> SetGpuModeAsync(GpuOperatingMode mode) =>
+        History.TraceAsync(() => SetGpuModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetGpuModeCoreAsync(GpuOperatingMode mode)
     {
         var node = _caps.Nodes.DgpuMode;
         var value = EncodeGpuMode(mode);
@@ -459,11 +482,17 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// 1 when the module exposes a switch, null when it does not.
     /// </summary>
     public Task<int?> GetGpuModeCapabilityAsync() =>
+        History.TraceAsync(() => GetGpuModeCapabilityCoreAsync());
+
+    private Task<int?> GetGpuModeCapabilityCoreAsync() =>
         Task.FromResult(_caps.Nodes.DgpuMode == null ? (int?)null : 1);
 
     // ---------------------------------------------------------------- fans
 
-    public Task<FanMode?> GetFanModeAsync()
+    public Task<FanMode?> GetFanModeAsync() =>
+        History.TraceAsync(() => GetFanModeCoreAsync());
+
+    private Task<FanMode?> GetFanModeCoreAsync()
     {
         var state = ReadFanState();
         return Task.FromResult(state?.Mode);
@@ -477,7 +506,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// not a preference: below it the fan can stall under load, and the module would happily accept the number.
     /// </para>
     /// </summary>
-    public async Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
+    public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1) =>
+        History.TraceAsync(() => SetFanModeCoreAsync(mode, cpuPercent, gpuPercent), FormattableString.Invariant($"mode={mode} cpuPercent={cpuPercent} gpuPercent={gpuPercent}"));
+
+    private async Task<bool> SetFanModeCoreAsync(FanMode mode, int cpuPercent, int gpuPercent)
     {
         var node = _caps.Nodes.FanSpeed;
         if (node == null)
@@ -686,7 +718,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// The keyboard state the module reports: four zone colours and a brightness, plus the effect when the module has
     /// one. Brightness is converted back to the app's 0..9 level so the slider lands where the user left it.
     /// </summary>
-    public Task<LightingConfig?> GetLightingConfigAsync()
+    public Task<LightingConfig?> GetLightingConfigAsync() =>
+        History.TraceAsync(() => GetLightingConfigCoreAsync());
+
+    private Task<LightingConfig?> GetLightingConfigCoreAsync()
     {
         var zones = LinuxKeyboardProtocol.ParsePerZone(ReadNode(_caps.Nodes.PerZoneMode));
         var effect = LinuxKeyboardProtocol.ParseFourZone(ReadNode(_caps.Nodes.FourZoneMode));
@@ -715,7 +750,11 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// direction. When neither attribute exists the OpenRGB bridge is tried, and when that is not running either the
     /// answer is false rather than a write that changed nothing.
     /// </summary>
-    public async Task<bool> SetLightingAsync(
+    public Task<bool> SetLightingAsync(
+        string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors) =>
+        History.TraceAsync(() => SetLightingCoreAsync(effect, brightness, speed, direction, primaryColor, zoneColors), FormattableString.Invariant($"brightness={brightness} speed={speed} direction={direction}"));
+
+    private async Task<bool> SetLightingCoreAsync(
         string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors)
     {
         var requested = (effect ?? "STATIC").Trim().ToUpperInvariant();
@@ -876,6 +915,9 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     }
 
     public Task<bool> TurnOffLightingAsync() =>
+        History.TraceAsync(() => TurnOffLightingCoreAsync());
+
+    private Task<bool> TurnOffLightingCoreAsync() =>
         SetLightingAsync("OFF", 0, 1, 1, "#000000", AllZonesOff);
 
     /// <summary>
@@ -942,9 +984,15 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
 
     // ---------------------------------------------------------------- backlight timeout
 
-    public Task<bool?> GetBacklightTimeoutAsync() => Task.FromResult(ReadFlag(_caps.Nodes.BacklightTimeout));
+    public Task<bool?> GetBacklightTimeoutAsync() =>
+        History.TraceAsync(() => GetBacklightTimeoutCoreAsync());
 
-    public async Task<bool> SetBacklightTimeoutAsync(bool enable30s)
+    private Task<bool?> GetBacklightTimeoutCoreAsync() => Task.FromResult(ReadFlag(_caps.Nodes.BacklightTimeout));
+
+    public Task<bool> SetBacklightTimeoutAsync(bool enable30s) =>
+        History.TraceAsync(() => SetBacklightTimeoutCoreAsync(enable30s), FormattableString.Invariant($"enable30s={enable30s}"));
+
+    private async Task<bool> SetBacklightTimeoutCoreAsync(bool enable30s)
     {
         var node = _caps.Nodes.BacklightTimeout;
         if (node == null) return false;
@@ -958,7 +1006,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// The charge mode the firmware reports. The Linuwu-Sense limiter is a 0/1 switch for 80 %, while the standard
     /// kernel attribute is a percentage, so both are read into the same two modes.
     /// </summary>
-    public Task<BatteryChargeMode?> GetBatteryChargeModeAsync()
+    public Task<BatteryChargeMode?> GetBatteryChargeModeAsync() =>
+        History.TraceAsync(() => GetBatteryChargeModeCoreAsync());
+
+    private Task<BatteryChargeMode?> GetBatteryChargeModeCoreAsync()
     {
         if (_caps.Nodes.BatteryLimiter != null)
         {
@@ -995,7 +1046,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// Writes the charge limit. <see cref="BatteryChargeMode.Adaptive"/> has no sysfs representation — the kernel
     /// exposes a threshold, not a policy — so it is refused rather than silently written as something else.
     /// </summary>
-    public async Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode)
+    public Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode) =>
+        History.TraceAsync(() => SetBatteryChargeModeCoreAsync(mode), FormattableString.Invariant($"mode={mode}"));
+
+    private async Task<bool> SetBatteryChargeModeCoreAsync(BatteryChargeMode mode)
     {
         if (mode == BatteryChargeMode.Adaptive) return false;
 
@@ -1025,9 +1079,15 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
 
     // ---------------------------------------------------------------- CoolBoost, WinKey lock
 
-    public Task<bool?> GetCoolBoostAsync() => Task.FromResult(ReadFlag(_caps.Nodes.CoolBoost));
+    public Task<bool?> GetCoolBoostAsync() =>
+        History.TraceAsync(() => GetCoolBoostCoreAsync());
 
-    public async Task<bool> SetCoolBoostAsync(bool on)
+    private Task<bool?> GetCoolBoostCoreAsync() => Task.FromResult(ReadFlag(_caps.Nodes.CoolBoost));
+
+    public Task<bool> SetCoolBoostAsync(bool on) =>
+        History.TraceAsync(() => SetCoolBoostCoreAsync(on), FormattableString.Invariant($"on={on}"));
+
+    private async Task<bool> SetCoolBoostCoreAsync(bool on)
     {
         var node = _caps.Nodes.CoolBoost;
         if (node == null) return false;
@@ -1040,7 +1100,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// the answer is false rather than a silent success: the UI hides the switch when the probe reports no support, and
     /// a caller that asks anyway is told the truth.
     /// </summary>
-    public async Task<bool> SetWinKeyLockAsync(bool enabled)
+    public Task<bool> SetWinKeyLockAsync(bool enabled) =>
+        History.TraceAsync(() => SetWinKeyLockCoreAsync(enabled), FormattableString.Invariant($"enabled={enabled}"));
+
+    private async Task<bool> SetWinKeyLockCoreAsync(bool enabled)
     {
         var node = _caps.Nodes.WinKeyLock;
         if (node == null) return false;

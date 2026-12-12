@@ -80,7 +80,7 @@ public sealed record AcerRegistrySnapshot
         return Empty;
     }
 
-    private static AcerRegistrySnapshot ReadView(RegistryView view)
+    internal static AcerRegistrySnapshot ReadView(RegistryView view)
     {
         try
         {

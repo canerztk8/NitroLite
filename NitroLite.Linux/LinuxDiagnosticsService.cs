@@ -44,14 +44,16 @@ public sealed class LinuxDiagnosticsService : IDiagnosticsService
 
     public string DataDirectory => AppPaths.DataDirectory;
 
-    public string CreateBundle() =>
-        CreateBundle(AppPaths.DataDirectory, AppLog.LogFilePath, AppPaths.GetDataFile(SettingsFileName));
+    public string CreateBundle() => CreateBundle(null);
+
+    public string CreateBundle(string? sessionReport) =>
+        CreateBundle(AppPaths.DataDirectory, AppLog.LogFilePath, AppPaths.GetDataFile(SettingsFileName), sessionReport);
 
     /// <summary>
     /// Builds the archive in <paramref name="directory"/> from the given log and settings files. A test passes its
     /// own three, so it never depends on what the shared test data folder happens to hold.
     /// </summary>
-    internal string CreateBundle(string directory, string? logPath, string? settingsPath)
+    internal string CreateBundle(string directory, string? logPath, string? settingsPath, string? sessionReport = null)
     {
         // The log is buffered; flushing first puts the moment of the export in the archive (as the Windows bundle does).
         AppLog.Flush();
@@ -67,6 +69,8 @@ public sealed class LinuxDiagnosticsService : IDiagnosticsService
         using var archive = new ZipArchive(stream, ZipArchiveMode.Create);
 
         Write(archive, SystemFileName, BuildSystemText());
+        if (!string.IsNullOrWhiteSpace(sessionReport))
+            Write(archive, "session-report.md", Redaction.Scrub(sessionReport));
 
         // Scrubbed here as well as by whoever builds it: the report is handed over as text, and an entry that
         // reaches a public issue is checked on its way out, not trusted on the way in.

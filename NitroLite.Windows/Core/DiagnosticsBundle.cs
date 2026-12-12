@@ -75,7 +75,8 @@ public static class DiagnosticsBundle
         DeviceCapabilities? capabilities = null,
         string? settingsPath = null,
         string? logPath = null,
-        DateTime? now = null)
+        DateTime? now = null,
+        string? sessionReport = null)
     {
         if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("A directory is required.", nameof(directory));
         Directory.CreateDirectory(directory);
@@ -91,6 +92,8 @@ public static class DiagnosticsBundle
             Redaction.ScrubJson(ReadIfExists(settingsPath)),
             Redaction.Scrub(ReadIfExists(logPath)),
             now).ToList();
+        if (!string.IsNullOrWhiteSpace(sessionReport))
+            entries.Add(new("session-report.md", Redaction.Scrub(sessionReport)));
         var previousLog = logPath == null ? null : ReadIfExists(logPath + ".old");
         if (!string.IsNullOrWhiteSpace(previousLog))
             entries.Add(new(LogFileName + ".old", Redaction.Scrub(previousLog)));
@@ -155,6 +158,7 @@ public static class DiagnosticsBundle
         // The machine name is not part of a diagnosis, and the archive is a file a user attaches to a public issue.
         builder.AppendLine($"Machine          : {Redaction.MachinePlaceholder}");
         builder.AppendLine($"Processors       : {Environment.ProcessorCount}");
+        AppendWindowsDetails(builder);
         AppendDisplayDrivers(builder);
         builder.AppendLine($"Data directory   : {Redaction.Scrub(SafeDataDirectory())}");
         // Scrubbed for the same reason the line above is: the message is built from the data directory's full path,
@@ -302,6 +306,37 @@ public static class DiagnosticsBundle
         catch (Exception ex) { return $"unavailable ({ex.GetType().Name})"; }
     }
 
+    private static void AppendWindowsDetails(StringBuilder builder)
+    {
+        builder.AppendLine($"Power mode       : {new NitroLite.Windows.Core.Hardware.WindowsPowerModeService().Read()?.ToString() ?? "unknown"}");
+        void ReadFields(string path, params string[] fields)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path, writable: false);
+                if (key == null) return;
+                foreach (var field in fields)
+                {
+                    var value = key.GetValue(field, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    if (value is not (int or string)) continue;
+                    var text = Convert.ToString(value, CultureInfo.InvariantCulture);
+                    if (text is { Length: > 0 and <= 100 } && !text.Any(char.IsControl))
+                        builder.AppendLine($"  {field} = {Redaction.Scrub(text)}");
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+            {
+                builder.AppendLine($"  {fields[0]} group unavailable");
+            }
+        }
+        ReadFields(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID", "DisplayVersion", "CurrentBuildNumber", "UBR");
+        ReadFields(@"HARDWARE\DESCRIPTION\System\BIOS", "BIOSReleaseDate", "SystemBiosMajorVersion",
+            "SystemBiosMinorVersion", "EmbeddedControllerMajorVersion", "EmbeddedControllerMinorVersion", "BaseBoardVersion");
+        ReadFields(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", "TdrDelay", "TdrDdiDelay");
+        ReadFields(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled");
+        ReadFields(@"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled", "PlatformAoAcOverride");
+    }
+
     private static void AppendDisplayDrivers(StringBuilder builder)
     {
         try
@@ -313,7 +348,10 @@ public static class DiagnosticsBundle
             {
                 using var driver = drivers.OpenSubKey(name);
                 if (driver?.GetValue("DriverDesc") is string description)
+                {
                     builder.AppendLine($"Installed display driver: {Redaction.Scrub(description)} ({Redaction.Scrub(driver.GetValue("DriverVersion") as string)})");
+                    builder.AppendLine($"  Provider = {Redaction.Scrub(driver.GetValue("ProviderName") as string)}, date = {Redaction.Scrub(driver.GetValue("DriverDate") as string)}");
+                }
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)

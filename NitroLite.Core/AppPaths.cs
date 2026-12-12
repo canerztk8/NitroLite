@@ -16,6 +16,8 @@ public static class AppPaths
 {
     public const string DataDirOverrideVariable = "NITROLITE_DATA_DIR";
 
+    public static string ReportsDirectory => Path.Combine(DataDirectory, "Reports");
+
     private static readonly object MigrationLock = new();
     private static string? _dataDirectory;
 
