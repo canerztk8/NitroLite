@@ -71,6 +71,10 @@ public class DiagnosticsFileTests
         try
         {
             System.IO.File.WriteAllText(path, "old 1\nold 2\n");
+            var current = string.Join("\n", Enumerable.Range(1, 1500).Select(i => $"new {i}"));
+            var combined = DiagnosticsFile.Compose("Report", DiagnosticsFile.ReadWithRotated(current, path, DiagnosticsFile.DefaultLogLines));
+            Assert.Contains("old 1\nold 2\nnew 1\n", combined);
+            Assert.Contains("new 1500\n", combined);
             Assert.Equal("old 1\nold 2\nnew 1\n", DiagnosticsFile.ReadWithRotated("new 1\n", path, 400));
             Assert.Equal("new 1\n", DiagnosticsFile.ReadWithRotated("new 1\n", path, 1));
             Assert.Equal("old 1\nold 2\n", DiagnosticsFile.ReadWithRotated(null, path, 400));

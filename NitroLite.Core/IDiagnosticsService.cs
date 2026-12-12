@@ -24,4 +24,6 @@ public interface IDiagnosticsService
 
     /// <summary>Writes the bundle and returns its full path. Throws only when the folder itself is unwritable.</summary>
     string CreateBundle();
+
+    string CreateBundle(string? sessionReport) => CreateBundle();
 }

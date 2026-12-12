@@ -19,6 +19,10 @@ namespace NitroLite.Core;
 /// </remarks>
 public interface IPlatformSnapshot
 {
+    string BuildSystemDetails() => "";
+
+    Task<string> CollectReportEvidenceAsync() => Task.FromResult("");
+
     /// <summary>Manufacturer, model, model code and BIOS version, as the probe read them.</summary>
     DeviceIdentity Identity { get; }
 

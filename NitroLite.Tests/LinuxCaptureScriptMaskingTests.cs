@@ -55,6 +55,9 @@ public class LinuxCaptureScriptMaskingTests
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        // Git for Windows can expose bash by absolute path without putting its sibling awk on PATH.
+        if (OperatingSystem.IsWindows())
+            start.Environment["PATH"] = Path.GetDirectoryName(shell) + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         start.ArgumentList.Add("-c");
         start.ArgumentList.Add("awk '" + program + "'");
 

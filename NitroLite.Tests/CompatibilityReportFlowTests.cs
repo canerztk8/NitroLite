@@ -9,15 +9,6 @@ using Xunit;
 
 namespace NitroLite.Tests;
 
-/// <summary>
-/// The compatibility button as the user presses it: a report that fits the link goes into the link alone, and a report
-/// that does not is written beside the log first, so the issue opens with the file's name in front of it.
-/// </summary>
-/// <remarks>
-/// The two issues that came back cut (#19, #21) were not a URL limit anybody can move: the note asking for a paste sat
-/// under a report that looked finished. What the button promises now is a file the user can find and attach, and the
-/// tests below hold it to that — the file has the report, the folder it is in was opened, and the note names it.
-/// </remarks>
 public class CompatibilityReportFlowTests
 {
     private const string SmallReport =
@@ -30,7 +21,9 @@ public class CompatibilityReportFlowTests
         {
             Manufacturer = "Acer",
             Model = "Nitro AN515-53",
-            ModelCode = "AN515-53",
+            // A code no other test uses: HardwareMatrixAndChaosTests presses every command, this button included, and
+            // writes its own reports into the same folder while these tests run.
+            ModelCode = "FLOWTEST",
             ModelFamily = "Acer Nitro 5",
             BoardProduct = "Freed_CFS",
             BiosVersion = "1.28",
@@ -58,59 +51,36 @@ public class CompatibilityReportFlowTests
         "| Fan | CPU 7000 RPM |\n| --- | --- |\n| Mode | balanced |\n| Sensors | cpu=1 gpu=10 |\n", 300));
 
     private static string[] SavedReports() =>
-        Directory.GetFiles(AppPaths.DataDirectory, "hardware-report-*.md");
+        Directory.GetFiles(AppPaths.ReportsDirectory, "system-report-FLOWTEST-*.md");
 
-    [Fact]
-    public void AReportThatFits_IsLinkedWithNoFileAndNoFolder()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Report_OpensRequiredFormAndSavesFullDiagnostics(bool large)
     {
-        var (vm, urls) = Create(SmallReport);
-        using (vm)
-        {
-            var before = SavedReports();
-            vm.ReportCompatibilityCommand.Execute(null);
-
-            Assert.Single(urls.OpenedUrls);
-            var url = urls.OpenedUrls[0];
-            Assert.True(CompatibilityReportUrl.IsCompatibilityUrl(url));
-            Assert.Contains(Uri.EscapeDataString(SmallReport.Trim()), url, StringComparison.Ordinal);
-
-            // Nothing was saved: a report the link carries whole needs no second copy on disk.
-            Assert.Equal(before, SavedReports());
-            Assert.Equal(vm.Labels.CompatibilityReportOpened, vm.Status);
-        }
-    }
-
-    [Fact]
-    public void AReportThatDoesNotFit_IsSavedAndTheFolderOpensBeforeTheIssue()
-    {
-        var report = LongReport();
+        var report = large ? LongReport() : SmallReport;
         var (vm, urls) = Create(report);
         using (vm)
         {
             try
             {
-                vm.ReportCompatibilityCommand.Execute(null);
+                await vm.ReportCompatibilityCommand.ExecuteAsync(null);
 
-                // Two windows, in this order: the folder holding the file, then the issue that names it.
+                // Two windows, in this order: the folder holding the file, then the GitHub form.
                 Assert.Equal(2, urls.OpenedUrls.Count);
-                Assert.Equal(AppPaths.DataDirectory, urls.OpenedUrls[0]);
+                Assert.Equal(Path.Combine(AppPaths.DataDirectory, "Reports"), urls.OpenedUrls[0]);
 
                 var url = urls.OpenedUrls[1];
                 Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
-                var body = Uri.UnescapeDataString(url[(url.IndexOf("&body=", StringComparison.Ordinal) + "&body=".Length)..]);
-
-                // The note leads, so it is read before Submit rather than after it.
-                Assert.StartsWith("> **Before you submit:**", body);
-                Assert.DoesNotContain("clipboard", body[..body.IndexOf('\n', StringComparison.Ordinal)]);
-
+                Assert.True(CompatibilityReportUrl.IsCompatibilityUrl(url));
+                Assert.Contains("&template=compatibility.yml", url, StringComparison.Ordinal);
+                Assert.DoesNotContain("&body=", url, StringComparison.Ordinal);
                 var name = Path.GetFileName(Assert.Single(SavedReports()));
-                Assert.Contains(name, body[..(body.IndexOf('\n', StringComparison.Ordinal) + 1)], StringComparison.Ordinal);
-
-                // And the file holds the whole report, not the part the link could carry.
-                var saved = File.ReadAllText(Path.Combine(AppPaths.DataDirectory, name));
+                Assert.False(File.Exists(Path.Combine(AppPaths.DataDirectory, name)));
+                var saved = File.ReadAllText(Path.Combine(urls.OpenedUrls[0], name));
                 Assert.StartsWith(CompatibilityReportUrl.SanitizeReport(vm.HardwareReportText).TrimEnd(), saved, StringComparison.Ordinal);
                 Assert.Contains("## Application log", saved, StringComparison.Ordinal);
-                Assert.True(saved.Length > body.Length);
+                Assert.True(saved.Length >= report.TrimEnd().Length);
 
                 Assert.Equal(vm.Labels.CompatibilityReportOpened, vm.Status);
 
@@ -125,7 +95,31 @@ public class CompatibilityReportFlowTests
     }
 
     [Fact]
-    public void TheSavedFileEndsWithTheScrubbedTailOfTheLog()
+    public async Task RepeatedReportsKeepThePreviousObservations()
+    {
+        var (vm, _) = Create(SmallReport);
+        using (vm)
+        {
+            try
+            {
+                vm.ReportLogReader = () => "before the change";
+                await vm.ReportCompatibilityCommand.ExecuteAsync(null);
+                var previous = Assert.Single(SavedReports());
+                vm.ReportLogReader = () => "after the change";
+                await vm.ReportCompatibilityCommand.ExecuteAsync(null);
+                Assert.False(vm.PreparingReport);
+                Assert.Contains("before the change", File.ReadAllText(previous));
+                Assert.Contains("after the change", File.ReadAllText(Assert.Single(SavedReports(), p => p != previous)));
+            }
+            finally
+            {
+                foreach (var file in SavedReports()) File.Delete(file);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TheSavedFileIncludesTheEntireScrubbedLogOnce()
     {
         var (vm, _) = Create(LongReport());
         using (vm)
@@ -137,11 +131,12 @@ public class CompatibilityReportFlowTests
                           + $"\nopened C:\\Users\\{user}\\AppData\\x on {Environment.MachineName}";
                 vm.ReportLogReader = () => log;
 
-                vm.ReportCompatibilityCommand.Execute(null);
+                await vm.ReportCompatibilityCommand.ExecuteAsync(null);
 
                 var saved = File.ReadAllText(Assert.Single(SavedReports()));
                 Assert.Contains("line 600", saved, StringComparison.Ordinal);
-                Assert.DoesNotContain("line 100\n", saved, StringComparison.Ordinal);
+                Assert.Contains("line 1\n", saved, StringComparison.Ordinal);
+                Assert.Equal(2, saved.Split("## Application log").Length);
                 Assert.DoesNotContain($"Users\\{user}", saved, StringComparison.OrdinalIgnoreCase);
                 if (Environment.MachineName.Length >= 3)
                     Assert.DoesNotContain(Environment.MachineName, saved, StringComparison.OrdinalIgnoreCase);
@@ -156,7 +151,7 @@ public class CompatibilityReportFlowTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AMissingOrUnreadableLogStillLeavesTheFile(bool throws)
+    public async Task AMissingOrUnreadableLogStillLeavesTheFile(bool throws)
     {
         var (vm, urls) = Create(LongReport());
         using (vm)
@@ -165,7 +160,7 @@ public class CompatibilityReportFlowTests
             {
                 vm.ReportLogReader = throws ? () => throw new IOException("locked") : () => null;
 
-                vm.ReportCompatibilityCommand.Execute(null);
+                await vm.ReportCompatibilityCommand.ExecuteAsync(null);
 
                 Assert.Equal(2, urls.OpenedUrls.Count);
                 var saved = File.ReadAllText(Assert.Single(SavedReports()));

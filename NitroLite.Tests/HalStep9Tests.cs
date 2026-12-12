@@ -666,7 +666,7 @@ public class HalStep9Tests
         // The closing guarantee names the categories it excludes, so it is removed before the scan — otherwise the
         // sentence that promises privacy would be the thing that fails the privacy test.
         var body = markdown.Replace(
-            "_No serial number, machine UUID, user name, file path or log content is included._", "");
+            "_No serial number, machine UUID, user name, file path or log content is included in this hardware section._", "");
 
         // The words themselves must not appear, in any casing: a field named "SerialNumber" would be as much of a
         // leak as the value.

@@ -1,0 +1,30 @@
+name: Laptop compatibility
+description: Report a hardware problem or share a working laptop configuration.
+title: "[Compatibility] "
+body:
+  - type: input
+    id: symptom
+    attributes:
+      label: What happened on your laptop?
+      description: Describe the problem in one sentence. If everything works, say which features you tested.
+      placeholder: CPU temperature stays blank even when the fans are spinning.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: What did you try and what did you expect?
+      placeholder: I selected Max in Fan Control. I expected both fans to speed up, but neither changed.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: System report
+      description: |
+        The report includes hardware readings, diagnostic settings and retained logs. Review it before sharing publicly.
+        Drag the newest system-report-*.md from the folder NitroLite opened into this box and wait for the upload to finish.
+        If no file was saved, paste the copied report here. For long reports, save the clipboard as a .txt file and attach it.
+      placeholder: Drop the report file here.
+    validations:
+      required: true

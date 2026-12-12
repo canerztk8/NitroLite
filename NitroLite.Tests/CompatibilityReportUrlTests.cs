@@ -124,7 +124,7 @@ public class CompatibilityReportUrlTests
     public void ASavedReportIsNamedInTheNoteInsteadOfTheClipboard()
     {
         var huge = string.Concat(Enumerable.Repeat(SmallReport, 200));
-        const string name = "hardware-report-AN515-53-20261211-1358.md";
+        const string name = "system-report-AN515-53-20261211-1358.md";
         var url = CompatibilityReportUrl.Build("AN16-61", "EV9_SKF", huge, name);
 
         Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");
@@ -139,11 +139,11 @@ public class CompatibilityReportUrlTests
     }
 
     [Theory]
-    [InlineData("AN515-53", "hardware-report-AN515-53-20261211-1358.md")]
-    [InlineData("Nitro AN515-53", "hardware-report-NitroAN515-53-20261211-1358.md")]
+    [InlineData("AN515-53", "system-report-AN515-53-20261211-1358.md")]
+    [InlineData("Nitro AN515-53", "system-report-NitroAN515-53-20261211-1358.md")]
     // A pasted or padded model field cannot smuggle a path separator or a doubled dash into a file name.
-    [InlineData("  an515--53  ", "hardware-report-an515-53-20261211-1358.md")]
-    [InlineData("AN515-53/../x", "hardware-report-AN515-53x-20261211-1358.md")]
+    [InlineData("  an515--53  ", "system-report-an515-53-20261211-1358.md")]
+    [InlineData("AN515-53/../x", "system-report-AN515-53x-20261211-1358.md")]
     public void TheSavedReportIsNamedAfterTheModelAndTheMoment(string model, string expected)
     {
         var name = CompatibilityReportUrl.ReportFileName(model, new DateTimeOffset(2026, 12, 11, 13, 58, 0, TimeSpan.Zero));
@@ -154,9 +154,9 @@ public class CompatibilityReportUrlTests
     [Fact]
     public void ASavedReportWithNoModelStillGetsAFileName()
     {
-        Assert.Equal("hardware-report-machine-20261211-1358.md",
+        Assert.Equal("system-report-machine-20261211-1358.md",
             CompatibilityReportUrl.ReportFileName(null, new DateTimeOffset(2026, 12, 11, 13, 58, 0, TimeSpan.Zero)));
-        Assert.Equal("hardware-report-machine-20261211-1358.md",
+        Assert.Equal("system-report-machine-20261211-1358.md",
             CompatibilityReportUrl.ReportFileName("///", new DateTimeOffset(2026, 12, 11, 13, 58, 0, TimeSpan.Zero)));
     }
 
@@ -443,7 +443,7 @@ public class CompatibilityReportUrlTests
     public void ACutBodyIsNoteThenSummaryThenReport()
     {
         var huge = RealisticReport + string.Concat(Enumerable.Repeat(SmallReport, 200));
-        var url = CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", huge, "hardware-report-x.md");
+        var url = CompatibilityReportUrl.Build("AN515-53", "Freed_CFS", huge, "system-report-x.md");
         var body = DecodeBody(url);
 
         Assert.True(url.Length <= CompatibilityReportUrl.MaximumUrlLength, $"length {url.Length}");

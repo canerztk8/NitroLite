@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
@@ -1134,6 +1134,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// and the dead-sensor hand-back still run on the live reading, not on either flag.
     /// </remarks>
     private readonly RuntimeSensorVerification _sensorTrust = new();
+    private readonly SensorHistory _sensorHistory = new();
 
     /// <summary>True once the promotion has been logged, so the log carries it once per session rather than per tick.</summary>
     private bool _sensorTrustLogged;
@@ -1493,8 +1494,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ApplyRgbProfileCommand = new AsyncCommand(ApplyRgbProfileAsync);
         SaveRgbProfileCommand = new RelayCommand(SaveRgbProfile);
         DeleteRgbProfileCommand = new RelayCommand(DeleteRgbProfile, () => CanDeleteRgbProfile);
-        CopyHardwareReportCommand = new RelayCommand(CopyHardwareReport);
-        ReportCompatibilityCommand = new RelayCommand(ReportCompatibility);
+        CopyHardwareReportCommand = new AsyncCommand(CopyHardwareReportAsync, () => !PreparingReport);
+        ReportCompatibilityCommand = new AsyncCommand(ReportCompatibilityAsync, () => !PreparingReport);
         ScanGamesCommand = new AsyncCommand(ScanGamesAsync);
         AddGameFromFileCommand = new AsyncCommand(AddGameFromFileAsync);
         DeleteSelectedGameCommand = new AsyncCommand(DeleteSelectedGameAsync);
@@ -7363,9 +7364,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// and the probe state can change after a rescan.
     /// </summary>
     public string HardwareReportText =>
-        _platform?.BuildHardwareReport(new HardwareReportContext { SensorTrust = _sensorTrust, BackendCapabilities = _capabilities }) ?? "";
+        _platform == null ? "" : _sensorHistory.AppendTo(_platform.BuildHardwareReport(
+            new HardwareReportContext { SensorTrust = _sensorTrust, BackendCapabilities = _capabilities }));
 
     public bool HardwareReportAvailable => _platform != null;
+    public bool SystemReportAvailable => HardwareReportAvailable || _diagnostics?.IsSupported == true;
 
     // ---------------------------------------------------------------- settings page
 
@@ -7848,10 +7851,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public AsyncCommand ApplyRgbProfileCommand { get; }
     public RelayCommand SaveRgbProfileCommand { get; }
     public RelayCommand DeleteRgbProfileCommand { get; }
-    public RelayCommand CopyHardwareReportCommand { get; }
+    public AsyncCommand CopyHardwareReportCommand { get; }
 
     /// <summary>Copies the report and opens a prefilled compatibility issue in the browser.</summary>
-    public RelayCommand ReportCompatibilityCommand { get; }
+    public AsyncCommand ReportCompatibilityCommand { get; }
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -8191,13 +8194,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // The polling entry point, not the plain read: a poll must never start the elevated WMI helper, because
             // that is a UAC prompt raised by a one-second timer. The backend that needs elevation is started by the
             // settings page or by a write that needs it, and the poll uses it only once it is already up.
-            var data = await _hardware.GetTelemetryAsync().ConfigureAwait(true);
+            var readStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            MonitorData? data;
+            try { data = await _hardware.GetTelemetryAsync().ConfigureAwait(true); }
+            catch
+            {
+                _sensorHistory.RecordRead(System.Diagnostics.Stopwatch.GetElapsedTime(readStart).TotalMilliseconds, true);
+                throw;
+            }
+            _sensorHistory.RecordRead(System.Diagnostics.Stopwatch.GetElapsedTime(readStart).TotalMilliseconds, false);
 
             // A backend that did not answer is not a machine with nothing to show. The platform monitor can still
             // report load, clocks and memory, which is what keeps the page useful on a machine whose Acer service is
             // missing; the temperatures stay at zero, and zero is what the page reads as "no reading".
+            bool backendMissing = data == null;
             data ??= _monitor?.CreateFallback();
-            if (data == null) return;
+            if (data == null)
+            {
+                _sensorHistory.Record(null, DateTime.UtcNow, true, false, _sensorTrust.RuntimeVerified, SensorTrustRefusal.NoSample);
+                return;
+            }
 
             // The backend answers sensors; the model strings, load, package watts, VRAM and RAM come from the platform
             // monitor. Enriching here rather than in the backend keeps the Acer transport free of OS-specific reads.
@@ -8234,7 +8250,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // report prints, and a machine that answers nothing has to be visible as one. A promotion is logged once,
             // because it changes what the fans are allowed to do and the log is where that has to be reviewable.
             // A thermal-zone sample never counts towards the promotion: it is a plausible number about the wrong part.
-            _sensorTrust.Observe(data, DateTime.UtcNow, data.IsTemperatureMeasured && !fromFallback);
+            var sampleUtc = DateTime.UtcNow;
+            _sensorTrust.Observe(data, sampleUtc, data.IsTemperatureMeasured && !fromFallback);
+            _sensorHistory.Record(data, sampleUtc, backendMissing, fromFallback, _sensorTrust.RuntimeVerified, _sensorTrust.LastRefusal);
             if (_sensorTrust.RuntimeVerified && !_sensorTrustLogged)
             {
                 _sensorTrustLogged = true;
@@ -10376,9 +10394,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RgbProfileStatus = deleted ? $"{Labels.Deleted}: {preset.DisplayName}" : Labels.DeleteFailed;
     }
 
-    private void CopyHardwareReport()
+    private async Task CopyHardwareReportAsync()
     {
-        var report = HardwareReportText;
+        var report = await CombinedReportAsync().ConfigureAwait(true);
         if (string.IsNullOrEmpty(report))
         {
             Status = Labels.NoBackend;
@@ -10389,26 +10407,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Status = Labels.ReportCopied;
     }
 
-    /// <summary>
-    /// The one-click compatibility report: the sanitised report goes on the clipboard, and the browser opens a new
-    /// issue with the title and the report already in it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Two steps, in this order. The clipboard first, because a body that does not fit the link is cut and the note the
-    /// issue opens with tells the user where the rest is — a paste that raced the copy would paste the previous
-    /// clipboard and nothing would say so.
-    /// </para>
-    /// <para>
-    /// The title and the body come from public SMBIOS strings and the report itself. Nothing is added here, so this
-    /// button cannot be the place a machine's serial number leaves the machine.
-    /// </para>
-    /// </remarks>
-    private void ReportCompatibility()
+    /// <summary>Prepare diagnostics locally and open the required GitHub issue fields.</summary>
+    private async Task ReportCompatibilityAsync()
     {
-        // Scrubbed the same way the issue body is (CompatibilityReportUrl.Build), so the saved file and the clipboard
-        // (the fallback when the file cannot be saved) carry nothing the URL left out.
-        var report = CompatibilityReportUrl.SanitizeReport(HardwareReportText);
+        var report = await CombinedReportAsync().ConfigureAwait(true);
         if (string.IsNullOrEmpty(report))
         {
             Status = Labels.NoBackend;
@@ -10421,12 +10423,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var model = string.IsNullOrWhiteSpace(identity?.ModelCode) ? identity?.Model : identity?.ModelCode;
             var board = identity?.BoardProduct;
 
-            // A report that does not fit the link is saved beside the log before the link is built, so the note at the
-            // top of the issue can name the file and the folder is already open when the browser comes up.
-            var fileName = CompatibilityReportUrl.FitsInLink(model, board, report) ? null : SaveReportFile(report, model);
-            if (fileName != null) OpenUrl(AppPaths.DataDirectory);
+            var fileName = SaveReportFile(report, model);
+            if (fileName != null) OpenUrl(AppPaths.ReportsDirectory);
 
-            var url = CompatibilityReportUrl.Build(model, board, report, fileName);
+            var title = CompatibilityReportUrl.BuildTitle(model, board);
+            var url = $"{CompatibilityReportUrl.NewIssueUrl}?title={Uri.EscapeDataString(title)}&template=compatibility.yml";
 
             ClipboardService.SetText(report);
             OpenUrl(url);
@@ -10445,33 +10446,79 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Where the saved report file gets the application log from; a test replaces it.</summary>
     internal Func<string?> ReportLogReader { get; set; } = () => DiagnosticsFile.ReadApplicationLog();
 
-    /// <summary>
-    /// Writes the report and the end of the application log into the data folder and returns its file name, or null when it could not be written. Called
-    /// only for a report the link cannot carry: the clipboard loses it as soon as the user copies anything else, and a
-    /// cut issue cannot be completed once it is submitted.
-    /// </summary>
+    private bool _preparingReport;
+    public bool PreparingReport
+    {
+        get => _preparingReport;
+        private set
+        {
+            if (!Set(ref _preparingReport, value)) return;
+            CopyHardwareReportCommand.RaiseCanExecuteChanged();
+            ReportCompatibilityCommand.RaiseCanExecuteChanged();
+            ExportHardwareReportCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    private async Task<string> CombinedReportAsync()
+    {
+        PreparingReport = true;
+        try { return await CollectReportAsync().ConfigureAwait(true); }
+        finally { PreparingReport = false; }
+    }
+
+    private async Task<string> CollectReportAsync()
+    {
+        string evidence = "";
+        if (_platform != null)
+        {
+            try { evidence = await _platform.CollectReportEvidenceAsync().ConfigureAwait(true); }
+            catch (Exception ex) { evidence = $"Additional evidence unavailable 0x{ex.HResult:X8}"; }
+        }
+        if (_disposed) return "";
+        string report;
+        try { report = HardwareReportText; }
+        catch (Exception ex) { report = _sensorHistory.AppendTo($"Hardware report unavailable 0x{ex.HResult:X8}"); }
+        if (string.IsNullOrWhiteSpace(report))
+        {
+            if (_platform == null && _diagnostics == null) return "";
+            report = "Hardware probe unavailable.";
+        }
+        string details;
+        try { details = _platform?.BuildSystemDetails() ?? ""; }
+        catch (Exception ex) { details = "System details unavailable (" + ex.GetType().Name + ")"; }
+        try { details += "\n" + SessionDetails(); }
+        catch (Exception ex) { details += "\nDesktop session unavailable (" + ex.GetType().Name + ")"; }
+        report += DiagnosticsFile.SystemDetails(details + "\n" + evidence, _settings);
+        string? logText = null;
+        try { logText = ReportLogReader(); }
+        catch (Exception) { /* Keep the hardware report usable when the log is unavailable. */ }
+        return DiagnosticsFile.Compose(report, logText);
+    }
+
     private string? SaveReportFile(string report, string? model)
     {
         try
         {
             var name = CompatibilityReportUrl.ReportFileName(model, DateTimeOffset.Now);
-            var directory = AppPaths.DataDirectory;
+            var directory = AppPaths.ReportsDirectory;
             Directory.CreateDirectory(directory);
 
-            // The log is the part of the story a report cannot tell; a log that cannot be read leaves the file with the
-            // report alone rather than with nothing.
-            string? logText = null;
-            try { logText = ReportLogReader(); }
-            catch (Exception) { /* The file is still worth writing without the log. */ }
-
-            File.WriteAllText(Path.Combine(directory, name), DiagnosticsFile.Compose(report, logText),
-                new System.Text.UTF8Encoding(false));
+            var path = Path.Combine(directory, name);
+            var stem = Path.GetFileNameWithoutExtension(name);
+            for (int i = 2; File.Exists(path); i++)
+            {
+                name = FormattableString.Invariant($"{stem}-{i:D2}.md");
+                path = Path.Combine(directory, name);
+            }
+            using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)))
+                writer.Write(report);
             AppLog.Info("The hardware report was saved for attaching", name);
             return name;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The link still carries its first part and the clipboard has the rest, so the report is sent either way.
+            // The clipboard will still receive the full hardware report.
             AppLog.Warn("The hardware report could not be saved", ex.Message);
             return null;
         }
@@ -10860,8 +10907,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// sensor stopped, and the first step after wake-up must not hand the fans back for that.
     /// </para>
     /// </remarks>
-    public async Task OnSystemResumedAsync()
+    public Task OnSystemResumedAsync() => OnSystemResumedAsync(DateTime.UtcNow);
+
+    internal void OnSystemSuspending(DateTime utc) => _sensorHistory.Suspend(utc);
+
+    internal async Task OnSystemResumedAsync(DateTime utc)
     {
+        _sensorHistory.Resume(utc);
         if (_disposed || !_hardwareReady) return;
 
         AppLog.Info("The machine resumed from sleep", "the fan speed, the lighting and the mode are applied or read again");
@@ -11866,7 +11918,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// Writes the settings file.
     /// </summary>
     /// <returns>
-    /// False when the file could not be written. Most callers ignore it — a preference that failed to save is
+    /// False when the file could not be written.Most callers ignore it — a preference that failed to save is
     /// reported by the log and retried on the next change — but a caller recording something it cannot afford to
     /// lose, such as the game-session recovery record, has to be able to say so instead of assuming the write landed.
     /// </returns>

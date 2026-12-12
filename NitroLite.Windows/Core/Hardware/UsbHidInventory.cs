@@ -28,7 +28,7 @@ namespace NitroLite.Windows.Core.Hardware;
 public static class UsbHidInventory
 {
     /// <summary>Most rows the report shows. A laptop exposes dozens of HID collections and the report is pasted into an issue.</summary>
-    public const int MaximumRows = 12;
+    public const int MaximumRows = 96;
 
     private static IReadOnlyList<UsbHidDevice>? _cached;
 
@@ -38,7 +38,11 @@ public static class UsbHidInventory
     /// </summary>
     public static IReadOnlyList<UsbHidDevice> Read()
     {
-        if (_cached != null) return _cached;
+        return _cached ?? Refresh();
+    }
+
+    internal static IReadOnlyList<UsbHidDevice> Refresh()
+    {
 
         IReadOnlyList<UsbHidDevice> devices;
         try
@@ -62,7 +66,7 @@ public static class UsbHidInventory
         if (deviceInfoSet == IntPtr.Zero || deviceInfoSet == new IntPtr(-1)) return Array.Empty<UsbHidDevice>();
 
         var found = new List<UsbHidDevice>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<UsbHidDevice>();
 
         try
         {
@@ -80,7 +84,7 @@ public static class UsbHidInventory
 
                 // A device exposes one collection per usage; a keyboard alone can answer three times. The report
                 // lists distinct capabilities, not repeats of the same one.
-                if (!seen.Add($"{device.VendorId:X4}:{device.ProductId:X4}:{device.UsagePage:X4}:{device.Usage:X4}"))
+                if (!seen.Add(device))
                     continue;
 
                 found.Add(device);
@@ -145,8 +149,11 @@ public static class UsbHidInventory
 
         int vendorId;
         int productId;
-        if (HidD_GetAttributes(handle, out var attributes))
+        var attributes = new HIDD_ATTRIBUTES { Size = (uint)Marshal.SizeOf<HIDD_ATTRIBUTES>() };
+        ushort? revision = null;
+        if (HidD_GetAttributes(handle, ref attributes))
         {
+            revision = attributes.VersionNumber;
             vendorId = attributes.VendorID;
             productId = attributes.ProductID;
         }
@@ -161,6 +168,7 @@ public static class UsbHidInventory
 
         int usagePage = 0;
         int usage = 0;
+        HidReportCaps? descriptor = null;
         if (HidD_GetPreparsedData(handle, out IntPtr preparsed) && preparsed != IntPtr.Zero)
         {
             try
@@ -169,6 +177,10 @@ public static class UsbHidInventory
                 {
                     usagePage = caps.UsagePage;
                     usage = caps.Usage;
+                    descriptor = new(caps.InputReportByteLength, caps.OutputReportByteLength, caps.FeatureReportByteLength,
+                        caps.NumberLinkCollectionNodes, caps.NumberInputButtonCaps, caps.NumberOutputButtonCaps, caps.NumberFeatureButtonCaps,
+                        caps.NumberInputValueCaps, caps.NumberOutputValueCaps, caps.NumberFeatureValueCaps,
+                        caps.NumberInputDataIndices, caps.NumberOutputDataIndices, caps.NumberFeatureDataIndices);
                 }
             }
             finally
@@ -182,7 +194,9 @@ public static class UsbHidInventory
             VendorId = vendorId,
             ProductId = productId,
             UsagePage = usagePage,
-            Usage = usage
+            Usage = usage,
+            Revision = revision,
+            Caps = descriptor
         };
 
         // Keyboard collections and the vendor-defined pages a lighting controller uses. A touchpad, a sensor hub and
@@ -261,7 +275,7 @@ public static class UsbHidInventory
 
     [DllImport("hid.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool HidD_GetAttributes(SafeFileHandle hidDeviceObject, out HIDD_ATTRIBUTES attributes);
+    private static extern bool HidD_GetAttributes(SafeFileHandle hidDeviceObject, ref HIDD_ATTRIBUTES attributes);
 
     [DllImport("hid.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.U1)]

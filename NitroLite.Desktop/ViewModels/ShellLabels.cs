@@ -346,8 +346,8 @@ public sealed class ShellLabels
 
     // ---------------------------------------------------------------- hardware report
     public string HardwareReport => Loc.T("Donanım raporu");
-    public string HardwareReportHint => Loc.T("Seri numarası, UUID, kullanıcı adı ve kişisel dosya yolu içermez.");
-    public string CopyReport => Loc.T("Raporu kopyala");
+    public string HardwareReportHint => Loc.T("Rapor, ayarları ve saklanan günlükleri içerir. Paylaşmadan önce kişisel bilgiler için dosyayı kontrol edin.");
+    public string CopyReport => Loc.T("Sistem raporunu kopyala");
     public string ReportCopied => Loc.T("Donanım raporu panoya kopyalandı.");
     public string ReportCompatibility => Loc.T("Raporu GitHub'da paylaş");
     public string CompatibilityReportOpened => Loc.T("Donanım raporu panoya kopyalandı; GitHub'da yeni sorun açıldı.");
@@ -911,6 +911,10 @@ public sealed class ShellLabels
     public string UpdatesAndDiagnostics => Loc.T("Güncelleme, Teşhis ve Yedekleme");
 
     /// <summary>The heading over the report and bundle buttons, which used to be a third unlabelled row.</summary>
+    public string DiagnosticTools => Loc.T("Tanı araçları");
+    public string PreparingReport => Loc.T("Sistem raporu hazırlanıyor…");
+    public string AppIssue => Loc.T("Uygulama hatası");
+    public string HardwareIssue => Loc.T("Donanım sorunu (rapor hazırlar)");
     public string DiagnosticsGroup => Loc.T("Teşhis ve rapor");
     public string AutoUpdateCheck => Loc.T("Güncellemeleri otomatik denetle");
     public string Version => Loc.T("Sürüm");
@@ -935,11 +939,11 @@ public sealed class ShellLabels
     public string BugReportFailed(string error) => Loc.T($"Hata bildirimi açılamadı: {error}");
     public string ReportBug => Loc.T("Hata bildir");
     public string OpenLogs => Loc.T("Günlük klasörünü aç");
-    public string ExportReport => Loc.T("Raporu dışa aktar");
+    public string ExportReport => Loc.T("Sistem raporunu kaydet (.md)");
     public string ReportNotReady => Loc.T("Donanım raporu henüz hazır değil.");
     public string ReportExported(string name) => Loc.T($"Rapor kaydedildi: {name}");
     public string ReportExportFailed(string error) => Loc.T($"Rapor kaydedilemedi: {error}");
-    public string CreateBundle => Loc.T("Paketi oluştur");
+    public string CreateBundle => Loc.T("Tanı paketi oluştur (.zip)");
     public string LastBundle(string name) => Loc.T($"Son paket: {name}");
     public string BundleCreated(string name) => Loc.T($"Teşhis paketi oluşturuldu: {name}");
     public string BundleFailed(string error) => Loc.T($"Teşhis paketi oluşturulamadı: {error}");

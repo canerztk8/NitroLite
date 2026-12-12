@@ -4,20 +4,28 @@ using NitroLite.Core.Hardware.Snapshot;
 
 namespace NitroLite.Core.Hardware;
 
-/// <summary>
-/// The file a hardware report too long for the issue link is saved as: the whole report, then the tail of the
-/// application log.
-/// </summary>
-/// <remarks>
-/// The link carries a short summary and the start of the report; this file is what a maintainer opens when that is not
-/// enough. The log is the part a report cannot say — what the app tried and what the firmware answered — and it is put
-/// in the same file so the user attaches one thing, not two. Everything that enters the file goes through
-/// <see cref="Redaction.Scrub"/> here, whatever the caller already did, because the file is attached to a public issue.
-/// </remarks>
+/// <summary>Combines the hardware report with the retained NitroLite logs for a single attachment.</summary>
 public static class DiagnosticsFile
 {
-    /// <summary>Default number of log lines kept: enough for a session's start-up and the last few actions.</summary>
-    public const int DefaultLogLines = 400;
+    public const int DefaultLogLines = int.MaxValue;
+
+    public static string SystemDetails(string details, AppSettings settings)
+    {
+        var sb = new StringBuilder("\n\n## System details\n\n~~~text\n");
+        sb.AppendLine(SnapshotRedaction.Scrub(details).Replace("~~~", "---", StringComparison.Ordinal));
+        sb.AppendLine("~~~").AppendLine().AppendLine("## Active settings").AppendLine().AppendLine("~~~text");
+        // Public attachment. Keep paths, game names and user-defined profiles out of the report.
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Direct WMI = {settings.UseDirectWmiBackend}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Fan curve = {settings.FanCurveEnabled}, hysteresis = {settings.FanCurveHysteresisC} C, dwell = {settings.FanCurveMinDwellSeconds} s");
+        if (settings.FanCurvePoints is { } points)
+            sb.AppendLine("Curve (C/%) = " + string.Join(", ", points.OfType<FanCurvePoint>().Select(p => $"{p.TemperatureC}/{p.Percent}")));
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Manual fans (%) = CPU {settings.CustomFanCpuPercent}, GPU {settings.CustomFanGpuPercent}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Fan stall protection = {settings.FanStallProtectionEnabled}, failure protection = {settings.FanFailureProtection}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Battery watchdog = {settings.BatteryWatchdogEnabled}, auto refresh rate = {settings.AutoRefreshRateSwitching}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Auto game mode = {settings.AutoGameModeEnabled}, school mode = {settings.SchoolModeEnabled}, OSD = {settings.OsdEnabled}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Restore mode = {settings.RestoreModeAtStartup}, reactive lighting = {settings.ReactiveLightingEnabled}, backlight off = {settings.IsBacklightOff}");
+        return sb.AppendLine("~~~").ToString();
+    }
 
     /// <summary>The full report followed by the last <paramref name="maxLogLines"/> scrubbed lines of the log.</summary>
     public static string Compose(string report, string? logText, int maxLogLines = DefaultLogLines)
@@ -33,7 +41,10 @@ public static class DiagnosticsFile
             return sb.ToString();
         }
 
-        sb.Append(string.Create(CultureInfo.InvariantCulture, $"## Application log (last {lines.Count} lines)\n\n"));
+        if (maxLogLines == DefaultLogLines) AppendLogIndex(sb, lines);
+        sb.Append(maxLogLines == DefaultLogLines
+            ? string.Create(CultureInfo.InvariantCulture, $"## Application log (NitroLite, {lines.Count} lines)\n\n")
+            : string.Create(CultureInfo.InvariantCulture, $"## Application log (last {lines.Count} lines)\n\n"));
         sb.Append("```\n");
         foreach (var line in lines)
         {
@@ -43,6 +54,39 @@ public static class DiagnosticsFile
 
         sb.Append("```\n");
         return sb.ToString();
+    }
+
+    private static void AppendLogIndex(StringBuilder sb, List<string> lines)
+    {
+        int info = 0, warnings = 0, errors = 0;
+        var recent = new Queue<int>();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string line = lines[i];
+            if (line.Length < 28 || line[0] != '[' || line[20] != ']' ||
+                !DateTime.TryParseExact(line.AsSpan(1, 19), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out _)) continue;
+            if (line.AsSpan(22).StartsWith("INFO ", StringComparison.Ordinal)) { info++; continue; }
+            if (line.AsSpan(22).StartsWith("WARN ", StringComparison.Ordinal)) warnings++;
+            else if (line.AsSpan(22).StartsWith("ERROR ", StringComparison.Ordinal)) errors++;
+            else continue;
+            if (recent.Count == 30) recent.Dequeue();
+            recent.Enqueue(i);
+        }
+        if (info + warnings + errors == 0) return;
+        sb.AppendLine("## Log summary").AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Retained records (local time) — INFO {info}, WARN {warnings}, ERROR {errors}.");
+        if (recent.Count > 0)
+        {
+            sb.AppendLine("Latest warning and error headers with line numbers in the log below.").AppendLine("~~~text");
+            foreach (int i in recent)
+            {
+                var header = lines[i][..Math.Min(220, lines[i].Length)].Replace("~~~", "---", StringComparison.Ordinal);
+                sb.AppendLine(CultureInfo.InvariantCulture, $"{i + 1}  {header}");
+            }
+            sb.AppendLine("~~~");
+        }
+        sb.AppendLine();
     }
 
     /// <summary>
@@ -67,7 +111,7 @@ public static class DiagnosticsFile
     {
         try
         {
-            if (LastLines(current ?? "", int.MaxValue).Count >= maxLines || !File.Exists(rotatedPath)) return current;
+            if (!File.Exists(rotatedPath) || (maxLines != DefaultLogLines && LastLines(current ?? "", int.MaxValue).Count >= maxLines)) return current;
 
             using var stream = new FileStream(rotatedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream, Encoding.UTF8);

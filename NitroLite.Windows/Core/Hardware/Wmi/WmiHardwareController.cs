@@ -51,6 +51,7 @@ public sealed class WmiHardwareController : IHardwareController
     private readonly SemaphoreSlim _connectGate = new(1, 1);
 
     private WmiWorkerClient? _client;
+    internal CommandHistory WorkerHistory { get; } = new();
     private bool _disposed;
 
     /// <summary>
@@ -175,7 +176,7 @@ public sealed class WmiHardwareController : IHardwareController
             {
                 try
                 {
-                    await _client.SendAsync(WmiWorkerCommand.SetFanHandBack, new JsonObject { ["handBack"] = false })
+                    await ObserveWorkerAsync(_client, WmiWorkerCommand.SetFanHandBack, new JsonObject { ["handBack"] = false })
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException
@@ -196,7 +197,7 @@ public sealed class WmiHardwareController : IHardwareController
                 {
                     try
                     {
-                        await _client.SendAsync(command.Command, command.Args.DeepClone().AsObject()).ConfigureAwait(false);
+                        await ObserveWorkerAsync(_client, command.Command, command.Args.DeepClone().AsObject()).ConfigureAwait(false);
                         AppLog.Info("The last fan setting was sent again to the new helper", command.Command.ToString());
                     }
                     catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException
@@ -465,8 +466,13 @@ public sealed class WmiHardwareController : IHardwareController
         // full speed at 95 °C, and the 95 °C floor would never fire because the curve never sees 95 °C.
         bool temperaturesConfirmed = tachometerConfirmed ?? layout.Verified;
 
+        SensorResponse Raw(string key) => sensors?[key] is JsonObject node
+            ? new(ReadInt(node, "status"), ReadInt(node, "value")) : default;
+
         return new MonitorData
         {
+            RawWmiSensors = new(Raw(SensorDiscovery.CpuTemp), Raw(SensorDiscovery.GpuTemp),
+                Raw(SensorDiscovery.Sys1Temp), Raw(SensorDiscovery.CpuFanRpm), Raw(SensorDiscovery.GpuFanRpm)),
             CpuTemperature = layout.Supported ? PlausibleTemperature(ReadSensorValue(sensors, SensorDiscovery.CpuTemp)) : 0,
             GpuTemperature = layout.Supported ? PlausibleTemperature(ReadSensorValue(sensors, SensorDiscovery.GpuTemp)) : 0,
             SysTemperature = layout.Supported ? PlausibleTemperature(ReadSensorValue(sensors, SensorDiscovery.Sys1Temp)) : 0,
@@ -1248,26 +1254,34 @@ public sealed class WmiHardwareController : IHardwareController
     /// </summary>
     private async Task<WmiWorkerResponse?> SendAsync(WmiWorkerCommand command, JsonObject? args = null)
     {
-        if (_disposed) return null;
+        var utc = DateTime.UtcNow;
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        WmiWorkerResponse? Skipped(string reason)
+        {
+            WorkerHistory.WorkerResult(command.ToString(), utc,
+                System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, !IsReadOnly(command), reason);
+            return null;
+        }
+        if (_disposed) return Skipped("disposed");
 
         // After a timeout dropped the worker, a read does not start a new one: the very next read in the same
         // telemetry poll would otherwise launch a fresh helper — and raise UAC — with nobody having asked. A write or
         // the explicit start path reconnects, and a successful connection lifts this again.
-        if (_readReconnectBlocked && _client == null && IsReadOnly(command)) return null;
+        if (_readReconnectBlocked && _client == null && IsReadOnly(command)) return Skipped("reconnect_deferred");
 
         // A request to give the fans back forgets the remembered speed before anything else, whether or not it lands
         // and even when no worker can be started for it: the user asked for Auto, and a later reconnect must not put
         // the old fixed speed back over that choice.
         TrackFanCommand(command, args, accepted: false);
 
-        if (!await EnsureConnectedAsync().ConfigureAwait(false)) return null;
+        if (!await EnsureConnectedAsync().ConfigureAwait(false)) return Skipped("worker_unavailable");
 
         var client = _client;
-        if (client == null) return null;
+        if (client == null) return Skipped("worker_disconnected");
 
         try
         {
-            var response = await client.SendAsync(command, args).ConfigureAwait(false);
+            var response = await ObserveWorkerAsync(client, command, args).ConfigureAwait(false);
             if (response.Ok) TrackFanCommand(command, args, accepted: true);
             return response;
         }
@@ -1294,6 +1308,35 @@ public sealed class WmiHardwareController : IHardwareController
     /// read-only commands answer "no worker" instead of starting a new helper.
     /// </summary>
     private volatile bool _readReconnectBlocked;
+
+    private async Task<WmiWorkerResponse> ObserveWorkerAsync(WmiWorkerClient client, WmiWorkerCommand command, JsonObject? args)
+    {
+        var utc = DateTime.UtcNow;
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        string code = "unknown";
+        try
+        {
+            var response = await client.SendAsync(command, args).ConfigureAwait(false);
+            code = response.Ok ? "ok" : response.ErrorCode switch
+            {
+                WmiOperationResult.CodeInvalidArgument or WmiOperationResult.CodeNotSupported or
+                WmiOperationResult.CodeUnavailable or WmiOperationResult.CodeWmiFailed or
+                WmiOperationResult.CodeStatusError => response.ErrorCode,
+                _ => "worker_error"
+            };
+            return response;
+        }
+        catch (Exception ex)
+        {
+            code = ex is TimeoutException ? "timeout" : $"transport 0x{ex.HResult:X8}";
+            throw;
+        }
+        finally
+        {
+            WorkerHistory.WorkerResult(command.ToString(), utc,
+                System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, !IsReadOnly(command), code);
+        }
+    }
 
     /// <summary>The commands that only read. Everything else writes and may reconnect.</summary>
     private static bool IsReadOnly(WmiWorkerCommand command) => command is

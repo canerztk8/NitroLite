@@ -142,7 +142,7 @@ public static class ModeChangeSnapshot
 
     // ------------------------------------------------------------------ ProfilePool
 
-    private static string DescribeProfilePool(string path)
+    internal static string DescribeProfilePool(string path, bool forReport = false)
     {
         try
         {
@@ -151,7 +151,9 @@ public static class ModeChangeSnapshot
             if (info.Length > MaxConfigBytes) return $"present, {info.Length} bytes (too large to read)";
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
-            var fields = ExtractModeFields(reader.ReadToEnd());
+            var json = reader.ReadToEnd();
+            var fields = forReport ? ReportFields(json) : ExtractModeFields(json);
+            if (forReport) return fields.Count == 0 ? "present, no recognised settings" : string.Join("\n", fields);
             return fields.Count == 0 ? "present, no mode fields" : "\n  " + string.Join("\n  ", fields);
         }
         catch (Exception ex)
@@ -175,7 +177,28 @@ public static class ModeChangeSnapshot
         return found;
     }
 
-    private static void Walk(JsonNode? node, string path, int depth, List<string> found)
+    private static readonly HashSet<string> ReportNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "opMode", "operatingMode", "scenario", "activeScenario", "fanMode", "cpuFanMode",
+        "gpuFanMode", "cpuFanSpeed", "gpuFanSpeed", "coolBoost", "gpuMode", "powerMode",
+        "keyboardBrightness", "backlightTimeout", "batteryChargeLimit"
+    };
+
+    private static readonly HashSet<string> StandardModes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "auto", "automatic", "manual", "custom", "max", "default", "quiet", "silent",
+        "balanced", "normal", "performance", "turbo", "eco", "gaming", "discrete", "optimus", "hybrid"
+    };
+
+    internal static List<string> ReportFields(string json)
+    {
+        var fields = new List<string>();
+        try { Walk(JsonNode.Parse(json), "", 0, fields, true); }
+        catch (System.Text.Json.JsonException) { return new() { "not valid JSON" }; }
+        return fields;
+    }
+
+    private static void Walk(JsonNode? node, string path, int depth, List<string> found, bool forReport = false)
     {
         if (node == null || depth > 8 || found.Count >= MaxConfigFields) return;
 
@@ -183,18 +206,29 @@ public static class ModeChangeSnapshot
         {
             foreach (var (name, child) in obj)
             {
+                if (found.Count >= MaxConfigFields) return;
+                if (forReport && child is JsonValue value)
+                {
+                    if (!ReportNames.Contains(name)) continue;
+                    var text = value.ToString();
+                    if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
+                        found.Add($"{name}={number.ToString(CultureInfo.InvariantCulture)}");
+                    else if (bool.TryParse(text, out var flag)) found.Add($"{name}={flag}");
+                    else if (StandardModes.Contains(text)) found.Add($"{name}={text}");
+                    continue;
+                }
                 var childPath = path.Length == 0 ? name : $"{path}.{name}";
                 if (child is JsonValue scalar && IsModeFieldName(name))
                 {
                     if (found.Count >= MaxConfigFields) return;
                     found.Add($"{childPath}={scalar.ToJsonString()}");
                 }
-                else Walk(child, childPath, depth + 1, found);
+                else Walk(child, childPath, depth + 1, found, forReport);
             }
         }
         else if (node is JsonArray array)
         {
-            for (int i = 0; i < array.Count && found.Count < MaxConfigFields; i++) Walk(array[i], $"{path}[{i}]", depth + 1, found);
+            for (int i = 0; i < array.Count && found.Count < MaxConfigFields; i++) Walk(array[i], $"{path}[{i}]", depth + 1, found, forReport);
         }
     }
 

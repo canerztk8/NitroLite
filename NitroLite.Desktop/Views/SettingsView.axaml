@@ -279,30 +279,38 @@
           <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,10,0,10" />
 
           <TextBlock Classes="caps" Text="{Binding Labels.DiagnosticsGroup}" Margin="0,0,0,6" />
+          <TextBlock Classes="hint" Text="{Binding Labels.PreparingReport}" IsVisible="{Binding PreparingReport}" Margin="0,0,0,6" />
 
           <WrapPanel>
-            <Button Classes="primary" Content="{Binding Labels.ReportBug}" Margin="0,0,6,6" Padding="12,7"
-                    FontSize="11" Command="{Binding ReportBugCommand}" />
-            <Button Classes="primary" Content="{Binding Labels.OpenLogs}" Margin="0,0,6,6" Padding="12,7"
-                    FontSize="11" Command="{Binding OpenLogsCommand}" />
-            <Button Classes="primary" Content="{Binding Labels.CopyReport}" Margin="0,0,6,6" Padding="12,7"
-                    FontSize="11" Command="{Binding CopyHardwareReportCommand}"
-                    ToolTip.Tip="{Binding Labels.HardwareReportHint}"
-                    IsVisible="{Binding HardwareReportAvailable}" />
-            <Button Classes="primary" Content="{Binding Labels.ExportReport}" Margin="0,0,6,6" Padding="12,7"
-                    FontSize="11" Command="{Binding ExportHardwareReportCommand}"
-                    IsVisible="{Binding HardwareReportAvailable}" />
-            <Button Classes="primary" Content="{Binding Labels.ReportCompatibility}" Margin="0,0,6,6" Padding="12,7"
-                    FontSize="11" Command="{Binding ReportCompatibilityCommand}"
-                    ToolTip.Tip="{Binding Labels.HardwareReportHint}"
-                    IsVisible="{Binding HardwareReportAvailable}" />
-            <Button Classes="primary" Content="{Binding Labels.CreateBundle}" Margin="0,0,6,6" Padding="12,7"
-                    FontSize="11" Command="{Binding CreateDiagnosticsCommand}"
-                    IsVisible="{Binding DiagnosticsAvailable}" />
+            <Button Classes="primary" Margin="0,0,6,6" Padding="12,7" FontSize="11">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding Labels.ReportBug}" />
+                <PathIcon Data="M0,0 L5,5 L10,0 Z" Width="9" Height="5" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                  <MenuItem Header="{Binding Labels.AppIssue}" Command="{Binding ReportBugCommand}" />
+                  <MenuItem Header="{Binding Labels.HardwareIssue}" ToolTip.Tip="{Binding Labels.HardwareReportHint}" Command="{Binding ReportCompatibilityCommand}"
+                            IsVisible="{Binding HardwareReportAvailable}" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
+            <Button Classes="primary" Margin="0,0,6,6" Padding="12,7" FontSize="11">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding Labels.DiagnosticTools}" />
+                <PathIcon Data="M0,0 L5,5 L10,0 Z" Width="9" Height="5" VerticalAlignment="Center" />
+              </StackPanel>
+              <Button.Flyout>
+                <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                  <MenuItem Header="{Binding Labels.CopyReport}" ToolTip.Tip="{Binding Labels.HardwareReportHint}" Command="{Binding CopyHardwareReportCommand}"
+                            IsVisible="{Binding SystemReportAvailable}" />
+                  <MenuItem Header="{Binding Labels.ExportReport}" ToolTip.Tip="{Binding Labels.HardwareReportHint}" Command="{Binding ExportHardwareReportCommand}"
+                            IsVisible="{Binding SystemReportAvailable}" />
+                  <MenuItem Header="{Binding Labels.OpenLogs}" Command="{Binding OpenLogsCommand}" />
+                </MenuFlyout>
+              </Button.Flyout>
+            </Button>
           </WrapPanel>
-
-          <TextBlock Classes="hint" Text="{Binding DiagnosticsNote}" Margin="0,4,0,0"
-                     IsVisible="{Binding HasDiagnosticsNote}" TextWrapping="Wrap" />
 
           <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,10,0,10"
                   IsVisible="{Binding SnapshotDiffAvailable}" />

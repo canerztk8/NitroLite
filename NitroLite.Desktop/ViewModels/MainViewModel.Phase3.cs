@@ -164,7 +164,6 @@ public sealed partial class MainViewModel
 
     /// <summary>The cancellation of the install in progress; null while none is. The card's "Cancel" cancels it.</summary>
     private CancellationTokenSource? _updateCts;
-    private string _diagnosticsNote = "";
 
     // The snapshot pair: A is kept in memory between the two clicks, and is the only state the tool needs.
     private HardwareSnapshot? _snapshotA;
@@ -839,20 +838,6 @@ public sealed partial class MainViewModel
 
     // ---------------------------------------------------------------- diagnostics and backup
 
-    public bool DiagnosticsAvailable => _diagnostics?.IsSupported == true;
-
-    public string DiagnosticsNote
-    {
-        get => _diagnosticsNote;
-        private set
-        {
-            if (!Set(ref _diagnosticsNote, value)) return;
-            Raise(nameof(HasDiagnosticsNote));
-        }
-    }
-
-    public bool HasDiagnosticsNote => _diagnosticsNote.Length > 0;
-
     // ---------------------------------------------------------------- NitroSense snapshot diff
 
     /// <summary>
@@ -1059,7 +1044,6 @@ public sealed partial class MainViewModel
     public RelayCommand ReportBugCommand { get; private set; } = null!;
     public RelayCommand OpenLogsCommand { get; private set; } = null!;
     public AsyncCommand ExportHardwareReportCommand { get; private set; } = null!;
-    public RelayCommand CreateDiagnosticsCommand { get; private set; } = null!;
     public AsyncCommand CreateBackupCommand { get; private set; } = null!;
     public AsyncCommand RestoreBackupCommand { get; private set; } = null!;
     public RelayCommand OnboardingNextCommand { get; private set; } = null!;
@@ -1101,8 +1085,7 @@ public sealed partial class MainViewModel
         SupportGitHubCommand = new RelayCommand(() => OpenUrl(SupportLinks.Repository));
         ReportBugCommand = new RelayCommand(ReportBug);
         OpenLogsCommand = new RelayCommand(OpenLogsFolder);
-        ExportHardwareReportCommand = new AsyncCommand(ExportHardwareReportAsync);
-        CreateDiagnosticsCommand = new RelayCommand(CreateDiagnostics);
+        ExportHardwareReportCommand = new AsyncCommand(ExportHardwareReportAsync, () => !PreparingReport);
         CreateBackupCommand = new AsyncCommand(CreateBackupAsync);
         RestoreBackupCommand = new AsyncCommand(RestoreBackupAsync);
         OnboardingNextCommand = new RelayCommand(OnboardingNext);
@@ -1188,6 +1171,7 @@ public sealed partial class MainViewModel
         {
             var snapshot = await _batteryHealth.ReadAsync().ConfigureAwait(true);
             _batterySnapshot = snapshot;
+            _batteryReadUtc = DateTime.UtcNow;
 
             // One reading a day is enough for a wear curve; the history decides whether this one is new.
             if (snapshot.Details is { } details) _batteryHealth.RecordWearSample(details);
@@ -1383,11 +1367,13 @@ public sealed partial class MainViewModel
             var drives = await Task.Run(() => _storageHealth.GetDrives())
                 .WaitAsync(Phase3ReadTimeout).ConfigureAwait(true);
             _storageDrives = drives.Select(d => new StorageDriveRow(d)).ToList();
+            _storageReadUtc = DateTime.UtcNow;
         }
         catch (Exception ex)
         {
             AppLog.Warn("The storage drives could not be read", ex.Message);
             _storageDrives = Array.Empty<StorageDriveRow>();
+            _storageReadUtc = null;
         }
 
         Raise(nameof(StorageAvailable));
@@ -1827,14 +1813,14 @@ public sealed partial class MainViewModel
 
     private async Task ExportHardwareReportAsync()
     {
-        var report = HardwareReportText;
+        var report = await CombinedReportAsync().ConfigureAwait(true);
         if (report.Length == 0 || _dialogs == null)
         {
             Status = Labels.ReportNotReady;
             return;
         }
 
-        var path = await _dialogs.SaveFileAsync(Labels.ExportReport, "nitrolite-hardware-report.md", "md")
+        var path = await _dialogs.SaveFileAsync(Labels.ExportReport, "nitrolite-system-report.md", "md")
             .ConfigureAwait(true);
         if (path == null) return;
 
@@ -1846,23 +1832,6 @@ public sealed partial class MainViewModel
         catch (Exception ex)
         {
             Status = Labels.ReportExportFailed(ex.Message);
-        }
-    }
-
-    private void CreateDiagnostics()
-    {
-        if (_diagnostics == null) return;
-
-        try
-        {
-            var path = _diagnostics.CreateBundle();
-            DiagnosticsNote = Labels.LastBundle(Path.GetFileName(path));
-            Status = Labels.BundleCreated(Path.GetFileName(path));
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The diagnostics bundle could not be created", ex.ToString());
-            Status = Labels.BundleFailed(ex.Message);
         }
     }
 

@@ -169,4 +169,6 @@ public sealed record LinuxCapabilities : IPlatformSnapshot
     /// interface instead of a Windows-only overload.
     /// </remarks>
     public string BuildHardwareReport(HardwareReportContext? context = null) => LinuxHardwareReport.Build(this);
+
+    public string BuildSystemDetails() => LinuxDiagnosticsService.BuildSystemText();
 }

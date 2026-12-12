@@ -91,8 +91,16 @@ public enum AppTheme
     Navy = 14
 }
 
+public readonly record struct SensorResponse(int? Status, int? Value);
+
+public readonly record struct WmiSensorResponses(SensorResponse Cpu, SensorResponse Gpu,
+    SensorResponse System, SensorResponse CpuFan, SensorResponse GpuFan);
+
 public class MonitorData
 {
+    [JsonIgnore]
+    public WmiSensorResponses? RawWmiSensors { get; set; }
+
     [JsonPropertyName("CPU_TEMPERATURE")]
     public int CpuTemperature { get; set; }
 

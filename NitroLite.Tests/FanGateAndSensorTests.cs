@@ -735,9 +735,26 @@ public class FanGateAndSensorWmiTests
 
     // ---------------------------------------------------------------- helpers
 
-    private static WmiHardwareController Controller(WmiWorkerLauncher launcher)
+    [Fact]
+    public async Task SensorProbe_UnsupportedProfile_KeepsTemperaturesHidden_AndRecordsTheReads()
     {
-        var layout = new SensorLayout { Supported = true, Verified = false };
+        // A model the profile table does not support keeps its WMI temperatures out of the fan logic, even after
+        // the probe answers: which sensor ids such a firmware means has not been measured on real hardware (#24).
+        var executor = new ProbingExecutor { CpuFanRpm = 2436, GpuFanRpm = 2409 };
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: false);
+        for (int i = 0; i < RuntimeSensorVerification.RequiredSamples; i++)
+        {
+            var sample = await controller.GetMonitorDataAsync();
+            Assert.NotNull(sample);
+            Assert.Equal(0, sample.CpuTemperature);
+        }
+        Assert.Contains("ReadTelemetry | 2 | 0", controller.WorkerHistory.Describe());
+    }
+
+    private static WmiHardwareController Controller(WmiWorkerLauncher launcher, bool supported = true)
+    {
+        var layout = new SensorLayout { Supported = supported, Verified = false };
         return new WmiHardwareController(
             launcher,
             new ReadBackPolicy(new AppSettings(), NoDelay),

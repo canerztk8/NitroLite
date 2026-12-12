@@ -1016,7 +1016,10 @@ public sealed class AppHost : IDisposable
                 CapabilityRescan.Reset(settings, agent);
                 probeTask = StartProbe();
             },
-            channelEncrypted: () => agent.Agent.ChannelEncrypted);
+            channelEncrypted: () => agent.Agent.ChannelEncrypted)
+        {
+            AgentExchanges = agent.Agent.Exchanges
+        };
 
         // Game detection over the Windows process table. The power state is supplied so a Turbo profile is clamped to
         // Balanced on battery instead of being written and silently refused by the firmware.

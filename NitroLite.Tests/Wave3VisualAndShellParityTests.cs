@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using System.Text;
 using NitroLite.Core;
@@ -482,15 +482,10 @@ public class Wave3VisualAndShellParityTests
     {
         var markup = Markup("MainWindow.axaml");
 
-        // The two buttons the WPF window put beside the version, under the names it gave them.
         Assert.Contains("x:Name=\"BtnUpdateNow\"", markup, StringComparison.Ordinal);
-        Assert.Contains("x:Name=\"BtnReleaseNotes\"", markup, StringComparison.Ordinal);
-
-        // The update runs from the header, and the notes never appear without the update they describe.
-        Assert.Contains("Command=\"{Binding UpdateNowCommand}\"", markup, StringComparison.Ordinal);
-        Assert.Contains("Command=\"{Binding ReleaseNotesCommand}\"", markup, StringComparison.Ordinal);
-        Assert.Contains("IsVisible=\"{Binding HasPendingUpdate}\"", markup, StringComparison.Ordinal);
-        Assert.Contains("IsVisible=\"{Binding UpdateAvailable}\"", markup, StringComparison.Ordinal);
+        Assert.Contains("IsVisible=\"{Binding HasPendingUpdate}\" Command=\"{Binding UpdateNowCommand}\"", markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReleaseNotesCommand", markup, StringComparison.Ordinal);
+        Assert.Contains("ReleaseNotesCommand", Markup("SettingsView.axaml"), StringComparison.Ordinal);
     }
 
     // =============================================================================================================

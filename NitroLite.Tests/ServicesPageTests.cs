@@ -271,22 +271,27 @@ public class ServicesPageTests
     }
 
     [Fact]
-    public async Task Diagnostics_CreatesZip()
+    public async Task Diagnostics_ExportsOneMarkdownFileEvenWithoutAProbe()
     {
         var diagnostics = new Phase3Fakes.FakeDiagnostics();
-        using var vm = Create(diagnostics: diagnostics);
-
-        await vm.InitializeAsync();
-        Assert.True(vm.DiagnosticsAvailable);
-
-        vm.CreateDiagnosticsCommand.Execute(null);
-        await Phase3Fakes.WaitUntilAsync(() => diagnostics.LastPath != null);
-
-        Assert.NotNull(diagnostics.LastPath);
-        Assert.True(File.Exists(diagnostics.LastPath));
-        Assert.True(vm.HasDiagnosticsNote);
-        Assert.Contains(Path.GetFileName(diagnostics.LastPath), vm.DiagnosticsNote);
-
-        try { File.Delete(diagnostics.LastPath!); } catch { }
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.md");
+        var dialogs = new Phase3Fakes.FakeDialogs { SaveResult = path };
+        using var vm = Create(diagnostics: diagnostics, dialogs: dialogs,
+            settings: new AppSettings { SelectedRgbPreset = "private-profile" });
+        vm.ReportLogReader = () => "sample-log";
+        try
+        {
+            Assert.True(vm.SystemReportAvailable);
+            await vm.ExportHardwareReportCommand.ExecuteAsync(null);
+            var report = await File.ReadAllTextAsync(path);
+            Assert.Contains("## Active settings", report);
+            Assert.Contains("[Fan control]", report);
+            Assert.Contains("[Power and battery]", report);
+            Assert.Contains("[Storage]", report);
+            Assert.Contains("sample-log", report);
+            Assert.DoesNotContain("private-profile", report);
+            Assert.Null(diagnostics.LastPath);
+        }
+        finally { File.Delete(path); }
     }
 }

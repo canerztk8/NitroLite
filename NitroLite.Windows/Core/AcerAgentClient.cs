@@ -49,6 +49,9 @@ public class AcerAgentClient : IDisposable
 
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("ACER");
 
+    /// <summary>Timings and result codes only. No raw request or response data.</summary>
+    public CommandHistory Exchanges { get; } = new();
+
     // Packet IDs (NitroSense PacketID enum)
     private const uint PacketInitialization = 0;
     private const uint PacketGetMonitorData = 10;
@@ -732,6 +735,9 @@ public class AcerAgentClient : IDisposable
     {
         if (IsDisposed || _stream == null) return false;
 
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var utc = DateTime.UtcNow;
+        var outcome = "ok";
         try
         {
             using var ioCts = new CancellationTokenSource(BacklightTimeoutIoBudget);
@@ -739,11 +745,17 @@ public class AcerAgentClient : IDisposable
             await _stream.FlushAsync(ioCts.Token).ConfigureAwait(false);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            outcome = ex is OperationCanceledException ? "timeout" : $"transport 0x{ex.HResult:X8}";
             Disconnect();
             AllowImmediateReconnect();
             return false;
+        }
+        finally
+        {
+            Exchanges.WorkerResult("BacklightTimeout (send only)", utc,
+                System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, true, outcome);
         }
     }
 
@@ -752,6 +764,9 @@ public class AcerAgentClient : IDisposable
     {
         if (IsDisposed || _stream == null) return null;
 
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var utc = DateTime.UtcNow;
+        var outcome = "no_reply";
         try
         {
             var packet = BuildPacket(packetId, payload);
@@ -776,6 +791,7 @@ public class AcerAgentClient : IDisposable
                 {
                     if (IsResponseFor(message, expectedRequest))
                     {
+                        outcome = ReportOutcome(message);
                         return message;
                     }
                 }
@@ -783,6 +799,7 @@ public class AcerAgentClient : IDisposable
                 int read = await _stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ioCts.Token).ConfigureAwait(false);
                 if (read <= 0)
                 {
+                    outcome = "disconnected";
                     // The connection was alive, so the next request should try to reconnect immediately.
                     Disconnect();
                     AllowImmediateReconnect();
@@ -791,6 +808,7 @@ public class AcerAgentClient : IDisposable
 
                 if (_pending.Length + read > MaxResponseSizeBytes)
                 {
+                    outcome = "response_too_large";
                     Disconnect();
                     AllowImmediateReconnect();
                     return null;
@@ -800,13 +818,32 @@ public class AcerAgentClient : IDisposable
                 _pending.Write(buffer, 0, read);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            outcome = ex is OperationCanceledException ? "timeout" : $"transport 0x{ex.HResult:X8}";
             // On timeout or I/O error, disconnect so late bytes cannot be mistaken for the next response.
             Disconnect();
             AllowImmediateReconnect();
             return null;
         }
+        finally
+        {
+            Exchanges.WorkerResult($"{packetId}/{expectedRequest}", utc,
+                System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, packetId == PacketSetDeviceData, outcome);
+        }
+    }
+
+    internal static string ReportOutcome(string message)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(message);
+            if (!document.RootElement.TryGetProperty("result", out var status)) return "reply_no_status";
+            if (int.TryParse(status.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
+                return code == 0 ? "ok" : $"result={code}";
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
+        return "invalid_status";
     }
 
     private Task<string?> SendFunctionAsync(uint packetId, string function, object? parameter = null,
