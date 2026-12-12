@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using NitroLite.Core.Hardware.Lighting;
+using NitroLite.Windows.Core.Hardware.Lighting;
 using Xunit;
 
 namespace NitroLite.Tests;
@@ -14,6 +16,37 @@ namespace NitroLite.Tests;
 /// </remarks>
 public class HidOperatingModeCarrierTests
 {
+    [Fact]
+    public void FeatureValueCaps_MatchTheWindowsSdkArrayLayout()
+    {
+        // hidpi.h: HidP_GetValueCaps writes one 72-byte record per entry, even for a single report.
+        var caps = new HidLightingDevices.HIDP_VALUE_CAPS[2];
+        var bytes = MemoryMarshal.AsBytes(caps.AsSpan());
+        Assert.Equal(144, bytes.Length);
+        Assert.Equal(72, Marshal.SizeOf<HidLightingDevices.HIDP_VALUE_CAPS>());
+        bytes[72 + 2] = 0xA4;
+        bytes[72 + 18] = 8;
+        bytes[72 + 20] = 10;
+        Assert.Equal(0xA4, caps[1].ReportID);
+        Assert.Equal(8, caps[1].BitSize);
+        Assert.Equal(10, caps[1].ReportCount);
+        Assert.Equal(64, HidLightingDevices.ModeBufferLength(caps, 0xA4, 64));
+    }
+
+    [Fact]
+    public void ModeBuffer_RequiresSpaceInTheMatchingReportRegardlessOfItemFlags()
+    {
+        HidLightingDevices.HIDP_VALUE_CAPS[] caps =
+        [
+            new() { ReportID = 0xA0, BitSize = 8, ReportCount = 63 },
+            new() { ReportID = 0xA4, BitSize = 8, ReportCount = 9, BitField = 0x102 }
+        ];
+        Assert.Equal(0, HidLightingDevices.ModeBufferLength(caps, 0xA4, 64));
+        caps[1].ReportCount = 10;
+        Assert.Equal(0, HidLightingDevices.ModeBufferLength(caps, 0xA4, 10));
+        Assert.Equal(11, HidLightingDevices.ModeBufferLength(caps, 0xA4, 11));
+    }
+
     [Theory]
     [InlineData(0x01, 0x06)]
     [InlineData(0x01, 0x00)]

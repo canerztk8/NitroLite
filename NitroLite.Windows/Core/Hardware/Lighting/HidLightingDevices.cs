@@ -422,9 +422,7 @@ public static class HidLightingDevices
     }
 
     /// <summary>
-    /// The length feature report <paramref name="reportId"/> needs including its id byte, or 0 when the descriptor does
-    /// not declare it. The collection's largest feature report is not the answer: a descriptor can declare a longer one
-    /// beside it, and a report handed over at the wrong length is rejected by the driver.
+    /// Returns the HidD_SetFeature buffer length only for a declared report that can hold the mode frame.
     /// </summary>
     private static int ModeReportLength(IntPtr preparsed, HIDP_CAPS caps, int reportId)
     {
@@ -434,15 +432,22 @@ public static class HidLightingDevices
         ushort length = caps.NumberFeatureValueCaps;
         if (HidP_GetValueCaps(HidPFeature, valueCaps, ref length, preparsed) != HidpStatusSuccess) return 0;
 
-        int bits = 0;
-        for (int i = 0; i < length && i < valueCaps.Length; i++)
-        {
-            if (valueCaps[i].ReportID != reportId) continue;
-            int end = valueCaps[i].BitField + valueCaps[i].BitSize * valueCaps[i].ReportCount;
-            if (end > bits) bits = end;
-        }
+        if (length > valueCaps.Length) return 0;
+        return ModeBufferLength(valueCaps.AsSpan(0, length), reportId, caps.FeatureReportByteLength);
+    }
 
-        return bits == 0 ? 0 : 1 + (bits + 7) / 8;
+    internal static int ModeBufferLength(ReadOnlySpan<HIDP_VALUE_CAPS> values, int reportId, ushort bufferLength)
+    {
+        // BitField holds HID item flags. Require a value array large enough for the payload on its own,
+        // then pad to the collection's FeatureReportByteLength as required by HidD_SetFeature.
+        const int payloadBits = (EneKb5130Protocol.ReportLength - 1) * 8;
+        foreach (var value in values)
+        {
+            if (value.ReportID != reportId) continue;
+            long bits = (long)value.BitSize * value.ReportCount;
+            if (bits >= payloadBits && bits <= (bufferLength - 1) * 8) return bufferLength;
+        }
+        return 0;
     }
 
     /// <summary>
@@ -622,11 +627,11 @@ public static class HidLightingDevices
         int reportType, [In, Out] HIDP_VALUE_CAPS[] valueCaps, ref ushort valueCapsLength, IntPtr preparsedData);
 
     /// <summary>
-    /// <c>HIDP_VALUE_CAPS</c> in its documented order. Only <c>ReportID</c> is read here; the trailing union is kept as
-    /// eight ushorts so the structure marshal matches the C one (48 bytes) and the array stride is right.
+    /// Keep all 72 bytes of hidpi.h's HIDP_VALUE_CAPS, including the final 16-byte union.
+    /// HidP_GetValueCaps takes a record count and writes the full native stride for each record.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    private struct HIDP_VALUE_CAPS
+    internal struct HIDP_VALUE_CAPS
     {
         public ushort UsagePage;
         public byte ReportID;
@@ -648,6 +653,12 @@ public static class HidLightingDevices
         public ushort Reserved2c;
         public ushort Reserved2d;
         public ushort Reserved2e;
+        public uint UnitsExp;
+        public uint Units;
+        public int LogicalMin;
+        public int LogicalMax;
+        public int PhysicalMin;
+        public int PhysicalMax;
         public ushort UsageMin;
         public ushort UsageMax;
         public ushort StringMin;
