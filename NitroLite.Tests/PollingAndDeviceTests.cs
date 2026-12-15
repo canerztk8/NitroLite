@@ -232,7 +232,7 @@ public class PollingAndDeviceTests
     public void SampleGpuEngines_WhileNothingIsOnScreen_ReusesTheLastReading()
     {
         // A window in the tray with the overlay off has nobody reading the number, and the collect is the loudest thing
-        // the tick does. The last reading is handed back instead, which is what the sleep decision is made from anyway.
+        // the tick does. Usage can be reused for display, but the GPU may since have gone to sleep.
         int collects = 0;
         using var monitor = new HardwareMonitorService(initNvml: false)
         {
@@ -252,8 +252,10 @@ public class PollingAndDeviceTests
         var third = monitor.SampleGpuEngines();
 
         Assert.Equal(1, collects);
-        Assert.Equal(first, second);
-        Assert.Equal(first, third);
+        Assert.Equal(first?.Usage, second?.Usage);
+        Assert.Equal(first?.Usage, third?.Usage);
+        Assert.True(HardwareMonitorService.GpuAsleep(true, second));
+        Assert.True(HardwareMonitorService.GpuAsleep(true, third));
 
         // Back on screen: a fresh collect, because a stale number under a game overlay is worse than a collect.
         monitor.DisplayInUse = true;

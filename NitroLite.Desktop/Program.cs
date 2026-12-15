@@ -46,6 +46,7 @@ internal static class Program
         // The elevated WMI helper is a second process of this same executable, started with Verb = "runas". It is
         // decided before Avalonia is touched: a worker that started a window would put a second NitroLite on the
         // user's desktop, and the caller would be left waiting on a pipe nobody is listening to.
+        if (args is [NvmlWorker.Argument]) return NvmlWorker.Run();
         var mode = StartupMode.Parse(args);
         if (args.Length == 1 && args[0] == "--pssvc-sensors")
             return NitroLite.Windows.Core.Hardware.LegacySenseSensors.RunAsync(Console.Out).GetAwaiter().GetResult();
@@ -301,7 +302,7 @@ internal static class Program
             elevatedTask = new CliCleanupStep(Loc.T("Yönetici yetkisiyle otomatik başlat (Görev Zamanlayıcı)"), async ct =>
             {
                 var task = new ElevatedStartupService();
-                if (!await task.IsEnabledAsync(ct).ConfigureAwait(false)) return (true, null);
+                if (!await task.IsRegisteredAsync(ct).ConfigureAwait(false)) return (true, null);
                 var result = await task.DisableAsync(ct).ConfigureAwait(false);
                 return (result.Applied, result.Applied ? null : task.LastError);
             }, Elevates: !MemoryCleanerService.IsRunningAsAdministrator());

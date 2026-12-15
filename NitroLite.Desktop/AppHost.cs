@@ -442,8 +442,10 @@ public sealed class AppHost : IDisposable
         {
             try
             {
+                var windowsMonitor = new WindowsHardwareMonitor();
+                monitor = windowsMonitor;
                 (hardware, platform, rescan, autoStart, gameProfiles, schoolMode, refreshRate, powerState, probeTask) =
-                    CreateWindows(settings, oneShot);
+                    CreateWindows(settings, windowsMonitor, oneShot);
 
                 // Not the object school mode writes through: CreateWindowsSchoolMode builds its own, on purpose. Each one
                 // owns its own hung-powercfg slot and is disposed by its own owner (this host and SchoolModeService),
@@ -461,7 +463,6 @@ public sealed class AppHost : IDisposable
                 // The OS half of the monitoring page: model strings, load, package watts, VRAM and the standby-list
                 // cleaner. Separate from the Acer backend on purpose, so a machine whose service is missing still
                 // shows a useful page.
-                monitor = new WindowsHardwareMonitor();
                 memoryCleaner = new WindowsMemoryCleaner();
 
                 // The battery page, the services page and the tools. Each one wraps the class the WPF front end used, so
@@ -650,7 +651,7 @@ public sealed class AppHost : IDisposable
         SchoolModeService SchoolMode,
         RefreshRateAutomation RefreshRate,
         Func<(bool OnAc, int? BatteryPercent)> PowerState,
-        Task ProbeTask) CreateWindows(AppSettings settings, bool oneShot = false)
+        Task ProbeTask) CreateWindows(AppSettings settings, WindowsHardwareMonitor monitor, bool oneShot = false)
     {
         // The SMBIOS identity is four WMI queries with no timeout, and this runs on the UI thread before the window or
         // the tray exist. It is read on the pool and waited for with a bound; the value captured here only names the
@@ -937,7 +938,7 @@ public sealed class AppHost : IDisposable
             // The power-limit log line after a mode frame: read later, on the pool, and never on battery or with the
             // dGPU asleep (NVML would wake it). The asleep rule is the monitor's: a GPU temperature of 0 with no engine
             // evidence of a busy adapter.
-            GpuPowerLimitWatts = HardwareMonitorService.TryReadGpuPowerLimitWatts,
+            GpuPowerLimitWatts = monitor.TryReadGpuPowerLimitWatts,
             OnBattery = () => !WindowsPowerStatus.Read().OnAc,
             DgpuAsleep = async () =>
             {
@@ -971,7 +972,7 @@ public sealed class AppHost : IDisposable
                 if (!KeyboardControllerModeGate()) return;
 
                 var observer = new ExternalModeObserver(
-                    readLimit: HardwareMonitorService.TryReadGpuPowerLimitWatts,
+                    readLimit: monitor.TryReadGpuPowerLimitWatts,
                     onBattery: () => !WindowsPowerStatus.Read().OnAc,
                     dgpuAsleep: () => hybrid.DgpuAsleepFromLastSample(TimeSpan.FromSeconds(20)),
                     lastNitroLiteWriteUtc: () => hybrid.LastModeWriteUtc,

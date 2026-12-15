@@ -2,6 +2,7 @@
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using System.Xml.Linq;
 
 namespace NitroLite.Core;
 
@@ -342,11 +343,34 @@ public sealed class ElevatedStartupService
     private static string Escape(string value) =>
         value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
-    /// <summary>
-    /// True when the task is registered. Asked of Windows rather than of a settings file: a task the user deleted
-    /// from Task Scheduler must show as off, and a settings flag would keep claiming it is on.
-    /// </summary>
+    /// <summary>A registered task can be disabled or still point at an executable that was moved.</summary>
     public async Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await _runner.RunAsync(
+            "schtasks.exe", $"/Query /TN \"{TaskName}\" /XML", elevate: false, cancellationToken).ConfigureAwait(false);
+        if (!result.Success || string.IsNullOrWhiteSpace(result.StandardOutput)) return false;
+        try
+        {
+            var task = XElement.Parse(result.StandardOutput);
+            var ns = task.Name.Namespace;
+            // Task Scheduler omits Enabled when it has its default value (true).
+            bool Enabled(XElement? node) => (bool?)node?.Element(ns + "Enabled") ?? true;
+            if (!Enabled(task.Element(ns + "Settings")) ||
+                task.Element(ns + "Triggers")?.Elements(ns + "LogonTrigger").Any(Enabled) != true) return false;
+
+            var command = task.Element(ns + "Actions")?.Element(ns + "Exec")?.Element(ns + "Command")?.Value;
+            return !string.IsNullOrWhiteSpace(command) &&
+                File.Exists(Unquote(Environment.ExpandEnvironmentVariables(command.Trim())));
+        }
+        catch (Exception ex) when (ex is System.Xml.XmlException or FormatException)
+        {
+            AppLog.Warn("The sign-in task definition could not be parsed", ex.Message);
+            return false;
+        }
+    }
+
+    // Disabled tasks still need inspection and removal during cleanup.
+    public async Task<bool> IsRegisteredAsync(CancellationToken cancellationToken = default)
     {
         var result = await _runner.RunAsync(
             "schtasks.exe", $"/Query /TN \"{TaskName}\"", elevate: false, cancellationToken).ConfigureAwait(false);
@@ -443,7 +467,7 @@ public sealed class ElevatedStartupService
     /// </remarks>
     public async Task<AutoStartRegistration> InspectRegistrationAsync(CancellationToken cancellationToken = default)
     {
-        if (!await IsEnabledAsync(cancellationToken).ConfigureAwait(false))
+        if (!await IsRegisteredAsync(cancellationToken).ConfigureAwait(false))
         {
             return AutoStartRegistration.None;
         }
@@ -658,7 +682,7 @@ public sealed class ElevatedStartupService
         }
 
         // A task that is not there is the state the caller asked for, so a "cannot find" answer is a success.
-        if (!result.Success && await IsEnabledAsync(cancellationToken).ConfigureAwait(false))
+        if (!result.Success && await IsRegisteredAsync(cancellationToken).ConfigureAwait(false))
         {
             return Fail($"schtasks /Delete exited with {result.ExitCode}: {FirstLine(result.StandardError)}");
         }
@@ -676,7 +700,7 @@ public sealed class ElevatedStartupService
     /// </summary>
     public async Task<ElevatedStartupResult> EnableStandardAsync(bool startMinimized, CancellationToken cancellationToken = default)
     {
-        if (await IsEnabledAsync(cancellationToken).ConfigureAwait(false))
+        if (await IsRegisteredAsync(cancellationToken).ConfigureAwait(false))
         {
             var removed = await DisableAsync(cancellationToken).ConfigureAwait(false);
             if (!removed.Applied) return removed;

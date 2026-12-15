@@ -233,13 +233,15 @@ public sealed class CleanupBTests : IDisposable
 
     // ================================================================ 4b. an early activation is not lost
 
-    [Fact]
-    public async Task SingleInstance_AnActivationBeforeTheFirstSubscriber_IsRaisedOnSubscribe()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SingleInstance_AnActivationBeforeTheFirstSubscriber_IsRaisedOnSubscribe(bool beforeListener)
     {
         using var guard = SingleInstanceGuard.Acquire();
-        guard.WatchForWakeRequests();
-
+        if (!beforeListener) guard.WatchForWakeRequests();
         Assert.True(SingleInstanceGuard.PostWakeRequest());
+        if (beforeListener) guard.WatchForWakeRequests();
 
         // The wake file is polled once a second. Waiting for the poll to answer it, rather than sleeping past the point
         // where it should have, is what makes this test the same length on a loaded machine as on an idle one.

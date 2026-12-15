@@ -333,7 +333,7 @@ public sealed class SingleInstanceGuard : IDisposable
     private static readonly string[] NonWindowFlags =
     [
         "--cli", "--wmi-worker", "--mode", "--fan", "--profile", "--hardware-report", "--pssvc-sensors",
-        "--agent-capabilities",
+        "--agent-capabilities", "--nvml-worker",
         "--mcp", "--mcp-listen",
         "--fix-lighting", "--fix-services", "--restore-mux", "--optimize-pc", "--restore-optimize", "--uninstall-cleanup"
     ];
@@ -844,9 +844,9 @@ public sealed class SingleInstanceGuard : IDisposable
     {
         if (_wakeWatch != null) return;
 
-        // A leftover request from the previous run is answered at once, otherwise the timer would keep re-reading it.
-        _wakeSeen = PendingWakeRequest(_startedAtTicks) ?? 0;
-
+        // A double-click can arrive between acquiring the slot and starting this timer.
+        // CheckWakeRequest filters older stamps and marks a request seen only when it is delivered.
+        CheckWakeRequest();
         _wakeWatch = new Timer(_ => CheckWakeRequest(), null, WakePollInterval, WakePollInterval);
     }
 
