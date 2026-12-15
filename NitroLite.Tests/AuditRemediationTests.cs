@@ -198,9 +198,9 @@ public class AuditRemediationTests
     // =========================================================================
 
     [Fact]
-    public void HardwareMonitorService_PInvokeMethods_HaveDefaultDllImportSearchPathsSystem32()
+    public void NvmlWorker_PInvokeMethods_HaveDefaultDllImportSearchPathsSystem32()
     {
-        var methods = typeof(HardwareMonitorService).GetMethods(BindingFlags.NonPublic | BindingFlags.Static);
+        var methods = typeof(NvmlWorker).GetMethods(BindingFlags.NonPublic | BindingFlags.Static);
         int nvmlMethodsChecked = 0;
 
         foreach (var m in methods)

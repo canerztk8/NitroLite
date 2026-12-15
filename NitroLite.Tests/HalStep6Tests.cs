@@ -137,7 +137,7 @@ public class HalStep6Tests
         var runner = new FakeProcessRunner();
         var service = Build(runner);
 
-        runner.Default = new ProcessRunResult(0, "", "", Started: true);
+        runner.Default = new ProcessRunResult(0, TaskDefinition(), "", Started: true);
         Assert.True(await service.IsEnabledAsync());
 
         runner.Default = new ProcessRunResult(1, "", "ERROR: The system cannot find the file specified.", Started: true);
@@ -145,6 +145,38 @@ public class HalStep6Tests
 
         Assert.True(runner.Saw("/Query"));
         Assert.True(runner.Saw(ElevatedStartupService.TaskName));
+    }
+
+    private static string TaskDefinition() =>
+        ElevatedStartupService.BuildTaskXml(Environment.ProcessPath!, "--autostart --minimized", UserSid);
+
+    [Theory]
+    [InlineData("<Settings>")]
+    [InlineData("<LogonTrigger>")]
+    public async Task RegisteredButDisabled_IsOff(string element)
+    {
+        var xml = TaskDefinition();
+        int index = xml.IndexOf("<Enabled>true", xml.IndexOf(element, StringComparison.Ordinal), StringComparison.Ordinal);
+        xml = xml.Remove(index, "<Enabled>true".Length).Insert(index, "<Enabled>false");
+        var runner = new FakeProcessRunner { Default = new ProcessRunResult(0, xml, "", Started: true) };
+        var service = Build(runner);
+        Assert.True(await service.IsRegisteredAsync());
+        Assert.False(await service.IsEnabledAsync());
+    }
+
+    [Fact]
+    public async Task MissingTargetOrLogonTrigger_IsOff_ImplicitEnabledIsOn()
+    {
+        var runner = new FakeProcessRunner();
+        var service = Build(runner);
+        var xml = TaskDefinition().Replace("<Enabled>true</Enabled>", "", StringComparison.Ordinal);
+        runner.Default = new ProcessRunResult(0, xml, "", Started: true);
+        Assert.True(await service.IsEnabledAsync());
+        runner.Default = new ProcessRunResult(0, xml.Replace("LogonTrigger", "TimeTrigger", StringComparison.Ordinal), "", Started: true);
+        Assert.False(await service.IsEnabledAsync());
+        runner.Default = new ProcessRunResult(0, ElevatedStartupService.BuildTaskXml(
+            Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "NitroLite.exe"), "--autostart", UserSid), "", Started: true);
+        Assert.False(await service.IsEnabledAsync());
     }
 
     [Fact]
@@ -353,7 +385,7 @@ public class HalStep6Tests
         service.IsStandardAutoStartEnabled = () => false;
         Assert.False(await service.IsAnyAutoStartEnabledAsync());
 
-        runner.Answers["/Query"] = new ProcessRunResult(0, "", "", Started: true);
+        runner.Answers["/Query"] = new ProcessRunResult(0, TaskDefinition(), "", Started: true);
         Assert.True(await service.IsAnyAutoStartEnabledAsync());
     }
 

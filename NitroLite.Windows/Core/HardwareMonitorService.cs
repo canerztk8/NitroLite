@@ -1,4 +1,3 @@
-﻿using System.IO;
 using System.Runtime.InteropServices;
 using NitroLite.Core.Hardware;
 
@@ -6,125 +5,6 @@ namespace NitroLite.Core;
 
 public class HardwareMonitorService : IDisposable
 {
-    private const string NvmlDll = "nvml.dll";
-
-    static HardwareMonitorService()
-    {
-        try
-        {
-            NativeLibrary.SetDllImportResolver(typeof(HardwareMonitorService).Assembly, (libraryName, assembly, searchPath) =>
-            {
-                if (libraryName.Equals("nvml.dll", StringComparison.OrdinalIgnoreCase) || libraryName.Equals("nvml", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Enforce secure DLL resolution: strictly trusted system directories, never AppDir or CWD
-                    string sys32Path = Path.Combine(Environment.SystemDirectory, "nvml.dll");
-                    if (File.Exists(sys32Path))
-                    {
-                        return NativeLibrary.Load(sys32Path);
-                    }
-
-                    string nvsmiPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll");
-                    if (File.Exists(nvsmiPath))
-                    {
-                        return NativeLibrary.Load(nvsmiPath);
-                    }
-
-                    return IntPtr.Zero;
-                }
-                return IntPtr.Zero;
-            });
-        }
-        catch { }
-    }
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlInit_v2")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlInit();
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlShutdown")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlShutdown();
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetHandleByIndex_v2")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetHandleByIndex(uint index, out IntPtr device);
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetPowerUsage")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetPowerUsage(IntPtr device, out uint powerMilliwatts);
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetEnforcedPowerLimit")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint limitMilliwatts);
-
-    /// <summary>
-    /// The discrete GPU's enforced power limit in watts, read in its own short NVML session (NVML counts init calls, so
-    /// this does not disturb the monitor's session). Null when NVML or the GPU does not answer. It exists for one log
-    /// line after an operating-mode change; it is a read only and never decides anything. Not called from tests.
-    /// </summary>
-    public static double? TryReadGpuPowerLimitWatts()
-    {
-        // One read at a time: the mode route discovery and the external-change observer both come here.
-        lock (PowerLimitGate) return ReadGpuPowerLimitWatts();
-    }
-
-    private static readonly object PowerLimitGate = new();
-
-    private static double? ReadGpuPowerLimitWatts()
-    {
-        bool initialized = false;
-        try
-        {
-            if (NvmlInit() != 0) return null;
-            initialized = true;
-            if (NvmlDeviceGetHandleByIndex(0, out var device) != 0) return null;
-            if (NvmlDeviceGetEnforcedPowerLimit(device, out uint milliwatts) != 0 || milliwatts == 0) return null;
-            return Math.Round(milliwatts / 1000.0, 1);
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            if (initialized)
-            {
-                try { _ = NvmlShutdown(); } catch { }
-            }
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NvmlUtilization
-    {
-        public uint Gpu;
-        public uint Memory;
-    }
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetUtilizationRates")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetUtilizationRates(IntPtr device, out NvmlUtilization utilization);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NvmlMemory
-    {
-        public ulong Total;
-        public ulong Free;
-        public ulong Used;
-    }
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetMemoryInfo")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetMemoryInfo(IntPtr device, out NvmlMemory memory);
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetClockInfo")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetClockInfo(IntPtr device, uint clockType, out uint clockMHz);
-
-    [DllImport(NvmlDll, EntryPoint = "nvmlDeviceGetTemperature")]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int NvmlDeviceGetTemperature(IntPtr device, uint sensorType, out uint temp);
-
     // Native Windows APIs for RAM & CPU fallbacks
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private struct MEMORYSTATUSEX
@@ -170,13 +50,8 @@ public class HardwareMonitorService : IDisposable
     private static extern uint CallNtPowerInformation(
         int informationLevel, IntPtr inputBuffer, uint inputBufferLength, IntPtr outputBuffer, uint outputBufferLength);
 
-    private bool _nvmlInitialized = false;
-    private bool _ownsNvml;
-    private readonly bool _allowNvml;
-    private IntPtr _gpuDevice = IntPtr.Zero;
-    // A monotonic clock, not DateTime.UtcNow: an NTP correction or a manual clock change would otherwise make the
-    // backoff fire early (a burst of NVML calls) or stall for hours.
-    private readonly System.Diagnostics.Stopwatch _nvmlClock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly NvmlClient? _nvml;
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
 
     /// <summary>
     /// The PDH thermal zone is opened, collected and closed per probe, which costs a few milliseconds; a probe per
@@ -206,95 +81,23 @@ public class HardwareMonitorService : IDisposable
     /// Whether anything on screen is showing the samples: the window, or the overlay over a game.
     /// </summary>
     /// <remarks>
-    /// False means nobody is reading the GPU usage, so the collect that costs a PDH query and a formatted array per
-    /// tick — for the whole session, window hidden in the tray with the overlay off — is skipped and the last reading is
-    /// reused. The safety half of the sample is unaffected: the reused reading is the one the sleep decision was already
-    /// made from, exactly as it is between two collects closer together than the sampler's own interval.
+    /// When hidden, skip the expensive counter collection. The last usage percentage is
+    /// reused only for display. A previous reading cannot establish that the GPU is still awake.
     /// </remarks>
     public bool DisplayInUse { get; set; } = true;
     private volatile bool _disposed;
-    private TimeSpan _lastNvmlRetryAt = TimeSpan.MinValue;
-    private int _nvmlFailureCount;
-
-    /// <summary>First retry delay; doubles per consecutive failure up to <see cref="NvmlMaxRetryDelaySeconds"/>.</summary>
-    private const double NvmlBaseRetryDelaySeconds = 4.0;
-
-    /// <summary>Ceiling for the retry delay, so a machine with no working NVML is not probed every few seconds.</summary>
-    private const double NvmlMaxRetryDelaySeconds = 60.0;
-
-    private double NvmlRetryDelaySeconds =>
-        Math.Min(NvmlBaseRetryDelaySeconds * Math.Pow(2, _nvmlFailureCount), NvmlMaxRetryDelaySeconds);
-
-    /// <summary>
-    /// True for the NVML codes that mean "the device is not there right now" rather than "the query was wrong".
-    /// </summary>
-    /// <remarks>
-    /// <c>NVML_ERROR_NOT_FOUND</c> (6) and <c>NVML_ERROR_GPU_IS_LOST</c> (15) are what a dGPU in D3cold answers, and
-    /// <c>NVML_ERROR_UNINITIALIZED</c> (3) is what it answers after a driver reset. Every one of them is a reason to
-    /// stop asking for a while: each query wakes the card, and a card that is awake is a card that is not saving
-    /// battery.
-    /// </remarks>
-    private static bool IsDeviceUnavailable(int code) => code is 3 or 6 or 15;
 
     private long _prevIdleTime = 0;
     private long _prevKernelTime = 0;
     private long _prevUserTime = 0;
     private double _lastCpuUsage = 0.0;
 
-    public HardwareMonitorService(bool initNvml = true)
-    {
-        _allowNvml = initNvml;
-        if (initNvml)
-        {
-            TryInitNvml();
-        }
-    }
+    public HardwareMonitorService(bool initNvml = true) : this(initNvml ? new NvmlClient() : null) { }
 
-    private void TryInitNvml()
-    {
-        try
-        {
-            // A failed attempt used to leave _ownsNvml set, and the guard below then skipped NvmlInit() forever.
-            // After a driver reset (hibernate, driver update, TDR) NVML answers NVML_ERROR_UNINITIALIZED and nothing
-            // ever called NvmlInit again, so GPU telemetry stayed dead until the app was restarted.
-            if (!_ownsNvml)
-            {
-                if (NvmlInit() != 0)
-                {
-                    _nvmlInitialized = false;
-                    _gpuDevice = IntPtr.Zero;
-                    return;
-                }
-                _ownsNvml = true;
-            }
+    internal HardwareMonitorService(NvmlClient? nvml) => _nvml = nvml;
 
-            if (NvmlDeviceGetHandleByIndex(0, out _gpuDevice) == 0)
-            {
-                _nvmlInitialized = true;
-                _nvmlFailureCount = 0;
-                return;
-            }
-
-            // The library is up but the device is not there (driver mid-reset, dGPU in D3cold). Close the session
-            // so the next attempt starts from a clean NvmlInit instead of reusing a half-open one.
-            ResetNvmlSession();
-        }
-        catch
-        {
-            ResetNvmlSession();
-        }
-    }
-
-    /// <summary>Drops the NVML session so the next attempt calls NvmlInit again instead of reusing a dead one.</summary>
-    private void ResetNvmlSession()
-    {
-        _nvmlInitialized = false;
-        _gpuDevice = IntPtr.Zero;
-        if (!_ownsNvml) return;
-        _ownsNvml = false;
-        // The session is being torn down either way; a shutdown that fails has nothing left to clean up.
-        try { _ = NvmlShutdown(); } catch { }
-    }
+    internal double? ReadGpuPowerLimitWatts() =>
+        _nvml?.Read(limitOnly: true)?.LimitMw is > 0 and var limit ? Math.Round(limit / 1000.0, 1) : null;
 
     public double GetNativeCpuUsage()
     {
@@ -449,7 +252,7 @@ public class HardwareMonitorService : IDisposable
     /// </remarks>
     internal GpuEngineReading? SampleGpuEngines()
     {
-        if (!DisplayInUse) return _lastEngines;
+        if (!DisplayInUse) return _lastEngines is { } last ? last with { DiscreteBusy = false } : null;
 
         var reading = GpuEngineProvider != null
             ? GpuEngineProvider()
@@ -483,93 +286,24 @@ public class HardwareMonitorService : IDisposable
         // A usage the service already reported (GPU1_USAGE) is the primary source and is kept.
         string gpuUsageSource = data.GpuUsage > 0 ? "firmware" : "unavailable";
 
-        // 1. Retry NVML initialization when dGPU wakes from RTD3 deep sleep
-        if (mayQueryNvml && _allowNvml && (!_nvmlInitialized || _gpuDevice == IntPtr.Zero))
+        var gpu = mayQueryNvml ? _nvml?.Read() : null;
+        data.GpuMetricsAvailable = gpu?.PowerMw != null;
+        data.GpuPowerWatts = Math.Round((gpu?.PowerMw ?? 0) / 1000.0, 1);
+        if (gpu != null)
         {
-            if (_lastNvmlRetryAt == TimeSpan.MinValue
-                || (_nvmlClock.Elapsed - _lastNvmlRetryAt).TotalSeconds >= NvmlRetryDelaySeconds)
+            data.VramUsedMB = Math.Round(gpu.UsedBytes / (1024.0 * 1024.0));
+            data.VramTotalMB = Math.Round(gpu.TotalBytes / (1024.0 * 1024.0));
+            if (data.GpuUsage <= 0 && gpu.Usage > 0)
             {
-                _lastNvmlRetryAt = _nvmlClock.Elapsed;
-                TryInitNvml();
-                // Back off on failure: a machine whose driver never answers must not be probed every four seconds.
-                if (!_nvmlInitialized) _nvmlFailureCount = Math.Min(_nvmlFailureCount + 1, 5);
+                data.GpuUsage = gpu.Usage;
+                gpuUsageSource = "NVML";
             }
-        }
-
-        // 2. GPU Wattage, VRAM, Frequency, and Temperature via NVML
-        if (mayQueryNvml && _nvmlInitialized && _gpuDevice != IntPtr.Zero)
-        {
-            try
+            if (gpu.ClockMhz > 0) data.GpuFrequencyMHz = gpu.ClockMhz;
+            if (data.GpuTemperature <= 0 && gpu.Temperature > 0)
             {
-                int power = NvmlDeviceGetPowerUsage(_gpuDevice, out uint milliwatts);
-                if (power == 0)
-                {
-                    data.GpuPowerWatts = Math.Round(milliwatts / 1000.0, 1);
-                    data.GpuMetricsAvailable = true;
-                }
-                else
-                {
-                    // The query failed: the value is unknown, not zero.
-                    data.GpuPowerWatts = 0.0;
-                    data.GpuMetricsAvailable = false;
-                }
-
-                // The card answered "I am not here". Every further query would wake it for an answer that is not
-                // there, so the session is dropped and the retry backoff applies: the next attempt waits instead of
-                // asking again on the next tick, which is what kept a sleeping dGPU out of D3cold for the whole
-                // session.
-                if (IsDeviceUnavailable(power))
-                {
-                    ResetNvmlSession();
-                    _nvmlFailureCount = Math.Min(_nvmlFailureCount + 1, 5);
-                    _lastNvmlRetryAt = _nvmlClock.Elapsed;
-                }
-                else
-                {
-                    if (NvmlDeviceGetMemoryInfo(_gpuDevice, out NvmlMemory mem) == 0)
-                    {
-                        data.VramUsedMB = Math.Round(mem.Used / (1024.0 * 1024.0), 0);
-                        data.VramTotalMB = Math.Round(mem.Total / (1024.0 * 1024.0), 0);
-                    }
-
-                    if (data.GpuUsage <= 0 && NvmlDeviceGetUtilizationRates(_gpuDevice, out var utilization) == 0
-                        && utilization.Gpu <= 100)
-                    {
-                        data.GpuUsage = utilization.Gpu;
-                        if (utilization.Gpu > 0) gpuUsageSource = "NVML";
-                    }
-
-                    // Query GPU Graphics Clock (Type 0 = Graphics)
-                    if (NvmlDeviceGetClockInfo(_gpuDevice, 0, out uint clockMhz) == 0)
-                    {
-                        data.GpuFrequencyMHz = clockMhz;
-                    }
-
-                    // If GPU temperature was unpopulated (e.g. AASSvc disconnected), query NVML
-                    if (data.GpuTemperature <= 0)
-                    {
-                        if (NvmlDeviceGetTemperature(_gpuDevice, 0, out uint tempC) == 0)
-                        {
-                            data.GpuTemperature = (int)tempC;
-                            gpuTemperatureFromNvml = tempC > 0;
-                        }
-                    }
-                }
+                data.GpuTemperature = (int)gpu.Temperature;
+                gpuTemperatureFromNvml = true;
             }
-            catch
-            {
-                // NVML communication failed (e.g. RTD3 transition). Drop the session so the retry path calls
-                // NvmlInit again rather than reusing a handle the driver has already forgotten.
-                ResetNvmlSession();
-                _nvmlFailureCount = Math.Min(_nvmlFailureCount + 1, 5);
-                _lastNvmlRetryAt = _nvmlClock.Elapsed;
-                data.GpuMetricsAvailable = false;
-            }
-        }
-        else
-        {
-            data.GpuPowerWatts = 0.0;
-            data.GpuMetricsAvailable = false;
         }
 
         // 2b. GPU usage from the engine counters when neither the service nor NVML gave one. This is the reading
@@ -678,12 +412,12 @@ public class HardwareMonitorService : IDisposable
         if (ThermalZoneProvider != null) return ThermalZoneProvider();
 
         if (_lastThermalProbeAt != TimeSpan.MinValue
-            && (_nvmlClock.Elapsed - _lastThermalProbeAt) < ThermalProbeInterval)
+            && (_clock.Elapsed - _lastThermalProbeAt) < ThermalProbeInterval)
         {
             return _lastThermalCelsius;
         }
 
-        _lastThermalProbeAt = _nvmlClock.Elapsed;
+        _lastThermalProbeAt = _clock.Elapsed;
         _lastThermalCelsius = WindowsTelemetryFallbacks.CpuTemperatureCelsius();
         return _lastThermalCelsius;
     }
@@ -707,16 +441,6 @@ public class HardwareMonitorService : IDisposable
         // The PDH query is a handle in this process; closing it is all the cleanup it needs.
         Interlocked.Exchange(ref _gpuEngineSampler, null)?.Dispose();
 
-        if (_ownsNvml)
-        {
-            _ownsNvml = false;
-            try
-            {
-                _ = NvmlShutdown();
-            }
-            catch { }
-            _nvmlInitialized = false;
-            _gpuDevice = IntPtr.Zero;
-        }
+        _nvml?.Dispose();
     }
 }

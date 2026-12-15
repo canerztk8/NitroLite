@@ -10,6 +10,20 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-15
+
+### Fixed
+
+- On Windows, an NVIDIA driver reset could close NitroLite during a GPU power reading. A separate process now
+  handles NVIDIA sensor reads. If it stops responding or exits, NitroLite continues using available Windows
+  and firmware sensors and retries later. GPU readings may briefly be unavailable.
+- When Acer telemetry is unavailable, NitroLite now processes the fallback sample once. A GPU usage reading
+  cached before the window went into the tray no longer counts as evidence that the GPU is awake.
+- Opening NitroLite while the tray instance is still starting now brings the window forward even if the
+  request arrives before the instance starts listening.
+- The Windows startup switch now shows off when the scheduled task or its sign-in trigger is disabled,
+  the trigger is missing, or the executable has moved away from its registered path.
+
 ## [1.4.7] - 2026-12-12
 
 ### Changed

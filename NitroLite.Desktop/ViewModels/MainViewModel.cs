@@ -8208,16 +8208,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // report load, clocks and memory, which is what keeps the page useful on a machine whose Acer service is
             // missing; the temperatures stay at zero, and zero is what the page reads as "no reading".
             bool backendMissing = data == null;
-            data ??= _monitor?.CreateFallback();
+            // The fallback is already complete. Enriching it again polls the GPU twice and
+            // relabels OS temperatures as firmware readings. Keep driver waits off the UI.
+            if (_monitor != null)
+            {
+                var firmware = data;
+                data = await Task.Run(() =>
+                {
+                    if (firmware == null) return _monitor.CreateFallback();
+                    _monitor.Enrich(firmware);
+                    return firmware;
+                }).ConfigureAwait(true);
+                if (_disposed) return;
+            }
             if (data == null)
             {
                 _sensorHistory.Record(null, DateTime.UtcNow, true, false, _sensorTrust.RuntimeVerified, SensorTrustRefusal.NoSample);
                 return;
             }
-
-            // The backend answers sensors; the model strings, load, package watts, VRAM and RAM come from the platform
-            // monitor. Enriching here rather than in the backend keeps the Acer transport free of OS-specific reads.
-            _monitor?.Enrich(data);
 
             // The fan loop reads the temperature and where it came from as one immutable pair, published before the
             // page's property moves. Two separate fields let a step on the loop's thread pair a new thermal-zone value

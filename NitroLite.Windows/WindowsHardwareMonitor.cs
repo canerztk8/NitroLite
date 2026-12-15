@@ -13,8 +13,7 @@ namespace NitroLite.Windows;
 /// service is missing still shows a useful page.
 /// </para>
 /// <para>
-/// The service is created lazily and only once: constructing it initialises NVML, which is a driver call, and the
-/// window must open before that finishes.
+/// The monitor and the mode observer share one isolated NVIDIA reader. It starts only for an awake GPU.
 /// </para>
 /// </remarks>
 public sealed class WindowsHardwareMonitor : IHardwareMonitor, IDisposable
@@ -122,6 +121,8 @@ public sealed class WindowsHardwareMonitor : IHardwareMonitor, IDisposable
         }
     }
 
+    public double? TryReadGpuPowerLimitWatts() => _disposed ? null : _monitor.Value.ReadGpuPowerLimitWatts();
+
     public void Enrich(MonitorData data)
     {
         if (data == null || _disposed) return;
@@ -164,8 +165,8 @@ public sealed class WindowsHardwareMonitor : IHardwareMonitor, IDisposable
             var monitor = _monitor.Value;
             var info = Info;
 
-            // NVML is only touched when the machine is on the charger: waking the dGPU every second on battery is
-            // exactly the trap the fallback exists to avoid.
+            // Only a fresh busy-engine reading can justify querying the GPU without Acer telemetry.
+            if (info.CpuMaxClockMhz > 0) monitor.CpuReferenceFrequencyMHz = info.CpuMaxClockMhz;
             data = monitor.CreateFallbackMonitorData(allowNvml: false);
 
             if (data.CpuCores <= 0 && info.CpuThreads > 0) data.CpuCores = info.CpuThreads;

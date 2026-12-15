@@ -1,12 +1,15 @@
-﻿using NitroLite.Core;
+using NitroLite.Core;
 
 
 namespace NitroLite.Tests;
 
 sealed class Program
 {
-    static async Task<int> Main()
+    static async Task<int> Main(string[] args)
     {
+        if (args is ["--fake-nvml", var behavior])
+            return NvmlIsolationTests.Serve(behavior);
+
         int failedTests = 0;
         Console.WriteLine("==================================================");
         Console.WriteLine("  NITROLITE STORAGE & THERMAL HEALTH TEST SUITE   ");
@@ -331,7 +334,7 @@ sealed class Program
             t.TryScanJsonCompleteness_DetectsBalancedBracesWithoutStringAllocations();
             t.TryScanJsonCompleteness_IgnoresBracesInsideStringsAndEscapes();
             t.AcerAgentClient_MaxResponseSizeEnforced();
-            t.HardwareMonitorService_PInvokeMethods_HaveDefaultDllImportSearchPathsSystem32();
+            t.NvmlWorker_PInvokeMethods_HaveDefaultDllImportSearchPathsSystem32();
             t.TelemetryReportLoop_MonotonicTickCondition_ExecutesStrictlyEvery5Ticks();
             t.SettingsManager_SaveAtomic_ReplacesFileWithoutCorruption();
             t.SettingsManager_LoadWithFallback_RecoversFromCorruptedSettings();

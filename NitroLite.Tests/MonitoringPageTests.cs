@@ -74,6 +74,8 @@ public class MonitoringPageTests
     /// <summary>A monitor that answers every field, so a missing row is a wiring bug rather than a quiet platform.</summary>
     private sealed class FakeMonitor : IHardwareMonitor
     {
+        public int EnrichCount { get; private set; }
+
         public bool IsAvailable => true;
 
         public MonitorInfo Info { get; } = new()
@@ -89,6 +91,7 @@ public class MonitoringPageTests
 
         public void Enrich(MonitorData data)
         {
+            EnrichCount++;
             data.CpuName = Info.CpuName;
             data.GpuName = Info.GpuName;
             data.CpuCores = 16;
@@ -104,7 +107,12 @@ public class MonitoringPageTests
             data.RamTotalMB = 32768;
         }
 
-        public MonitorData CreateFallback() => new();
+        public MonitorData CreateFallback()
+        {
+            var data = new MonitorData();
+            Enrich(data);
+            return data;
+        }
     }
 
     /// <summary>A cleaner that reports a fixed result, so the card's wording can be asserted without a real tool.</summary>
@@ -232,6 +240,15 @@ public class MonitoringPageTests
     }
 
     // ---------------------------------------------------------------- 1. the cards
+
+    [Fact]
+    public async Task MissingBackend_UsesOneCompleteFallbackSample()
+    {
+        var monitor = new FakeMonitor();
+        using var vm = Create(monitor: monitor, hardware: new StubHardware { Sample = null! });
+        await vm.RefreshTelemetryAsync();
+        Assert.Equal(1, monitor.EnrichCount);
+    }
 
     [Fact]
     public async Task MonitorData_AllFieldsExposed()

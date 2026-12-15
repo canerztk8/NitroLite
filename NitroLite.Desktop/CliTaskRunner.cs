@@ -155,7 +155,7 @@ public static class CliTaskRunner
     public static readonly string[] KnownFlags =
     [
         "--cli", "--autostart", "--minimized", "--restart", "--hardware-report", "--linux-capture",
-        "--linux-helper", "--linux-selftest", "--wmi-worker", "--pipe", "--parent-pid", "--pssvc-sensors",
+        "--linux-helper", "--linux-selftest", "--wmi-worker", "--nvml-worker", "--pipe", "--parent-pid", "--pssvc-sensors",
         "--agent-capabilities",
         "--mode", "--fan", "--profile", "--yes", "-y", "--force", "--socket",
         "--mcp", "--mcp-listen", "--mcp-port"
