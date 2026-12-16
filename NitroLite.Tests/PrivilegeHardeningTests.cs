@@ -420,7 +420,7 @@ public class PrivilegeHardeningTests
 
         var registration = await adapter.ReconcileRegistrationAsync();
 
-        Assert.Equal(AutoStartRegistration.None, registration);
+        Assert.Equal(AutoStartRegistration.Removed, registration);
         Assert.Contains(runner.Calls, call => call.Arguments.StartsWith("/Delete /TN", StringComparison.Ordinal));
         // Already elevated: the removal raises no prompt.
         Assert.All(runner.Calls, call => Assert.False(call.Elevate));

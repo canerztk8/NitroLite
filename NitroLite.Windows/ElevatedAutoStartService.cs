@@ -93,6 +93,14 @@ public sealed class ElevatedAutoStartService : IAutoStartService
         AppLog.Warn("Removing the registered autostart task",
             "Its target can be changed without an administrator token, so the task must not be relied on.");
         bool removed = await DisableAsync(cancellationToken).ConfigureAwait(false);
-        return removed ? AutoStartRegistration.None : AutoStartRegistration.Untrusted;
+
+        // Removed, not None: the user did not ask for this, so the settings page has to be able to say it happened.
+        return removed ? AutoStartRegistration.Removed : AutoStartRegistration.Untrusted;
     }
+
+    /// <inheritdoc />
+    public AutoStartRefusal PreflightLocation() => _service.PreflightLocation();
+
+    /// <inheritdoc />
+    public bool IsPlainFallbackSafe() => _service.IsPlainFallbackSafe();
 }
