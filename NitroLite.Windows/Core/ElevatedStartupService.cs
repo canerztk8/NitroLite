@@ -95,6 +95,7 @@ public sealed class ElevatedStartupService
     private readonly Func<string> _tempFilePath;
     private readonly Func<string, string, string, string, string?> _registerTask;
     private readonly Func<string, AutoStartRefusal> _checkLocation;
+    private readonly Func<string, bool> _plainFallbackTrusted;
 
     /// <summary>
     /// Every dependency is injectable so the XML, the mutual exclusion and the cancelled prompt can be tested without
@@ -118,7 +119,8 @@ public sealed class ElevatedStartupService
         Func<string?>? userId = null,
         Func<string>? tempFilePath = null,
         Func<string, string, string, string, string?>? registerTask = null,
-        Func<string, AutoStartRefusal>? checkLocation = null)
+        Func<string, AutoStartRefusal>? checkLocation = null,
+        Func<string, bool>? plainFallbackTrusted = null)
     {
         _runner = runner ?? new ProcessRunner();
         _isElevated = isElevated ?? MemoryCleanerService.IsRunningAsAdministrator;
@@ -127,6 +129,7 @@ public sealed class ElevatedStartupService
         _tempFilePath = tempFilePath ?? (() => Path.Combine(Path.GetTempPath(), $"nitrolite-task-{Guid.NewGuid():N}.xml"));
         _registerTask = registerTask ?? TryRegisterWithCom;
         _checkLocation = checkLocation ?? CheckLocation;
+        _plainFallbackTrusted = plainFallbackTrusted ?? (path => DirectoryTrust.IsExecutableTrusted(path));
     }
 
     /// <summary>True when this process already holds an administrator token, so a change raises no prompt.</summary>
@@ -490,6 +493,55 @@ public sealed class ElevatedStartupService
     }
 
     /// <summary>
+    /// Whether the elevated entry may be registered from where this executable sits, answered without registering,
+    /// deleting or recording anything: the same verdict <see cref="EnableAsync"/> reaches, so the settings page can
+    /// offer the ordinary sign-in entry before the user has clicked a switch that would be refused. An unknown path is
+    /// answered <see cref="AutoStartRefusal.None"/> here; enabling reports that failure itself.
+    /// </summary>
+    public AutoStartRefusal PreflightLocation()
+    {
+        string? exePath = _executablePath();
+        return string.IsNullOrWhiteSpace(exePath) ? AutoStartRefusal.None : JudgeLocation(exePath);
+    }
+
+    /// <summary>
+    /// True when the ordinary Run entry may be offered because the elevated one is refused for the location: no other
+    /// account can change the executable or anything above it. This is the predicate the elevated WMI helper is
+    /// launched behind (<see cref="DirectoryTrust.IsExecutableTrusted(string)"/>), so the two agree about which paths
+    /// hand out a launch as this user. Reads permissions only; an unknown path is not safe.
+    /// </summary>
+    public bool IsPlainFallbackSafe()
+    {
+        string? exePath = _executablePath();
+        return !string.IsNullOrWhiteSpace(exePath) && _plainFallbackTrusted(exePath);
+    }
+
+    /// <summary>
+    /// The one place the location is judged, for both <see cref="EnableAsync"/> and <see cref="PreflightLocation"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A copy running out of a temp folder or Downloads is not a program the user installed: it is a file that will be
+    /// gone, or replaced, by the time the task fires. Registering it with HighestAvailable would hand whatever ends up
+    /// at that path an elevated logon start.
+    /// </para>
+    /// <para>
+    /// That name test is not an access test. A folder such as C:\WinTools is neither temp nor Downloads, yet on a stock
+    /// Windows the drive root grants Authenticated Users modify to everything created beneath it, so any local account
+    /// can replace the executable between this check and the logon that runs it. The task is registered at
+    /// HighestAvailable, so that replacement would run with an administrator token and no prompt.
+    /// </para>
+    /// <para>
+    /// The second question is the one the audit added: the signed-in user's own processes, at medium integrity, must
+    /// not be able to change the file either. The task runs at sign-in with no prompt, so a folder under the profile —
+    /// which the UAC-asking helper path accepts, because the user approves that launch every time — is not a home for
+    /// it.
+    /// </para>
+    /// </remarks>
+    private AutoStartRefusal JudgeLocation(string exePath) =>
+        IsUnsafeAutostartLocation(exePath) ? AutoStartRefusal.DownloadOrTempFolder : _checkLocation(exePath);
+
+    /// <summary>
     /// Registers the task and removes the standard Run entry, so logon starts NitroLite once. Returns
     /// <see cref="ElevatedStartupOutcome.Cancelled"/> when the user declined the prompt, having changed nothing.
     /// </summary>
@@ -509,34 +561,21 @@ public sealed class ElevatedStartupService
                 $"{exePath} (expected: {ExpectedExecutableName})");
         }
 
-        // A copy running out of a temp folder or Downloads is not a program the user installed: it is a file that
-        // will be gone, or replaced, by the time the task fires. Registering it with HighestAvailable would hand
-        // whatever ends up at that path an elevated logon start.
-        if (IsUnsafeAutostartLocation(exePath))
-        {
-            var refused = Fail("the executable runs from a temporary or download folder, so it must not be registered " +
-                               $"for autostart: {exePath}");
-            LastRefusal = AutoStartRefusal.DownloadOrTempFolder;
-            return refused;
-        }
-
-        // The temp/Downloads test above is a name test, and a name test is not an access test. A folder such as
-        // C:\WinTools is neither temp nor Downloads, yet on a stock Windows the drive root grants Authenticated Users
-        // modify to everything created beneath it, so any local account can replace the executable between this check
-        // and the logon that runs it. The task is registered at HighestAvailable, so that replacement would run with
-        // an administrator token and no prompt.
-        //
-        // The second question is the one the audit added: the signed-in user's own processes, at medium integrity,
-        // must not be able to change the file either. The task runs at sign-in with no prompt, so a folder under the
-        // profile — which the UAC-asking helper path accepts, because the user approves that launch every time — is
-        // not a home for it.
-        var location = _checkLocation(exePath);
+        // The location questions live in one place (JudgeLocation) so the settings page's up-front check and this
+        // refusal can never disagree about a folder.
+        var location = JudgeLocation(exePath);
         if (location != AutoStartRefusal.None)
         {
-            string why = location == AutoStartRefusal.WritableFolder
-                ? "the executable sits in a folder another local account can write to"
-                : "the executable sits in a folder the signed-in user can change without an administrator token";
-            var refused = Fail($"{why}, so it must not be registered for an elevated autostart: {exePath}");
+            string why = location switch
+            {
+                AutoStartRefusal.DownloadOrTempFolder =>
+                    "the executable runs from a temporary or download folder, so it must not be registered for autostart",
+                AutoStartRefusal.WritableFolder =>
+                    "the executable sits in a folder another local account can write to, so it must not be registered for an elevated autostart",
+                _ =>
+                    "the executable sits in a folder the signed-in user can change without an administrator token, so it must not be registered for an elevated autostart"
+            };
+            var refused = Fail($"{why}: {exePath}");
             LastRefusal = location;
             return refused;
         }

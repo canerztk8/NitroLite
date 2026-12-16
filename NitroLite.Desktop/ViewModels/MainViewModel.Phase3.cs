@@ -625,15 +625,46 @@ public sealed partial class MainViewModel
     public bool StartupAvailable => RunAtStartupAvailable || AutoStartAvailable;
 
     /// <summary>
-    /// True when the plain sign-in entry is the only way to start with the session, so its row is worth a line.
+    /// True when the plain sign-in entry is worth a row: it is the only way to start with the session, or the elevated
+    /// entry cannot be used from where NitroLite sits, or the plain entry already exists and must be switchable off.
     /// </summary>
     /// <remarks>
     /// On Windows the elevated Task Scheduler entry is strictly better — it starts without a UAC prompt and it can start
     /// in the tray — so offering both was two switches for one decision, and the page now shows only the better one.
     /// Linux has no elevated entry at all (<c>AppHost</c> wires <c>LinuxRunAtStartupService</c> and leaves the other
     /// null), so there the plain entry is the whole feature and hiding it would remove autostart entirely.
+    /// <para>
+    /// The same is true on Windows when the elevated entry is refused for the install location and no other account can
+    /// change the executable (issue 25: a copy on the Desktop). The elevated task may not point at a file the signed-in
+    /// user can replace, but the plain entry carries no administrator token (<c>app.manifest</c> is <c>asInvoker</c>;
+    /// the elevated WMI helper still asks for approval when it is needed), so it is the way out. Where another account
+    /// can write (a folder under C:\, a shared Temp) the plain entry would run that account's file as this user at
+    /// every sign-in, so the row is not offered there.
+    /// </para>
+    /// <para>
+    /// While the elevated switch is on the plain row stays hidden, so one click cannot register both and start
+    /// NitroLite twice; turning the plain entry on removes the task anyway. The one edge left is an untrusted task that
+    /// is still registered because this process is not elevated: the row stays hidden until the user turns the elevated
+    /// switch off, which is what <c>AutoStartRegistrationUntrusted</c> tells them to do. A plain entry that already
+    /// exists is always shown, so it can be turned off.
+    /// </para>
     /// </remarks>
-    public bool ShowRunAtStartupRow => RunAtStartupAvailable && !AutoStartAvailable;
+    public bool ShowRunAtStartupRow =>
+        RunAtStartupAvailable && (!AutoStartAvailable || _runAtStartupOn || (_elevatedBlockedByLocation && !_autoStartOn));
+
+    private bool _elevatedBlockedByLocation;
+    private bool _skipRunReapply;
+
+    /// <summary>
+    /// Records whether the elevated entry is refused for this install location AND the plain entry is a safe stand-in,
+    /// and refreshes the row.
+    /// </summary>
+    private void SetElevatedBlockedByLocation(bool blocked)
+    {
+        if (_elevatedBlockedByLocation == blocked) return;
+        _elevatedBlockedByLocation = blocked;
+        Raise(nameof(ShowRunAtStartupRow));
+    }
 
     /// <summary>The plain <c>HKCU\...\Run</c> entry. Turning it on removes the elevated task, and the other way round.</summary>
     public bool RunAtStartupOn
@@ -642,6 +673,7 @@ public sealed partial class MainViewModel
         set
         {
             if (!Set(ref _runAtStartupOn, value)) return;
+            Raise(nameof(ShowRunAtStartupRow));
             _ = ApplyRunAtStartupAsync(value);
         }
     }
@@ -661,7 +693,9 @@ public sealed partial class MainViewModel
             SaveSettings();
 
             // The flag lives in the registered command line, so an entry that is already there has to be rewritten.
-            if (_runAtStartupOn) _ = ApplyRunAtStartupAsync(true);
+            // Not while the elevated switch is what set it: that write is racing the elevated enable, and ends by
+            // removing the task it just created (the plain entry's write calls DisableAsync).
+            if (_runAtStartupOn && !_skipRunReapply) _ = ApplyRunAtStartupAsync(true);
         }
     }
 
@@ -1611,7 +1645,7 @@ public sealed partial class MainViewModel
         try
         {
             var enabled = await _runAtStartup.IsEnabledAsync().ConfigureAwait(true);
-            Set(ref _runAtStartupOn, enabled, nameof(RunAtStartupOn));
+            if (Set(ref _runAtStartupOn, enabled, nameof(RunAtStartupOn))) Raise(nameof(ShowRunAtStartupRow));
         }
         catch (Exception ex)
         {
@@ -1637,9 +1671,17 @@ public sealed partial class MainViewModel
 
             // Two registrations would start NitroLite twice at logon, so the elevated task is removed when the plain
             // entry takes over.
+            // Only when there is one: removing a task that is not there still raises the elevation prompt, and a
+            // confirmed prompt then rewrites the Run entry with the wrong minimised flag.
             if (enabled && _autoStart != null)
             {
-                try { await _autoStart.DisableAsync().ConfigureAwait(true); }
+                try
+                {
+                    if (await _autoStart.IsEnabledAsync().ConfigureAwait(true))
+                    {
+                        await _autoStart.DisableAsync().ConfigureAwait(true);
+                    }
+                }
                 catch (Exception ex) { AppLog.Warn("The administrator task could not be removed", ex.Message); }
             }
 

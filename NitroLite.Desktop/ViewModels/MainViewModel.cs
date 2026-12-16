@@ -5573,11 +5573,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (!Set(ref _autoStartOn, value)) return;
+            Raise(nameof(ShowRunAtStartupRow));
 
             // Turning the elevated entry on also puts the app in the tray. The entry exists so the window does not
             // appear at sign-in, and a user who has to find a second switch to get that has been given half a feature.
             // The flag lives in the registered command line, so it is set before the entry is written.
-            if (value && !_settings.StartMinimized) StartMinimizedOn = true;
+            if (value && !_settings.StartMinimized)
+            {
+                _skipRunReapply = true;
+                try { StartMinimizedOn = true; }
+                finally { _skipRunReapply = false; }
+            }
 
             if (!_suppressWrite) _ = ApplyAutoStartAsync(value);
         }
@@ -9374,6 +9380,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 };
 
             await RefreshAutoStartAsync().ConfigureAwait(true);
+
+            // The elevated enable removes the plain entry, so its switch has to be read again.
+            if (ok && enable) await RefreshRunAtStartupAsync().ConfigureAwait(true);
+
+            // The click itself can be what finds out (a service with no up-front check), so a location refusal also
+            // opens the way to the plain sign-in row, but only where that entry is safe. After the refresh, which
+            // recomputes the flag from the preflight.
+            if (!ok && _autoStart.LastRefusal is AutoStartRefusal.DownloadOrTempFolder
+                    or AutoStartRefusal.WritableFolder or AutoStartRefusal.UserWritableFolder
+                && _autoStart.IsPlainFallbackSafe())
+            {
+                SetElevatedBlockedByLocation(true);
+            }
         }
         catch (Exception ex)
         {
@@ -9473,11 +9492,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 await _autoStart.ReconcileRegistrationAsync().ConfigureAwait(true);
             bool enabled = await _autoStart.IsEnabledAsync().ConfigureAwait(true);
 
+            // Asked once per refresh (startup and after each change): the check logs why it refused, and a refusal
+            // per UI redraw would flood the log. Only this install's own location decides: a removed task may have
+            // pointed at an old copy elsewhere, so a removal changes the status text and nothing else.
+            bool blocked = _autoStart.PreflightLocation() != AutoStartRefusal.None
+                           && _autoStart.IsPlainFallbackSafe();
+
             SyncControls(() => AutoStartOn = enabled);
+            SetElevatedBlockedByLocation(blocked);
 
             if (registration == AutoStartRegistration.Untrusted && enabled)
             {
                 AutoStartStatus = Labels.AutoStartRegistrationUntrusted;
+            }
+            else if (registration == AutoStartRegistration.Removed && !enabled)
+            {
+                // Removed without being asked, so it is said here: the switch going quietly to off was the whole bug.
+                AutoStartStatus = Labels.AutoStartRegistrationRemoved;
             }
         }
         catch (Exception ex)

@@ -134,7 +134,11 @@ public sealed class ShellLabels
 
     // The sign-in task runs NitroLite with an administrator token and no prompt, so it is registered only for an
     // install nobody but an administrator can change. Every refusal below says where that is: a folder under the
-    // profile is not one, which is why none of them sends the user to %LOCALAPPDATA%.
+    // profile is not one, which is why none of them sends the user to %LOCALAPPDATA%. Only the user-writable refusal names
+    // the ordinary "Windows açılışında otomatik çalıştır" row (above the elevated one in SettingsView): that entry runs
+    // the file as the signed-in user, which is safe only where no OTHER account can change it, and a folder another
+    // account can write to or a temp folder is not that. Nothing starts with a prompt at sign-in on its own, which an
+    // earlier wording wrongly promised.
     public string AutoStartRefusedDownloadFolder => Loc.T(
         "NitroLite İndirilenler ya da geçici bir klasörden çalışıyor, bu yüzden UAC'siz otomatik başlatmaya eklenmiyor. NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurup tekrar deneyin.");
 
@@ -142,10 +146,13 @@ public sealed class ShellLabels
         "NitroLite başka hesapların değiştirebileceği bir klasörde, bu yüzden UAC'siz otomatik başlatmaya eklenmiyor. NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurup tekrar deneyin.");
 
     public string AutoStartRefusedUserWritableFolder => Loc.T(
-        "NitroLite, hesabınızın değiştirebileceği bir klasörden çalışıyor. Bu tür bir klasördeki dosyalar UAC'siz otomatik başlatılamaz: NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun. O zamana kadar NitroLite her açılışta yönetici onayı ister.");
+        "NitroLite, hesabınızın değiştirebileceği bir klasörden çalışıyor. Bu tür bir klasördeki dosyalar UAC'siz otomatik başlatılamaz. Onun yerine yukarıdaki \"Windows açılışında otomatik çalıştır\" seçeneğini kullanabilirsiniz (donanım denetimi için her açılışta yönetici onayı ister) ya da NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun.");
 
     public string AutoStartRegistrationUntrusted => Loc.T(
         "Oturum açılışında NitroLite'ı yönetici olarak başlatan bir kayıt duruyor. NitroLite'ın klasörü hesabınız tarafından değiştirilebildiği ya da denetlenemediği için bu kayıt güvenilmez sayılıyor. Kaydı kaldırmak için anahtarı kapatın (yönetici onayı gerekir). UAC'siz otomatik başlatma için NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun.");
+
+    public string AutoStartRegistrationRemoved => Loc.T(
+        "Oturum açılışında NitroLite'ı yönetici olarak başlatan bir kayıt kaldırıldı: hedefi güvenilir bulunmadı (yönetici olmayan biri tarafından değiştirilebiliyor ya da denetlenemedi). Otomatik başlatmayı yeniden açabilirsiniz; bu klasörden açılamıyorsa NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun.");
 
     public string AutoRefreshRate => Loc.T("Pilde otomatik 60 Hz'e düşür");
     public string RefreshRateLowered => Loc.T("Pil gücünde panel 60 Hz'e düşürüldü.");

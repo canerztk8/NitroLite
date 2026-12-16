@@ -48,7 +48,13 @@ public enum AutoStartRegistration
     /// Registered, but its target can be changed without an administrator, or could not be checked. Such an entry
     /// still launches NitroLite with an administrator token at sign-in, so it is reported rather than relied on.
     /// </summary>
-    Untrusted = 2
+    Untrusted = 2,
+
+    /// <summary>
+    /// An untrusted entry was found and removed by this very call, so nothing is registered now. Distinct from
+    /// <see cref="None"/> because the user never asked for the removal: the settings page has to say it happened.
+    /// </summary>
+    Removed = 3
 }
 
 public interface IAutoStartService
@@ -71,9 +77,10 @@ public interface IAutoStartService
     /// <summary>
     /// Reads the registered entry, and removes it without a prompt when it must not be relied on and this process is
     /// already elevated. Answers what is registered once the call returns: <see cref="AutoStartRegistration.None"/>
-    /// when nothing is left, <see cref="AutoStartRegistration.Trusted"/> when the entry may stay, and
+    /// when nothing was there, <see cref="AutoStartRegistration.Trusted"/> when the entry may stay,
     /// <see cref="AutoStartRegistration.Untrusted"/> when an entry that must not be relied on is still there because
-    /// removing it would have needed a prompt the user did not ask for.
+    /// removing it would have needed a prompt the user did not ask for, and <see cref="AutoStartRegistration.Removed"/>
+    /// when such an entry was found and deleted by this call (nothing is registered afterwards).
     /// </summary>
     /// <remarks>
     /// An entry left by an earlier build may point at a folder the user can change. This build refuses to create
@@ -81,4 +88,20 @@ public interface IAutoStartService
     /// </remarks>
     Task<AutoStartRegistration> ReconcileRegistrationAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(AutoStartRegistration.None);
+
+    /// <summary>
+    /// Whether the sign-in entry can be used from where NitroLite sits, answered up front and without changing
+    /// anything: <see cref="AutoStartRefusal.None"/> when it can, otherwise the location refusal
+    /// <see cref="EnableAsync"/> would end with. The settings page asks at startup so the ordinary sign-in row can be
+    /// offered as the way out before the user has clicked a switch that was never going to work.
+    /// </summary>
+    AutoStartRefusal PreflightLocation() => AutoStartRefusal.None;
+
+    /// <summary>
+    /// True when the ordinary per-user sign-in entry may stand in for a refused elevated one: no other account can
+    /// change the executable. That entry runs whatever is at the path as this user at every sign-in, so a folder
+    /// another account can write to (a directory under C:\, a shared Temp) would turn the fallback into a way from
+    /// that account to this one. Answered without changing anything; false by default.
+    /// </summary>
+    bool IsPlainFallbackSafe() => false;
 }
