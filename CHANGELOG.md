@@ -10,6 +10,20 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-12-17
+
+### Fixed
+
+- On Windows, when NitroLite runs from a folder your account can change (for example the Desktop), the
+  administrator autostart through Task Scheduler is still refused, as before. The settings page now offers
+  the ordinary "start with Windows" option instead, and the refusal message points to it. That option does
+  not start NitroLite with administrator rights; hardware control asks for approval as usual. It is not
+  offered from a folder that other accounts can write to (issue #25).
+- When NitroLite removes an earlier administrator autostart entry because its target could not be trusted,
+  the settings page now says so instead of turning the switch off silently.
+- Turning on the ordinary autostart option no longer shows an administrator prompt to remove a scheduled
+  task that does not exist.
+
 ## [1.4.8] - 2026-12-15
 
 ### Fixed
