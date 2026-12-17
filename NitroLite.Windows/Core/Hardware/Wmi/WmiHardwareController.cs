@@ -244,6 +244,7 @@ public sealed class WmiHardwareController : IHardwareController
             ServiceAvailable = true,
             FanControl = ReadBool(data, "fanControl"),
             OperatingModeControl = DirectModeWriteAvailable && ReadBool(data, "operatingMode"),
+            ModeSetterMissing = ReadBool(data, "modeSetterMissing"),
             MuxSwitch = ReadBool(data, "muxSwitch"),
             MuxSwitchOverWmi = ReadNullableBool(data, "wmiMuxSwitch"),
             BatteryChargeLimit = ReadBool(data, "batteryLimit"),

@@ -324,6 +324,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             }
         }
 
+        NoteFirmwareHasNoModeSetter(capabilities);
+
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
         {
             // The firmware ignores the mode command here, so the keyboard controller (or a collection that declares the
@@ -466,6 +468,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true) return await ReadNativeModeAsync(backend).ConfigureAwait(false);
+        await LearnModeSetterAsync(backend).ConfigureAwait(false);
         if (UseWindowsModes) return WindowsPowerModeMapping.ToMode(WindowsPowerMode!.Read(), _lastWindowsMode);
 
         return await backend.GetOperatingModeAsync().ConfigureAwait(false);
@@ -482,7 +485,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return await SetOperatingModeAsync(mode).ConfigureAwait(false);
 
         var direct = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false);
-        if (direct == null || UseWindowsModes || UseAcerNativeProfiles?.Invoke() == true)
+        if (direct == null) return await SetOperatingModeAsync(mode).ConfigureAwait(false);
+        if (UseAcerNativeProfiles?.Invoke() != true) await LearnModeSetterAsync(direct).ConfigureAwait(false);
+        if (UseWindowsModes || UseAcerNativeProfiles?.Invoke() == true)
             return await SetOperatingModeAsync(mode).ConfigureAwait(false);
 
         if (await direct.GetOperatingModeAsync().ConfigureAwait(false) == mode) return true;
@@ -523,6 +528,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             else route = "active backend is not the agent, pipe";
             return await AcerNativeProfiles.SetAsync(mode, route).ConfigureAwait(false);
         }
+        await LearnModeSetterAsync(backend).ConfigureAwait(false);
         if (UseWindowsModes) return SetWindowsPowerMode(mode);
 
         // The profile says the service cannot switch this model's mode: it answers "done" and the firmware ignores the
@@ -1421,7 +1427,50 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return await AcerNativeProfiles.ReadAsync().ConfigureAwait(false);
     }
 
-    private bool UseWindowsModes => WindowsPowerMode != null && ModesThroughWindows?.Invoke() == true;
+    private bool UseWindowsModes =>
+        WindowsPowerMode != null && (ModesThroughWindows?.Invoke() == true || Volatile.Read(ref _firmwareHasNoModeSetter));
+
+    /// <summary>
+    /// True when the direct-WMI helper listed the firmware's methods and <c>SetGamingMiscSetting</c> is not among them
+    /// (the AN515-53, issue 24: every mode write is MethodNotImplemented). Learned from a capability read of the helper:
+    /// the window's scan, or, for a one-shot <c>--mode</c> command and the CLI tasks that never scan, one read made by the
+    /// mode path itself (<see cref="LearnModeSetterAsync"/>). It only counts while no Acer service answers, because a
+    /// service that is up owns the mode. The keyboard-controller and native-profile routes are tested before
+    /// <see cref="UseWindowsModes"/> on every path, so they still win.
+    /// </summary>
+    private bool _firmwareHasNoModeSetter;
+
+    /// <summary>True once a helper answered a capability read, so the mode paths ask at most until then.</summary>
+    private bool _modeSetterKnown;
+
+    /// <summary>
+    /// The mode paths run before any scan in a one-shot command. When the direct helper is the active backend and its
+    /// method list has not been read yet, read it once here, so a firmware with no setter is never sent the write.
+    /// </summary>
+    private async Task LearnModeSetterAsync(IHardwareController backend)
+    {
+        if (!_activeIsWmi || Volatile.Read(ref _modeSetterKnown)) return;
+        try
+        {
+            NoteFirmwareHasNoModeSetter(await backend.GetCapabilitiesAsync().ConfigureAwait(false));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The firmware's method list could not be read for the mode", ex.Message);
+        }
+    }
+
+    private void NoteFirmwareHasNoModeSetter(HardwareCapabilities capabilities)
+    {
+        // A scan that reached no helper says nothing and keeps what an earlier one learned; an Acer service that answers
+        // clears it.
+        if (!_activeIsWmi) Volatile.Write(ref _firmwareHasNoModeSetter, false);
+        else if (capabilities.ServiceAvailable)
+        {
+            Volatile.Write(ref _firmwareHasNoModeSetter, capabilities.ModeSetterMissing);
+            Volatile.Write(ref _modeSetterKnown, true);
+        }
+    }
 
     /// <summary>The last mode written through the Windows power mode, so Turbo reads back as Turbo.</summary>
     private OperatingMode? _lastWindowsMode;

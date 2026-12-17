@@ -931,5 +931,13 @@
   "Ağdan MCP erişimine izin ver": "Permitir acceso MCP por la red",
   "Kapalıyken bir ajan sunucuyu kendisi başlatır ve yalnızca kendi süreciyle konuşur. Açıkken dinleyici 127.0.0.1'e bağlanır ve token ister; dışarıdan erişim için kendi tünelinizi kurmanız gerekir.": "Desactivado: el agente inicia el servidor por sí mismo y solo su propio proceso puede hablar con él. Activado: el escucha se enlaza a 127.0.0.1 y exige un token; acceder desde otro equipo requiere un túnel que usted configure.",
   "Ağdan MCP erişimi açık; dinleyici bir sonraki başlatmada bağlanır.": "El acceso MCP por red está activado; el escucha se enlaza en el próximo inicio.",
-  "Ağdan MCP erişimi kapalı.": "El acceso MCP por red está desactivado."
+  "Ağdan MCP erişimi kapalı.": "El acceso MCP por red está desactivado.",
+  "En iyi güç verimliliği": "Mejor eficiencia energética",
+  "En iyi performans": "Mejor rendimiento",
+  "Windows güç modu": "Modo de energía de Windows",
+  "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Este portátil no tiene modos de rendimiento de Acer. Estos botones cambian el modo de energía de Windows (Configuración › Sistema › Inicio/apagado y batería).",
+  "Daha az güç harcar; pil daha uzun gider.": "Consume menos energía; la batería dura más.",
+  "Windows'un önerdiği denge.": "El equilibrio que recomienda Windows.",
+  "Daha çok güç kullanır; daha hızlı çalışır.": "Consume más energía; funciona más rápido.",
+  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "El modo de energía de Windows no cambió. Si el plan de energía activo no es Equilibrado, Windows puede rechazar este ajuste (Configuración › Sistema › Inicio/apagado y batería)."
 }

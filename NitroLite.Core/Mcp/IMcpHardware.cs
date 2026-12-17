@@ -56,6 +56,12 @@ public sealed record McpState
     /// </summary>
     public bool ModeIsSentOnly { get; init; }
 
+    /// <summary>
+    /// True when the modes are the Windows power mode (no Acer mode exists on this laptop): <c>quiet</c> is Windows'
+    /// "Best power efficiency", <c>balanced</c> is "Balanced" and <c>performance</c> is "Best performance".
+    /// </summary>
+    public bool ModesAreWindowsPowerMode { get; init; }
+
     /// <summary>The modes the firmware advertises; empty when it did not answer, which is not "none work".</summary>
     public IReadOnlyList<OperatingMode> SupportedModes { get; init; } = Array.Empty<OperatingMode>();
 

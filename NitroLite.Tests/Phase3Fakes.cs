@@ -451,10 +451,13 @@ internal static class Phase3Fakes
 
         public Task<OperatingMode?> GetOperatingModeAsync() => Task.FromResult(ReportedMode);
 
+        /// <summary>What a mode write answers. False models a backend that refuses it.</summary>
+        public bool ModeWriteResult { get; set; } = true;
+
         public Task<bool> SetOperatingModeAsync(OperatingMode mode)
         {
             Writes.Add("mode:" + mode);
-            return Task.FromResult(true);
+            return Task.FromResult(ModeWriteResult);
         }
 
         public Task<GpuOperatingMode?> GetGpuModeAsync() => Task.FromResult<GpuOperatingMode?>(null);

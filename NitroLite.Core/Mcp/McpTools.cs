@@ -239,6 +239,7 @@ public sealed class McpToolSet : IAsyncDisposable
                 ["fanControl"] = state.FanControl,
                 ["operatingModeControl"] = state.ModeControl,
                 ["modeIsSentOnly"] = state.ModeIsSentOnly,
+                ["modesAreWindowsPowerMode"] = state.ModesAreWindowsPowerMode,
                 ["supportedModes"] = ModeNames(state.SupportedModes),
                 ["windowOwnsFans"] = state.WindowOwnsFans
             },
@@ -303,7 +304,8 @@ public sealed class McpToolSet : IAsyncDisposable
             ["mode"] = ModeName(mode),
             ["confirmed"] = outcome.Ok && outcome.Verifiable && !state.ModeIsSentOnly,
             ["detail"] = outcome.Detail
-                ?? (outcome.Ok && (state.ModeIsSentOnly || !outcome.Verifiable)
+                ?? (outcome.Ok && state.ModesAreWindowsPowerMode ? WindowsPowerModeNote
+                : outcome.Ok && (state.ModeIsSentOnly || !outcome.Verifiable)
                     ? "The mode was sent; this model's firmware cannot be asked to confirm it."
                     : null)
         };
@@ -599,6 +601,9 @@ public sealed class McpToolSet : IAsyncDisposable
             AppLog.Warn("The MCP session could not stop its fan curve", ex.Message);
         }
     }
+
+    private const string WindowsPowerModeNote =
+        "This laptop has no Acer performance modes: the mode is the Windows power mode (quiet = Best power efficiency, balanced = Balanced, performance = Best performance).";
 
     /// <summary>What a write says while the window is open, because the window's own loop can overwrite it.</summary>
     private const string WindowWarning =

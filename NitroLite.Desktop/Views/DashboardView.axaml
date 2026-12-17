@@ -132,6 +132,10 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+
+          <!-- Only where the cards drive the Windows power mode: they are not Acer modes, and the page says so. -->
+          <TextBlock Classes="hint" Text="{Binding Labels.WindowsPowerModeNote}" TextWrapping="Wrap"
+                     Margin="0,8,0,0" IsVisible="{Binding ShowWindowsPowerModeNote}" />
         </StackPanel>
       </Border>
 

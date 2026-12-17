@@ -507,6 +507,18 @@ public sealed class ShellLabels
     public string ShowCaption => Loc.T("GÖSTER");
     public string WaitingForRecording => Loc.T("Kayıt bekleniyor");
     public string PowerModes => Loc.T("Güç Modları");
+    public string WindowsPowerModeHeading => Loc.T("Windows güç modu");
+
+    /// <summary>The status hint after the Windows power mode refused a change: the usual cause is a plan that is not Balanced.</summary>
+    public string WindowsPowerModeFailedHint =>
+        Loc.T("Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).");
+
+    /// <summary>
+    /// The line under the mode cards on a laptop that has no Acer performance mode: the cards change a Windows setting,
+    /// not the laptop's own mode, and the path says where Windows keeps it.
+    /// </summary>
+    public string WindowsPowerModeNote =>
+        Loc.T("Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).");
 
     /// <summary>
     /// The line above the mode tiles when the backend cannot be reached. The page stays readable and the note says

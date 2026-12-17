@@ -28,6 +28,12 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 - When a Turbo or Extreme request does not start the mode route check, the log says why (once per reason), and
   the hardware report now shows the mode route and which HID reports the Acer and ENE keyboard controllers
   declare. Nothing is written to the keyboard controllers for this (issue #3).
+- On laptops whose firmware has no Acer performance mode at all (for example the Nitro 5 AN515-53), the mode
+  cards work again: they switch the Windows power mode (Best power efficiency, Balanced, Best performance), and
+  the page, the tray menu, the game-profile form and the MCP answers say so instead of showing Acer mode names.
+  Nothing is sent to the firmware for it, so the repeated "not implemented" errors in the log stop, and the
+  one-shot `--mode` command takes the same route. The saved mode is not written back over the Windows setting at
+  start-up, and a refused change says why (issue #24).
 
 ## [1.4.10] - 2026-12-17
 

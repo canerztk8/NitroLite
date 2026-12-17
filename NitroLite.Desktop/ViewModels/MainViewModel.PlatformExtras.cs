@@ -169,6 +169,9 @@ public sealed partial class MainViewModel
 
                 Raise(nameof(CapabilitySummaryText));
                 Raise(nameof(PowerModeHeading));
+                Raise(nameof(ShowWindowsPowerModeNote));
+                // The rows name their target mode, and the Windows power mode names it differently.
+                BuildGameProfileRows();
                 Raise(nameof(ModeControlAvailable));
                 Raise(nameof(HasModeLockNote));
                 Raise(nameof(FanControlAvailable));

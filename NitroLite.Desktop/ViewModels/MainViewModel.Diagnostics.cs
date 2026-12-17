@@ -19,6 +19,7 @@ public sealed partial class MainViewModel
         Line($"Captured = {DateTime.UtcNow:O}, OS uptime seconds = {Environment.TickCount64 / 1000}");
         Line($"Hardware ready = {_hardwareReady}, probe complete = {_probeTask?.IsCompletedSuccessfully}, settings recovery = {_settingsRecovery}");
         Line($"Service available = {_capabilities.ServiceAvailable}, Windows power mode = {_capabilities.UsesWindowsPowerMode}");
+        if (_capabilities.DescribeModeRoute() is { } modeRoute) Line($"Mode route = {modeRoute}");
         Line($"Auto start = {_autoStartOn}, OSD = {_osdEnabled}, school mode = {_schoolModeOn}, automatic refresh switching = {_autoRefreshRateOnBattery}");
         if (_monitor?.Info is { } info)
         {

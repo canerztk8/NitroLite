@@ -122,6 +122,7 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
             FanControl = capabilities.FanControl,
             ModeControl = capabilities.OperatingModeControl,
             ModeIsSentOnly = capabilities.OperatingModeFromLastWrite,
+            ModesAreWindowsPowerMode = capabilities.UsesWindowsPowerMode,
             SupportedModes = capabilities.SupportedOperatingModes,
             Mode = mode,
             Fan = fan,
