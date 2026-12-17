@@ -24,6 +24,27 @@ public sealed record HardwareCapabilities
     public bool UsesWindowsPowerMode { get; init; }
 
     /// <summary>
+    /// True when the firmware's own method list was read and has no <c>SetGamingMiscSetting</c>, so no Acer mode write can
+    /// work on this machine (the AN515-53, issue 24). False when the list has the setter and also when it could not be
+    /// listed: an unreadable list is not evidence that the setter is missing.
+    /// </summary>
+    public bool ModeSetterMissing { get; init; }
+
+    /// <summary>
+    /// One English line for the report and the diagnostics: where the mode cards write, and why when it is the Windows
+    /// power mode. Null when the mode goes to the laptop's own firmware, which needs no explanation.
+    /// </summary>
+    public string? DescribeModeRoute() => (UsesWindowsPowerMode, ModeSetterMissing, OperatingModeFromLastWrite) switch
+    {
+        (true, true, _) => "Windows power mode (the firmware has no SetGamingMiscSetting, so Acer modes cannot be written)",
+        (true, false, _) => "Windows power mode (the model profile lists SetGamingMiscSetting as unsupported)",
+        // The mode is sent to the keyboard controller: the missing setter is not what carries it, so nothing is said.
+        (false, true, true) => null,
+        (false, true, false) => "not via SetGamingMiscSetting (the firmware has no such method); the mode goes through the Acer native route or not at all",
+        _ => null
+    };
+
+    /// <summary>
     /// True when the operating mode is sent to the keyboard controller and the firmware cannot be asked which mode it is
     /// in: the mode the app shows is the last frame it sent, not a firmware read. Callers must say "sent", not "verified".
     /// </summary>

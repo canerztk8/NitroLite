@@ -2976,7 +2976,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var card in Modes) card.IsSelected = card.Mode == _selectedMode?.Mode;
     }
 
-    public string PowerModeHeading => _capabilities.UsesWindowsPowerMode ? "Windows · " + Labels.PowerModes : Labels.PowerModes;
+    /// <summary>
+    /// True when the mode cards drive the Windows power mode because the laptop has no Acer performance mode to switch.
+    /// The page says so, because a card named "Performance" would otherwise read as an Acer mode.
+    /// </summary>
+    public bool ShowWindowsPowerModeNote => _capabilities.UsesWindowsPowerMode;
+
+    public string PowerModeHeading => _capabilities.UsesWindowsPowerMode ? Labels.WindowsPowerModeHeading : Labels.PowerModes;
 
     public bool ModeControlAvailable => _capabilities.OperatingModeControl;
 
@@ -6066,7 +6072,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     ExeName = game.ExeName,
                     DisplayName = game.DisplayName,
-                    TargetMode = OperatingMode.Turbo,
+                    TargetMode = DefaultGameTargetMode,
                     TargetCpuBoost = _gameLibrary.DetermineOptimalCpuBoost(game.ExeName),
                     TargetFanMode = FanMode.Auto,
                     InstallPath = game.InstallPath,
@@ -6139,7 +6145,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             ExeName = exeName,
             DisplayName = exeName.Replace('_', ' ').Replace('-', ' '),
-            TargetMode = OperatingMode.Turbo,
+            TargetMode = DefaultGameTargetMode,
             TargetCpuBoost = _gameLibrary.DetermineOptimalCpuBoost(exeName),
             TargetFanMode = FanMode.Auto,
             InstallPath = path,
@@ -8005,6 +8011,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // selects one.
             ApplyLightingEffectSupport();
             Raise(nameof(PowerModeHeading));
+            Raise(nameof(ShowWindowsPowerModeNote));
+            // The rows name their target mode, and the Windows power mode names it differently.
+            BuildGameProfileRows();
             Raise(nameof(ModeControlAvailable));
             Raise(nameof(HasModeLockNote));
             Raise(nameof(FanControlAvailable));
@@ -9544,14 +9553,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // On the Windows power mode every status line says so, whoever asked (a card, the tray, the fan protection):
+        // "Windows power mode: Best power efficiency" is true, "Quiet" would read as an Acer mode.
+        bool viaWindows = _capabilities.UsesWindowsPowerMode;
+        string what = viaWindows ? $"{Labels.WindowsPowerModeHeading}: {ModeLabel(target)}" : Labels.OperatingMode;
+
         bool applied = await RunWriteAsync(async () =>
         {
             bool ok = await _hardware.SetOperatingModeAsync(target).ConfigureAwait(true);
             if (ok && remember) _settings.LastOperatingMode = target;
             return ok;
-        }, Labels.OperatingMode,
+        }, what,
             // On the keyboard-controller route the firmware mode cannot be read, so the success line says "sent".
             _capabilities.OperatingModeFromLastWrite ? Labels.ModeSentUnverified : null).ConfigureAwait(true);
+
+        // A refused Windows write is mostly a power plan that is not Balanced; the cards stay, the status says what to check.
+        // A second session's refusal already set its own status; the power-plan hint would name the wrong cause.
+        if (!applied && viaWindows && HardwareWritesAllowed) Status =$"{Labels.WriteFailed}: {what}. {Labels.WindowsPowerModeFailedHint}";
 
         // A mode the user set wins over a kept crash record's old one.
         if (applied) ForgetKeptRecoveryPart(mode: true);
@@ -11153,6 +11171,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (_settings.LastOperatingMode is not OperatingMode chosen) return;
             if (!ModeControlAvailable || !hardware.IsAvailable || !HardwareWritesAllowed) return;
 
+            // The Windows power mode keeps its own setting, and the user may have changed it in Settings since: it is
+            // not written back over their choice. (Also true for a model whose profile moves the mode to Windows.)
+            if (_capabilities.UsesWindowsPowerMode)
+            {
+                AppLog.Info("The chosen operating mode was not restored at startup: Windows keeps its own power mode", $"{chosen}");
+                return;
+            }
+
             // Crash recovery has first claim on the mode: it writes the pre-game mode itself, once.
             if (crashRecoveryOwedMode || _gameRecoveryPending) return;
             if (GameActive || _gameProfiles?.ActiveProfile != null) return;
@@ -11785,7 +11811,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SyncModeSelection();
 
         // The Game Profiles form offers the same modes. Its own selection is kept across a rescan.
-        var previousTarget = NewGameMode?.Mode ?? OperatingMode.Turbo;
+        var previousTarget = OnWindowsPosition(NewGameMode?.Mode ?? OperatingMode.Turbo);
         GameModeChoices.Clear();
         foreach (var card in Modes)
         {
@@ -11846,7 +11872,36 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void SelectFanMode(FanModeChoice card) => SelectedFanMode = card;
 
-    private static string ModeLabel(OperatingMode mode) => mode switch
+    // On the Windows power mode the cards carry the names Windows Settings shows for its three positions, so the page
+    // and Settings > System > Power agree. Eco and Turbo never appear there (they have no Windows position).
+    /// <summary>
+    /// The mode a new game profile asks for: Turbo, or on the Windows power mode (which has no Turbo) the top position.
+    /// </summary>
+    private OperatingMode DefaultGameTargetMode => OnWindowsPosition(OperatingMode.Turbo);
+
+    /// <summary>
+    /// On the Windows power mode, the position a mode lands on (Turbo is "Best performance", Eco is "Best power
+    /// efficiency"); every other machine keeps the mode as it is. One position, one card, one name.
+    /// </summary>
+    private OperatingMode OnWindowsPosition(OperatingMode mode) =>
+        !_capabilities.UsesWindowsPowerMode ? mode : mode switch
+        {
+            OperatingMode.Turbo => OperatingMode.Extreme,
+            OperatingMode.Eco => OperatingMode.Quiet,
+            _ => mode
+        };
+
+    private string ModeLabel(OperatingMode mode) => _capabilities.UsesWindowsPowerMode ? WindowsModeLabel(mode) : AcerModeLabel(mode);
+
+    private static string WindowsModeLabel(OperatingMode mode) => mode switch
+    {
+        OperatingMode.Quiet or OperatingMode.Eco => Loc.T("En iyi güç verimliliği"),
+        OperatingMode.Default => Loc.T("Dengeli"),
+        OperatingMode.Extreme or OperatingMode.Turbo => Loc.T("En iyi performans"),
+        _ => AcerModeLabel(mode)
+    };
+
+    private static string AcerModeLabel(OperatingMode mode) => mode switch
     {
         OperatingMode.Quiet => Loc.T("Sessiz"),
         OperatingMode.Default => Loc.T("Dengeli"),
@@ -11857,7 +11912,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     };
 
     /// <summary>The two-word label the compact tile carries.</summary>
-    private static string ModeShortHint(OperatingMode mode) => mode switch
+    private string ModeShortHint(OperatingMode mode) => _capabilities.UsesWindowsPowerMode ? WindowsModeHint(mode) : AcerModeShortHint(mode);
+
+    private static string WindowsModeHint(OperatingMode mode) => mode switch
+    {
+        OperatingMode.Quiet or OperatingMode.Eco => Loc.T("Daha az güç harcar; pil daha uzun gider."),
+        OperatingMode.Default => Loc.T("Windows'un önerdiği denge."),
+        OperatingMode.Extreme or OperatingMode.Turbo => Loc.T("Daha çok güç kullanır; daha hızlı çalışır."),
+        _ => ""
+    };
+
+    private static string AcerModeShortHint(OperatingMode mode) => mode switch
     {
         OperatingMode.Quiet => Loc.T("Hafif kullanım"),
         OperatingMode.Default => Loc.T("Günlük önerilen"),
@@ -11868,7 +11933,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     };
 
     /// <summary>The one line under a mode's title. Says what the mode costs, not what it is called.</summary>
-    private static string ModeHint(OperatingMode mode) => mode switch
+    private string ModeHint(OperatingMode mode) => _capabilities.UsesWindowsPowerMode ? WindowsModeHint(mode) : AcerModeHint(mode);
+
+    private static string AcerModeHint(OperatingMode mode) => mode switch
     {
         OperatingMode.Quiet => Loc.T("Fanlar en sessiz seviyede; sıcaklık biraz yükselir."),
         OperatingMode.Default => Loc.T("Sessizlik ile performans arasında dengeli çalışır."),

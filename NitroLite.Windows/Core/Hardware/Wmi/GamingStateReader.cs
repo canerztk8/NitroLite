@@ -36,6 +36,13 @@ internal static class GamingStateReader
     public static bool CanWriteOperatingMode(bool gamingClassPresent, IReadOnlySet<string> methods) =>
         gamingClassPresent && (methods.Count == 0 || methods.Contains("SetGamingMiscSetting"));
 
+    /// <summary>
+    /// True when the class was listed and carries no operating-mode setter. An empty list is "could not be listed", never
+    /// "has no methods", so it is not a finding.
+    /// </summary>
+    public static bool ModeSetterMissing(bool gamingClassPresent, IReadOnlySet<string> methods) =>
+        gamingClassPresent && methods.Count > 0 && !methods.Contains("SetGamingMiscSetting");
+
     /// <summary>The key of the diagnostic object inside the device-state answer.</summary>
     public const string UnreadableKey = "unreadable";
 

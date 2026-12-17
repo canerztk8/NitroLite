@@ -202,6 +202,28 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task SetMode_OnTheWindowsPowerMode_SaysTheModeIsAWindowsSetting()
+    {
+        var hardware = new FakeHardware
+        {
+            State = new McpState { Available = true, ModeControl = true, ModesAreWindowsPowerMode = true, Mode = OperatingMode.Default }
+        };
+
+        await using var session = new McpServerSession(hardware);
+        var body = await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "performance" });
+
+        Assert.False(body.IsError);
+        Assert.Contains("Windows power mode", body.Payload["detail"]?.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("Best performance", body.Payload["detail"]?.GetValue<string>(), StringComparison.Ordinal);
+
+        // An ordinary model gets no such note.
+        var plain = new FakeHardware { State = new McpState { Available = true, ModeControl = true, Mode = OperatingMode.Default } };
+        await using var other = new McpServerSession(plain);
+        var normal = await CallTool(other, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "performance" });
+        Assert.Null(normal.Payload["detail"]);
+    }
+
+    [Fact]
     public async Task SetFan_RejectsAPercentageOutsideTheRangeTheServiceAccepts()
     {
         await using var session = new McpServerSession(new FakeHardware());

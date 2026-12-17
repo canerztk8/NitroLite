@@ -312,6 +312,7 @@ public static class HardwareReport
         AppendRow(sb, "GetGamingMiscSetting(0x0A) modes", capabilities?.SupportedModeMask is ulong mask
             ? $"0x{mask:X4} -> {FormatModes(capabilities.SupportedOperatingModes)}"
             : "not read (needs elevation)");
+        if (capabilities?.DescribeModeRoute() is { } modeRoute) AppendRow(sb, "Operating mode route", modeRoute);
         AppendRow(sb, "APGeAction", capabilities == null
             ? "not read (needs elevation)"
             : capabilities.CoolBoost || capabilities.BacklightTimeout ? "present" : "absent");

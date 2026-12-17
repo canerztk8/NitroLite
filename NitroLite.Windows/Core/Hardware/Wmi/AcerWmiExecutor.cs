@@ -171,6 +171,9 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                 // Routes that write the mode some other way (native profiles, keyboard controller, Windows power
                 // mode) set their own flag in the hybrid controller and do not read this one.
                 ["operatingMode"] = GamingStateReader.CanWriteOperatingMode(gaming != null, methodNames),
+                // The firmware's own list was read and has no setter: the client moves the mode to the Windows power mode
+                // when nothing else owns it. False for a list that could not be read, which is not a finding.
+                ["modeSetterMissing"] = GamingStateReader.ModeSetterMissing(gaming != null, methodNames),
                 // Only what SetMuxMode will actually write. It refuses without the Acer registry mask (and must keep
                 // refusing: the mask is what says which modes exist), so advertising the switch from the WMI signal
                 // alone offered a control whose every write came back not-supported. The signal is still reported on

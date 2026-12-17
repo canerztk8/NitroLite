@@ -219,6 +219,16 @@ public sealed class TrayIconHost : IDisposable
             return;
         }
 
+        // The tray is built before the first hardware scan, so its mode rows carry the Acer names until the scan says the
+        // cards drive the Windows power mode; the heading changes at that moment, and the rows are renamed with it.
+        if (e.PropertyName is nameof(MainViewModel.PowerModeHeading) or nameof(MainViewModel.ShowWindowsPowerModeNote))
+        {
+            if (_disposed) return;
+            if (Dispatcher.UIThread.CheckAccess()) UpdateLabels();
+            else Dispatcher.UIThread.Post(() => { if (!_disposed) UpdateLabels(); });
+            return;
+        }
+
         // The tick and the battery rule's disabled rows also follow the state as it changes, not only when the menu
         // opens: some Linux tray hosts never raise Opening, and their menu kept the rows of the moment it was built —
         // Turbo enabled on battery, the tick on a mode the machine had left.

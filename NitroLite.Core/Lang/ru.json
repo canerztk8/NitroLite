@@ -931,5 +931,13 @@
   "Ağdan MCP erişimine izin ver": "Разрешить доступ к MCP по сети",
   "Kapalıyken bir ajan sunucuyu kendisi başlatır ve yalnızca kendi süreciyle konuşur. Açıkken dinleyici 127.0.0.1'e bağlanır ve token ister; dışarıdan erişim için kendi tünelinizi kurmanız gerekir.": "Выключено: агент запускает сервер сам, и говорить с ним может только его собственный процесс. Включено: слушатель привязывается к 127.0.0.1 и требует токен; доступ с другого компьютера возможен только через ваш собственный туннель.",
   "Ağdan MCP erişimi açık; dinleyici bir sonraki başlatmada bağlanır.": "Доступ к MCP по сети включён; слушатель привяжется при следующем запуске.",
-  "Ağdan MCP erişimi kapalı.": "Доступ к MCP по сети выключен."
+  "Ağdan MCP erişimi kapalı.": "Доступ к MCP по сети выключен.",
+  "En iyi güç verimliliği": "Максимальная энергоэффективность",
+  "En iyi performans": "Максимальная производительность",
+  "Windows güç modu": "Режим питания Windows",
+  "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "В этом ноутбуке нет режимов производительности Acer. Эти кнопки меняют режим питания Windows (Параметры › Система › Питание).",
+  "Daha az güç harcar; pil daha uzun gider.": "Потребляет меньше энергии; батарея держится дольше.",
+  "Windows'un önerdiği denge.": "Баланс, рекомендованный Windows.",
+  "Daha çok güç kullanır; daha hızlı çalışır.": "Потребляет больше энергии; работает быстрее.",
+  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Режим питания Windows не изменился. Если активная схема электропитания не «Сбалансированная», Windows может отклонить эту настройку (Параметры › Система › Питание)."
 }
