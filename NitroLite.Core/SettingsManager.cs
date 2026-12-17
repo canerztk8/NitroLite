@@ -92,7 +92,7 @@ public static class SettingsManager
         // repair in them and must not run over them later.
         return new SettingsLoadResult
         {
-            Settings = new AppSettings { GameBoostDefaultsMigrated = true },
+            Settings = new AppSettings { GameBoostDefaultsMigrated = true, UnreadableFanCountersMigrated = true },
             Source = SettingsLoadSource.Defaults,
             PrimaryCorrupt = primaryCorrupt,
             PrimaryError = primaryError
@@ -118,7 +118,7 @@ public static class SettingsManager
 
             // Written back only when a rule actually changed. A migration that changed nothing leaves the file as it
             // is: the flag reaches the disk with the next ordinary save, and until then re-running it changes nothing.
-            return (parsed, null, parsed.GameBoostMigrationChanges > 0);
+            return (parsed, null, parsed.GameBoostMigrationChanges > 0 || parsed.UnreadableFanCounterChanges > 0);
         }
         catch (Exception ex)
         {
@@ -149,6 +149,10 @@ public static class SettingsManager
         {
             Directory.CreateDirectory(dir);
         }
+
+        // An object built in code has nothing to repair; null would be written as null and read back as "an old file".
+        // A loaded one is already true or false (Normalize decides), so this only ever touches a fresh object.
+        settings.UnreadableFanCountersMigrated ??= true;
 
         var json = JsonSerializer.Serialize(settings, JsonDefaults.Indented);
 

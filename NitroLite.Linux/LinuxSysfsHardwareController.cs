@@ -532,10 +532,12 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
             mode == FanMode.Custom ? ReadBackPolicy.FanSpeed : ReadBackPolicy.FanBehavior,
             write: () => WriteNodeAsync(node, line),
             readBack: () => Task.FromResult(ReadFanState()),
-            matches: observed => FanMatches(observed, target, 0))
+            matches: observed => FanMatches(observed, target, 0),
+            release: mode == FanMode.Auto)
             .ConfigureAwait(false);
 
-        return result.Applied;
+        // A release the firmware accepted but could not confirm counts as done: handing the fans back is the safe way.
+        return mode == FanMode.Auto ? result.WriteAccepted : result.Applied;
     }
 
     /// <summary>
@@ -611,10 +613,11 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
             mode == FanMode.Custom ? ReadBackPolicy.FanSpeed : ReadBackPolicy.FanBehavior,
             write: Write,
             readBack: () => Task.FromResult(ReadFanState()),
-            matches: observed => FanMatches(observed, new FanState(mode, cpu, gpu), 1, nodes.AcerPwmGpu == null))
+            matches: observed => FanMatches(observed, new FanState(mode, cpu, gpu), 1, nodes.AcerPwmGpu == null),
+            release: mode == FanMode.Auto)
             .ConfigureAwait(false);
 
-        return result.Applied;
+        return mode == FanMode.Auto ? result.WriteAccepted : result.Applied;
     }
 
     /// <summary>
@@ -1147,7 +1150,8 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
         string capability,
         Func<Task<bool>> write,
         Func<Task<T?>> readBack,
-        Func<T, bool> matches) where T : struct
+        Func<T, bool> matches,
+        bool release = false) where T : struct
     {
         if (_disposed) return ReadBackResult.AlreadyDisabled();
 
@@ -1162,7 +1166,9 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
                 return ok;
             }
 
-            return await _readBack.ApplyAsync(capability, Guarded, readBack, matches).ConfigureAwait(false);
+            return release
+                ? await _readBack.ApplyReleaseAsync(capability, Guarded, readBack, matches, "Auto").ConfigureAwait(false)
+                : await _readBack.ApplyAsync(capability, Guarded, readBack, matches).ConfigureAwait(false);
         }
         finally
         {
