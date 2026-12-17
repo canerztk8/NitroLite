@@ -49,6 +49,36 @@ public static class ModeRoutes
     };
 }
 
+/// <summary>The Acer pipe's answer to a mode request: whether it was applied, and whether the service already reported that mode.</summary>
+/// <param name="Applied">The request was accepted and read back as the target.</param>
+/// <param name="AlreadyOnTarget">The service reported the target mode before the write, so the write may have changed nothing.</param>
+public readonly record struct PipeModeResult(bool Applied, bool AlreadyOnTarget);
+
+/// <summary>
+/// Why a route discovery cannot run, as a sentence. The discovery needs every one of these; the first that is missing
+/// is the answer, and null means nothing in the way (the dGPU and charger checks come later, at the baseline read).
+/// </summary>
+public static class ModeRouteDiscoveryGate
+{
+    public static string? SkipReason(string? key, ModeRoute route, bool hasStore, bool hasPipeWriter, bool hasLimitReader)
+    {
+        if (key == null) return "no route key (the model or the BIOS version is not read yet)";
+        if (!hasStore) return "no route store (a one-shot command, or the settings file is not attached)";
+
+        var saved = ModeRoutes.ToText(route);
+        if (route == ModeRoute.NoneRaised)
+            return $"the saved route for {key} is {saved}: an earlier discovery measured no GPU power limit rise " +
+                   "(see its \"No route raised the GPU limit\" line) and discovery is not repeated " +
+                   "(--cli retry-mode-route clears it)";
+        if (route != ModeRoute.Undecided)
+            return $"the saved route for {key} is {saved}: already proven, no discovery needed";
+
+        if (!hasPipeWriter) return "no Acer pipe writer is attached";
+        if (!hasLimitReader) return "the GPU power limit reader is not available";
+        return null;
+    }
+}
+
 /// <summary>Where the discovered route is kept. The host backs it with the settings file; tests use a dictionary.</summary>
 public interface IModeRouteStore
 {

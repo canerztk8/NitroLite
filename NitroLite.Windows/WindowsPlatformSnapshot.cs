@@ -56,6 +56,7 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
 
     /// <summary>Whether the Acer service channel is encrypted, as the live client knows it.</summary>
     private readonly Func<bool?>? _channelEncrypted;
+    private readonly Func<IReadOnlyList<string>>? _modeRoute;
 
     /// <summary>
     /// <paramref name="probe"/> supplies the capability snapshot and <paramref name="backendName"/> the name of the
@@ -70,8 +71,10 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
         Func<WmiHardwareController?>? wmi = null,
         Func<string>? backendDetail = null,
         Action? onRescan = null,
-        Func<bool?>? channelEncrypted = null)
+        Func<bool?>? channelEncrypted = null,
+        Func<IReadOnlyList<string>>? modeRoute = null)
     {
+        _modeRoute = modeRoute;
         _onRescan = onRescan;
         _channelEncrypted = channelEncrypted;
         Identity = identity ?? throw new ArgumentNullException(nameof(identity));
@@ -144,6 +147,7 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
             KeyboardLighting = extras.KeyboardLighting.Count > 0
                 ? extras.KeyboardLighting
                 : DescribeKeyboardLighting(),
+            ModeRoute = extras.ModeRoute.Count > 0 ? extras.ModeRoute : DescribeModeRoute(),
             MuxWord = extras.MuxWord ?? wmi?.LastMuxWord,
             AcerChannelEncrypted = extras.AcerChannelEncrypted ?? _channelEncrypted?.Invoke()
         };
@@ -175,6 +179,12 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
     /// What the lighting transports learned this session: the remembered choice per <c>Model|BIOS</c>, and what the
     /// HID probe saw when it found no controller it is allowed to write to.
     /// </summary>
+    private IReadOnlyList<string> DescribeModeRoute()
+    {
+        try { return _modeRoute?.Invoke() ?? Array.Empty<string>(); }
+        catch (Exception ex) { return [$"Mode route: unreadable: {ex.GetType().Name}: {ex.Message}"]; }
+    }
+
     private static IReadOnlyList<string> DescribeKeyboardLighting()
     {
         var lines = new List<string>(KeyboardLightingRuntime.Router.Describe());

@@ -159,6 +159,7 @@ public static class HardwareReport
         sb.AppendLine();
 
         AppendRuntimeSensorSection(sb, context?.SensorTrust);
+        AppendModeRouteSection(sb, context?.ModeRoute);
         AppendUsbHidSection(sb, context?.UsbHid);
         AppendKeyboardLightingSection(sb, context?.KeyboardLighting);
 
@@ -340,6 +341,7 @@ public static class HardwareReport
 
         sb.AppendLine();
 
+        if (context != null) AppendModeRouteTable(sb, context.ModeRoute);
         if (context != null) AppendUsbHidTable(sb, context.UsbHid);
         if (context != null) AppendKeyboardLightingTable(sb, context.KeyboardLighting);
 
@@ -818,6 +820,38 @@ public static class HardwareReport
                         : "unavailable | - | - | - | - |");
                 }
             }
+
+            // Which report ids the Acer and ENE collections declare (issue 3): read from the descriptor only.
+            var layouts = devices.Where(d => d.ReportLayout != null && HidReportLayout.IsDiagnosticTarget(d.VendorId, d.ProductId)).ToList();
+            if (layouts.Count > 0)
+            {
+                sb.AppendLine().AppendLine("Declared HID reports (from the descriptor; nothing was read from the device).").AppendLine();
+                sb.AppendLine("| VID:PID | Page:Usage | Reports |");
+                sb.AppendLine("| --- | --- | --- |");
+                foreach (var d in layouts)
+                    sb.AppendLine($"| {d.VendorId:X4}:{d.ProductId:X4} | {d.UsagePage:X4}:{d.Usage:X4} | {Escape(d.ReportLayout)} |");
+            }
+        }
+
+        sb.AppendLine();
+    }
+
+    /// <summary>
+    /// The operating-mode route: which key the saved route is under, what it says, and whether a discovery could run.
+    /// "Why no discovery ran" is the question a Turbo report that never raised the GPU limit has to answer.
+    /// </summary>
+    private static void AppendModeRouteTable(StringBuilder sb, IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0) return;
+
+        sb.AppendLine("| Mode route | |");
+        sb.AppendLine("| --- | --- |");
+        foreach (var line in lines)
+        {
+            int split = line.IndexOf(": ", StringComparison.Ordinal);
+            sb.AppendLine(split < 0
+                ? $"| {Escape(line)} | |"
+                : $"| {Escape(line[..split])} | {Escape(line[(split + 2)..])} |");
         }
 
         sb.AppendLine();
@@ -878,6 +912,16 @@ public static class HardwareReport
         sb.AppendLine();
     }
 
+    /// <summary>The operating-mode route facts, one per line. Absent when there are none.</summary>
+    private static void AppendModeRouteSection(StringBuilder sb, IReadOnlyList<string>? lines)
+    {
+        if (lines == null || lines.Count == 0) return;
+
+        sb.AppendLine("MODE ROUTE");
+        foreach (var line in lines) sb.AppendLine($"  {line}");
+        sb.AppendLine();
+    }
+
     /// <summary>The USB HID collections, one per line. Absent when nothing enumerated them.</summary>
     private static void AppendUsbHidSection(StringBuilder sb, IReadOnlyList<UsbHidDevice>? devices)
     {
@@ -890,7 +934,12 @@ public static class HardwareReport
         }
         else
         {
-            foreach (var device in devices) sb.AppendLine($"  {device.Describe()}");
+            foreach (var device in devices)
+            {
+                sb.AppendLine($"  {device.Describe()}");
+                if (device.ReportLayout != null && HidReportLayout.IsDiagnosticTarget(device.VendorId, device.ProductId))
+                    sb.AppendLine($"    reports: {device.ReportLayout}");
+            }
         }
 
         sb.AppendLine();

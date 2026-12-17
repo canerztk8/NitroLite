@@ -956,7 +956,9 @@ public sealed class AppHost : IDisposable
                 var current = CurrentIdentity();
                 return NitroLite.Core.Hardware.Wmi.ModeRoutes.Key(current.ModelCode, current.BiosVersion);
             },
-            PipeModeWriter = HybridHardwareController.WriteModeThroughAcerPipeAsync
+            PipeModeWriter = HybridHardwareController.WriteModeThroughAcerPipeAsync,
+            PipeModeWriterDetailed = HybridHardwareController.WriteModeThroughAcerPipeDetailedAsync,
+            PipeModeReader = HybridHardwareController.ReadModeThroughAcerPipeAsync
         };
 
         hybridForLimit = hybrid;
@@ -1017,7 +1019,8 @@ public sealed class AppHost : IDisposable
                 CapabilityRescan.Reset(settings, agent);
                 probeTask = StartProbe();
             },
-            channelEncrypted: () => agent.Agent.ChannelEncrypted)
+            channelEncrypted: () => agent.Agent.ChannelEncrypted,
+            modeRoute: () => hybrid.DescribeModeRoute())
         {
             AgentExchanges = agent.Agent.Exchanges
         };

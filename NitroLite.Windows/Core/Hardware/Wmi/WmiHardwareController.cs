@@ -374,7 +374,14 @@ public sealed class WmiHardwareController : IHardwareController
             }
         }
 
-        var tachometerConfirmed = layout.Verified || _discoveredSensors != null;
+        var discovered = Volatile.Read(ref _discoveredSensors);
+        var tachometerConfirmed = layout.Verified || discovered != null;
+
+        // The layout the live probe confirmed is the one that describes this machine: a profile that is unsupported
+        // or unverified is a guess, the probe is a measurement. Using the profile's layout here left a probe-confirmed
+        // model (AN515-53, issues 21/24) publishing 0 °C and no RPM beside a firmware that answered sensibly. A
+        // verified profile never probes, and a refuted probe leaves _discoveredSensors null, so both keep the old path.
+        if (!layout.Verified && discovered != null) layout = discovered;
 
         if (data == null)
         {

@@ -72,11 +72,22 @@ internal static class NativeProfileLog
 
         internal void Step(string text) => _steps.Add(text);
 
-        internal string Title => Succeeded ? "Operating mode set (Acer pipe)" : "Operating mode was not set (Acer pipe)";
+        /// <summary>The mode the service reported before the write, or null when it gave none.</summary>
+        internal OperatingMode? PreReadMode { get; set; }
+
+        // A read-back that equals the mode the service already reported before the write is the service repeating
+        // itself: it proves nothing about the firmware (AN16-61, issue 3: Turbo read back while the GPU limit stayed 85 W).
+        private bool ReadBackIsEcho => Succeeded && PreReadMode == target;
+
+        internal string Title => !Succeeded ? "Operating mode was not set (Acer pipe)"
+            : ReadBackIsEcho ? "Operating mode request accepted (Acer pipe)"
+            : "Operating mode set (Acer pipe)";
 
         internal string Detail =>
             $"target {target}; route {Route}; pipe {PipeName}; " + string.Join("; ", _steps) +
-            (Succeeded ? "; result: mode read-back matched." : "; result: NOT applied.");
+            (ReadBackIsEcho
+                ? $"; result: read-back shows {target}, but the service already reported {target} before the write, so this does not prove the change."
+                : Succeeded ? "; result: mode read-back matched." : "; result: NOT applied.");
     }
 
     internal static string AgentDetail(OperatingMode target, bool setOk, OperatingMode? readBack) =>

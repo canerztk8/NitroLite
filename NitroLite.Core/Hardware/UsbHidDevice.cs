@@ -26,6 +26,12 @@ public sealed record UsbHidDevice
     public ushort? Revision { get; init; }
     public HidReportCaps? Caps { get; init; }
 
+    /// <summary>
+    /// The report ids the descriptor declares (<see cref="HidReportLayout.Format"/>), or <c>unreadable: reason</c>.
+    /// Null for a collection nobody asked about: only the Acer and ENE controllers are described.
+    /// </summary>
+    public string? ReportLayout { get; init; }
+
     /// <summary>A printable name the driver stack provided, trimmed of anything that could identify the machine.</summary>
     public string Name { get; init; } = "";
 

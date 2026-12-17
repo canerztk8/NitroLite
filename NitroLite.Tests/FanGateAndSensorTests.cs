@@ -736,11 +736,11 @@ public class FanGateAndSensorWmiTests
     // ---------------------------------------------------------------- helpers
 
     [Fact]
-    public async Task SensorProbe_UnsupportedProfile_KeepsTemperaturesHidden_AndRecordsTheReads()
+    public async Task SensorProbe_UnsupportedProfile_RefutedProbe_KeepsTemperaturesHidden_AndRecordsTheReads()
     {
-        // A model the profile table does not support keeps its WMI temperatures out of the fan logic, even after
-        // the probe answers: which sensor ids such a firmware means has not been measured on real hardware (#24).
-        var executor = new ProbingExecutor { CpuFanRpm = 2436, GpuFanRpm = 2409 };
+        // A model the profile table does not support keeps its WMI temperatures out of the fan logic when the probe
+        // does NOT confirm the ids (here: one number echoed for every id). A confirmed probe is the next tests' case.
+        var executor = new ProbingExecutor { CpuFanRpm = 2436, GpuFanRpm = 2409, Echo = true };
         using var launcher = Launcher(executor);
         using var controller = Controller(launcher, supported: false);
         for (int i = 0; i < RuntimeSensorVerification.RequiredSamples; i++)
@@ -752,9 +752,131 @@ public class FanGateAndSensorWmiTests
         Assert.Contains("ReadTelemetry | 2 | 0", controller.WorkerHistory.Describe());
     }
 
-    private static WmiHardwareController Controller(WmiWorkerLauncher launcher, bool supported = true)
+    // ---------------------------------------------------------------- issue 24/21: the confirmed probe layout drives telemetry
+
+    private static ProbingExecutor An515_53() => new()
     {
-        var layout = new SensorLayout { Supported = supported, Verified = false };
+        CpuTemp = 51, GpuTemp = 0, Sys1Temp = 46, CpuFanRpm = 2830, GpuFanRpm = 2941
+    };
+
+    [Fact]
+    public async Task An515_53_ConfirmedProbe_PublishesTheDiscoveredTemperaturesAndMeasuredRpm()
+    {
+        var executor = An515_53();
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: false);
+
+        // First sample is the probe; the second goes through the plain read with the discovered ids.
+        for (int i = 0; i < 2; i++)
+        {
+            var data = await controller.GetMonitorDataAsync();
+            Assert.NotNull(data);
+            Assert.Equal(51, data!.CpuTemperature);
+            Assert.Equal(46, data.SysTemperature);
+            Assert.Equal(0, data.GpuTemperature); // the dGPU sleeps
+            Assert.True(data.IsTemperatureMeasured);
+            Assert.True(data.IsFanRpmMeasured);
+            Assert.Equal(2830, data.CpuFanSpeed);
+            Assert.Equal(2941, data.GpuFanSpeed);
+        }
+    }
+
+    [Fact]
+    public async Task An515_53_SamplesRuntimeVerifyAfterTwoObservations()
+    {
+        var executor = An515_53();
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: false);
+        var trust = new RuntimeSensorVerification();
+        var t = DateTime.UtcNow;
+
+        for (int i = 0; i < RuntimeSensorVerification.RequiredSamples; i++)
+        {
+            var data = await controller.GetMonitorDataAsync();
+            trust.Observe(data, t.AddSeconds(i * 2), data!.IsTemperatureMeasured);
+        }
+
+        Assert.True(trust.RuntimeVerified, trust.Describe());
+    }
+
+    [Fact]
+    public async Task UnsupportedProfile_RefutedProbe_CpuZero_KeepsZeroAndNullRpm()
+    {
+        var executor = An515_53();
+        executor.CpuTemp = 0;
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: false);
+
+        var data = await controller.GetMonitorDataAsync();
+
+        Assert.Null(controller.DiscoveredSensors);
+        Assert.Equal(0, data!.CpuTemperature);
+        Assert.Equal(0, data.SysTemperature);
+        Assert.False(data.IsFanRpmMeasured);
+        Assert.False(data.IsTemperatureMeasured);
+    }
+
+    [Fact]
+    public async Task UnsupportedProfile_FansStoppedFirst_HidesTemperature_ThenPublishesOnceTheFansTurn()
+    {
+        var executor = An515_53();
+        executor.CpuFanRpm = 0;
+        executor.GpuFanRpm = 0;
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: false);
+
+        var parked = await controller.GetMonitorDataAsync();
+
+        Assert.Null(controller.DiscoveredSensors); // a parked machine decides nothing
+        Assert.Equal(0, parked!.CpuTemperature);
+        Assert.False(parked.IsFanRpmMeasured);
+
+        executor.CpuFanRpm = 2830;
+        executor.GpuFanRpm = 2941;
+        var turning = await controller.GetMonitorDataAsync();
+
+        Assert.NotNull(controller.DiscoveredSensors);
+        Assert.Equal(51, turning!.CpuTemperature);
+        Assert.True(turning.IsFanRpmMeasured);
+        Assert.Equal(2830, turning.CpuFanSpeed);
+        Assert.Equal(2941, turning.GpuFanSpeed);
+    }
+
+    [Fact]
+    public async Task ConfirmedLayout_CpuTemperatureLosesItsStatus_ReadsAsZero()
+    {
+        var executor = An515_53();
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: false);
+
+        Assert.Equal(51, (await controller.GetMonitorDataAsync())!.CpuTemperature);
+        Assert.NotNull(controller.DiscoveredSensors);
+
+        // The firmware stops answering the CPU temperature: the trigger of the temperature-loss handling downstream.
+        executor.CpuTempStatus = 1;
+        var lost = await controller.GetMonitorDataAsync();
+
+        Assert.Equal(0, lost!.CpuTemperature);
+    }
+
+    [Fact]
+    public async Task VerifiedProfile_IsUnchangedByTheDiscoveredLayoutPath()
+    {
+        var executor = An515_53();
+        using var launcher = Launcher(executor);
+        using var controller = Controller(launcher, supported: true, verified: true);
+
+        var data = await controller.GetMonitorDataAsync();
+
+        Assert.Null(controller.DiscoveredSensors); // a verified profile never probes
+        Assert.Equal(51, data!.CpuTemperature);
+        Assert.True(data.IsFanRpmMeasured);
+        Assert.Equal(2830, data.CpuFanSpeed);
+    }
+
+    private static WmiHardwareController Controller(WmiWorkerLauncher launcher, bool supported = true, bool verified = false)
+    {
+        var layout = new SensorLayout { Supported = supported, Verified = verified };
         return new WmiHardwareController(
             launcher,
             new ReadBackPolicy(new AppSettings(), NoDelay),
@@ -788,6 +910,12 @@ public class FanGateAndSensorWmiTests
     {
         public int CpuFanRpm { get; set; }
         public int GpuFanRpm { get; set; }
+        public int CpuTemp { get; set; } = 63;
+        public int Sys1Temp { get; set; } = 55;
+        public int GpuTemp { get; set; } = 57;
+
+        /// <summary>The status byte the CPU temperature answers with; non-zero is a firmware that refuses the id.</summary>
+        public int CpuTempStatus { get; set; }
 
         /// <summary>True: every sensor answers 55, like a provider that echoes one word for every query.</summary>
         public bool Echo { get; set; }
@@ -812,11 +940,11 @@ public class FanGateAndSensorWmiTests
 
             var sensors = new JsonObject
             {
-                [SensorDiscovery.CpuTemp] = Sensor(Value(63)),
+                [SensorDiscovery.CpuTemp] = Sensor(Value(CpuTemp), CpuTempStatus),
                 [SensorDiscovery.CpuFanRpm] = Sensor(Value(CpuFanRpm)),
-                [SensorDiscovery.Sys1Temp] = Sensor(Value(55)),
+                [SensorDiscovery.Sys1Temp] = Sensor(Value(Sys1Temp)),
                 [SensorDiscovery.GpuFanRpm] = Sensor(Value(GpuFanRpm)),
-                [SensorDiscovery.GpuTemp] = Sensor(Value(57))
+                [SensorDiscovery.GpuTemp] = Sensor(Value(GpuTemp))
             };
 
             return WmiOperationResult.Success(new JsonObject
@@ -827,10 +955,10 @@ public class FanGateAndSensorWmiTests
             });
         }
 
-        private static JsonObject Sensor(int value) => new()
+        private static JsonObject Sensor(int value, int status = 0) => new()
         {
             ["sensor"] = 1,
-            ["status"] = 0,
+            ["status"] = status,
             ["value"] = value
         };
 

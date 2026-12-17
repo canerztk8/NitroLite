@@ -20,8 +20,15 @@ internal static class AcerNativeProfiles
         return frame;
     }
 
+    /// <summary>Replaces the pipe in tests: the request (null = read) and the reply it should get.</summary>
+    internal static Func<OperatingMode?, Task<NativeReply>>? ExchangeSeam { get; set; }
+
+    /// <summary>Sees each finished write trace in tests, so the title can be checked without reading the log file.</summary>
+    internal static Action<NativeProfileLog.SetTrace>? TraceSeam { get; set; }
+
     private static async Task<NativeReply> ExchangeAsync(OperatingMode? mode)
     {
+        if (ExchangeSeam is { } seam) return await seam(mode).ConfigureAwait(false);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
         var stage = "connect";
         try
@@ -49,6 +56,9 @@ internal static class AcerNativeProfiles
     // write path below logs every attempt.
     private static readonly NativeProfileLog.RepeatGate ReadFailures = new();
 
+    /// <summary>The service's current mode, for the host to hand to the hybrid controller. Read-only.</summary>
+    public static Task<OperatingMode?> ReadModeAsync() => ReadAsync();
+
     internal static async Task<OperatingMode?> ReadAsync()
     {
         var reply = await ExchangeAsync(null).ConfigureAwait(false);
@@ -59,29 +69,38 @@ internal static class AcerNativeProfiles
         return mode;
     }
 
-    internal static async Task<bool> SetAsync(OperatingMode mode, string route = "pipe")
+    internal static async Task<bool> SetAsync(OperatingMode mode, string route = "pipe") =>
+        (await SetDetailedAsync(mode, route).ConfigureAwait(false)).Applied;
+
+    /// <summary>
+    /// <see cref="SetAsync"/> plus whether the service already reported the target before the write: that write may have
+    /// changed nothing, which a caller that measures the effect has to know (issue 3).
+    /// </summary>
+    internal static async Task<PipeModeResult> SetDetailedAsync(OperatingMode mode, string route = "pipe")
     {
-        if (!Modes.Contains(mode)) return false;
+        if (!Modes.Contains(mode)) return new(false, false);
         var trace = new NativeProfileLog.SetTrace(mode, route);
 
         var pre = await ExchangeAsync(null).ConfigureAwait(false);
         var preMode = pre.Value is { } preRaw ? AcerWmiProtocol.DecodeOperatingMode(preRaw) : null;
+        trace.PreReadMode = preMode;
+        bool echo = preMode == mode;
         trace.Step($"pre-read {NativeProfileLog.DescribeRead(pre, preMode)}");
-        if (preMode == null) return Finish(trace, false);
+        if (preMode == null) return new(Finish(trace, false), echo);
 
         var set = await ExchangeAsync(mode).ConfigureAwait(false);
         trace.Step($"set reply {NativeProfileLog.DescribeSet(set)}");
-        if (set.Value != 0) return Finish(trace, false);
+        if (set.Value != 0) return new(Finish(trace, false), echo);
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
             var back = await ExchangeAsync(null).ConfigureAwait(false);
             var backMode = back.Value is { } raw ? AcerWmiProtocol.DecodeOperatingMode(raw) : null;
             trace.Step($"read-back {attempt + 1}/3 {NativeProfileLog.DescribeRead(back, backMode)}");
-            if (backMode == mode) return Finish(trace, true);
+            if (backMode == mode) return new(Finish(trace, true), echo);
             if (attempt < 2) await Task.Delay(150).ConfigureAwait(false);
         }
-        return Finish(trace, false);
+        return new(Finish(trace, false), echo);
     }
 
     internal const string OpModeRoute = "OPMODE route";
@@ -91,6 +110,7 @@ internal static class AcerNativeProfiles
     private static bool Finish(NativeProfileLog.SetTrace trace, bool ok)
     {
         trace.Succeeded = ok;
+        TraceSeam?.Invoke(trace);
         if (ok) AppLog.Info(trace.Title, trace.Detail);
         else if (trace.Route == OpModeRoute)
         {
