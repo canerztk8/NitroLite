@@ -25,6 +25,12 @@ public sealed record HardwareReportContext
     public IReadOnlyList<string> KeyboardLighting { get; init; } = Array.Empty<string>();
 
     /// <summary>
+    /// The operating-mode route facts ("label: value" per line): route key, saved route, whether a discovery could run,
+    /// the last measured GPU power limit. Always filled when a Windows backend is attached: a machine whose mode does not use a route says so ("Mode path: not the keyboard controller", "Discovery: never runs on this mode path"). Empty only with no backend.
+    /// </summary>
+    public IReadOnlyList<string> ModeRoute { get; init; } = Array.Empty<string>();
+
+    /// <summary>
     /// The last <c>GetGamingMiscSetting(0x02)</c> word the worker answered this session, or null when the MUX has not
     /// been read. The current mode the selector holds, as opposed to the 0x09 "is it switchable" answer.
     /// </summary>
@@ -37,7 +43,7 @@ public sealed record HardwareReportContext
     public bool? AcerChannelEncrypted { get; init; }
 
     /// <summary>True when the context carries nothing to add.</summary>
-    public bool IsEmpty => BackendCapabilities == null && SensorTrust == null && UsbHid.Count == 0 && KeyboardLighting.Count == 0;
+    public bool IsEmpty => BackendCapabilities == null && SensorTrust == null && UsbHid.Count == 0 && KeyboardLighting.Count == 0 && ModeRoute.Count == 0;
 
     /// <summary>A context with nothing in it.</summary>
     public static HardwareReportContext Empty { get; } = new();

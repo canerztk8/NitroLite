@@ -23,8 +23,11 @@ public sealed class ModeRouteDiscoveryTests
         public bool CanWrite => true;
         public string? Refusal => null;
         public List<OperatingMode> Modes { get; } = new();
+
+        /// <summary>When set, each mode frame also records "frame" here (opt-in: the older order assertions stay as they are).</summary>
+        public List<string>? Order { get; set; }
         public bool TryWrite(KeyboardLightingFrame frame, out string? error) { error = null; return true; }
-        public bool TryWriteOperatingMode(OperatingMode mode, out string? error) { Modes.Add(mode); error = null; return true; }
+        public bool TryWriteOperatingMode(OperatingMode mode, out string? error) { Modes.Add(mode); Order?.Add("frame"); error = null; return true; }
         public void Dispose() { }
     }
 
@@ -405,6 +408,334 @@ public sealed class ModeRouteDiscoveryTests
         Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Default));
 
         Assert.True(DateTime.UtcNow - hybrid.LastModeWriteUtc < TimeSpan.FromSeconds(5));
+    }
+
+    // ------------------------------------------------------------------ why a discovery did not run (issue 3)
+
+    private static List<(string Title, string? Detail)> Notes(Rig rig)
+    {
+        var notes = new List<(string, string?)>();
+        rig.Hybrid.NoteLog = (title, detail) => { lock (notes) notes.Add((title, detail)); };
+        return notes;
+    }
+
+    [Fact]
+    public async Task ASavedNone_SaysWhyNoDiscoveryRan_OncePerSession()
+    {
+        var rig = new Rig(true, 85);
+        rig.Store.Values[Key] = "none";
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Extreme));
+        await hybrid.PendingPowerLimitReport;
+
+        var note = Assert.Single(notes);
+        Assert.Equal("Mode route discovery not run", note.Title);
+        Assert.Contains(Key, note.Detail);
+        Assert.Contains("saved route", note.Detail);
+        Assert.Contains("none", note.Detail);
+        Assert.Contains("retry-mode-route", note.Detail);
+        Assert.Equal(0, rig.Store.Saves);
+    }
+
+    [Fact]
+    public async Task ARouteKeyThatIsNotKnown_SaysSo()
+    {
+        var rig = new Rig(true, 85);
+        rig.Hybrid.ModeRouteKey = () => null;
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        var note = Assert.Single(notes);
+        Assert.Contains("no route key", note.Detail);
+    }
+
+    [Fact]
+    public async Task AModeThatNeverDiscovers_LogsNoDiscoveryNote()
+    {
+        var rig = new Rig(true, 85);
+        rig.Store.Values[Key] = "none";
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Quiet));
+
+        Assert.Empty(notes);
+    }
+
+    [Fact]
+    public async Task ADiscoveryThatRuns_LogsNoSkipNote()
+    {
+        var rig = new Rig(true, 85, 115);
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Empty(notes);
+    }
+
+    // ------------------------------------------------------------------ a pipe write that may have been a no-op
+
+    private static Func<OperatingMode, Task<PipeModeResult>> Echo(Rig rig) =>
+        mode => { rig.Pipe.Add(mode); return Task.FromResult(new PipeModeResult(true, true)); };
+
+    [Fact]
+    public async Task ServiceAlreadyOnTheTarget_RouteTwoDoesNotRaise_SavesNothing_AndSaysWhy()
+    {
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeWriterDetailed = Echo(rig);
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Empty(rig.Store.Values);
+        Assert.Equal(0, rig.Store.Saves);
+        // Route 2 was tried and put back exactly as for any other discovery.
+        Assert.Equal(new[] { WindowsPowerSlider.BestPerformance, WindowsPowerSlider.Balanced }, rig.Power.Writes);
+        Assert.Equal(WindowsPowerSlider.Balanced, rig.Power.Current);
+        Assert.Contains(notes, n => n.Title == "Mode route discovery inconclusive"
+            && n.Detail!.Contains("already reported Turbo before the write") && n.Detail.Contains("nothing was saved")
+            && n.Detail.Contains("not retried this session (the next launch tries again)")
+            && !n.Detail.Contains("next write tries again"));
+    }
+
+    [Fact]
+    public async Task ServiceAlreadyOnTheTarget_WithTheWindowsModeAlreadyAtRouteTwosTarget_SavesNothing()
+    {
+        // Route 2 adds nothing here, so without the echo rule this is where "none" would be written.
+        var rig = new Rig(true, 85);
+        rig.Power.Current = WindowsPowerSlider.BestPerformance;
+        rig.Hybrid.PipeModeReader = () => Task.FromResult<OperatingMode?>(OperatingMode.Turbo);
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Empty(rig.Store.Values);
+        Assert.Equal(0, rig.Store.Saves);
+        Assert.Empty(rig.Power.Writes);
+        Assert.Contains(notes, n => n.Detail != null && n.Detail.Contains("already reported Turbo before the write"));
+    }
+
+    [Fact]
+    public async Task TheModeIsReadAfterTheBaseline_AndBeforeTheFrameAndThePipe()
+    {
+        var rig = new Rig(true, 85);
+        rig.Writer.Order = rig.Order;
+        rig.Hybrid.PipeModeReader = () => { rig.Order.Add("mode-read"); return Task.FromResult<OperatingMode?>(OperatingMode.Default); };
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        int baseline = rig.Order.IndexOf("read");
+        int modeRead = rig.Order.IndexOf("mode-read");
+        int frame = rig.Order.IndexOf("frame");
+        int pipe = rig.Order.IndexOf("pipe");
+        Assert.True(baseline >= 0 && baseline < modeRead, string.Join(",", rig.Order));
+        Assert.True(modeRead < frame, string.Join(",", rig.Order));
+        Assert.True(frame < pipe, string.Join(",", rig.Order));
+    }
+
+    [Fact]
+    public async Task ServiceAlreadyOnTheTarget_RouteTwoRaises_ProvesTheWindowsRoute()
+    {
+        var rig = new Rig(true, 85, 85, 85, 115);
+        rig.Hybrid.PipeModeWriterDetailed = Echo(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Equal("frame+pipe+windows", rig.Store.Values[Key]);
+        Assert.Equal(WindowsPowerSlider.BestPerformance, rig.Power.Current);
+    }
+
+    [Fact]
+    public async Task AnEchoedDiscovery_IsNotRepeated_AndTheNoteIsWrittenOnce()
+    {
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeWriterDetailed = Echo(rig);
+        var notes = Notes(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+        await hybrid.PendingPowerLimitReport;
+        int readsAfterFirst = rig.Reads;
+        int powerWritesAfterFirst = rig.Power.Writes.Count;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+        await hybrid.PendingPowerLimitReport;
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Extreme));
+        await hybrid.PendingPowerLimitReport;
+
+        // Two more writes: only the usual after-the-frame limit read each, no baseline and no route steps.
+        Assert.Equal(readsAfterFirst + 2, rig.Reads);
+        Assert.Equal(powerWritesAfterFirst, rig.Power.Writes.Count);
+        Assert.Empty(rig.Store.Values);
+        Assert.Equal(3, rig.Writer.Modes.Count);
+        var skipped = Assert.Single(notes, n => n.Title == "Mode route discovery not run");
+        Assert.Contains("last discovery inconclusive: the service already reported Turbo before the write", skipped.Detail);
+        Assert.Contains(hybrid.DescribeModeRoute(),
+            l => l.StartsWith("Discovery: would not run: last discovery inconclusive", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheModeReadBeforeTheFrame_DecidesTheEcho_NotTheOneTakenAfterIt()
+    {
+        // Before the frame the service said Default; after it, Turbo (the frame did that). Not an echo.
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeReader = () => Task.FromResult<OperatingMode?>(OperatingMode.Default);
+        rig.Hybrid.PipeModeWriterDetailed = Echo(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Equal("none", rig.Store.Values[Key]);
+    }
+
+    [Fact]
+    public async Task TheModeReadBeforeTheFrame_AlreadyOnTheTarget_IsAnEcho_EvenWhenTheWriteSaysOtherwise()
+    {
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeReader = () => Task.FromResult<OperatingMode?>(OperatingMode.Turbo);
+        rig.Hybrid.PipeModeWriterDetailed = _ => Task.FromResult(new PipeModeResult(true, false));
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Empty(rig.Store.Values);
+    }
+
+    [Fact]
+    public async Task AnUnreadablePipeBeforeTheFrame_FallsBackToTheWritesOwnPreRead()
+    {
+        // Unknown is not "not an echo": the safe side is the write's own answer, and nothing is saved on an echo.
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeReader = () => Task.FromResult<OperatingMode?>(null);
+        rig.Hybrid.PipeModeWriterDetailed = Echo(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Empty(rig.Store.Values);
+    }
+
+    [Fact]
+    public async Task APipeReaderThatThrows_FallsBackToTheWritesOwnPreRead()
+    {
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeReader = () => throw new InvalidOperationException("pipe gone");
+        rig.Hybrid.PipeModeWriterDetailed = Echo(rig);
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Empty(rig.Store.Values);
+    }
+
+    [Fact]
+    public void TheReport_SaysWhichModePathItIs()
+    {
+        var kc = new Rig(true, 85);
+        using (kc.Hybrid)
+        {
+            var lines = kc.Hybrid.DescribeModeRoute();
+            Assert.Equal("Mode path: keyboard controller (OPMODE frame)", lines[0]);
+            Assert.Contains(lines, l => l.StartsWith("Discovery: would run", StringComparison.Ordinal));
+        }
+
+        var other = new Rig(false, 85);
+        using (other.Hybrid)
+        {
+            var lines = other.Hybrid.DescribeModeRoute();
+            Assert.Equal("Mode path: not the keyboard controller (Acer native / WMI / agent)", lines[0]);
+            Assert.Contains("Discovery: never runs on this mode path", lines);
+            Assert.DoesNotContain(lines, l => l.StartsWith("Discovery: would", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task ServiceOnAnotherMode_LimitNotRaised_StillSavesNone()
+    {
+        var rig = new Rig(true, 85);
+        rig.Hybrid.PipeModeWriterDetailed = mode => { rig.Pipe.Add(mode); return Task.FromResult(new PipeModeResult(true, false)); };
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Equal("none", rig.Store.Values[Key]);
+    }
+
+    [Fact]
+    public async Task ServiceAlreadyOnTheTarget_ButTheLimitRose_StillProvesTheRoute()
+    {
+        var rig = new Rig(true, 85, 115);
+        rig.Hybrid.PipeModeWriterDetailed = _ => Task.FromResult(new PipeModeResult(true, true));
+        using var hybrid = rig.Hybrid;
+
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+
+        Assert.Equal("frame+pipe", rig.Store.Values[Key]);
+        Assert.True(hybrid.ModeRouteProven);
+    }
+
+    [Theory]
+    [InlineData(null, ModeRoute.Undecided, true, true, true, "no route key")]
+    [InlineData("K|1", ModeRoute.Undecided, false, true, true, "no route store")]
+    [InlineData("K|1", ModeRoute.NoneRaised, true, true, true, "saved route")]
+    [InlineData("K|1", ModeRoute.FramePipe, true, true, true, "frame+pipe")]
+    [InlineData("K|1", ModeRoute.FramePipeWindows, true, true, true, "frame+pipe+windows")]
+    [InlineData("K|1", ModeRoute.Undecided, true, false, true, "no Acer pipe writer")]
+    [InlineData("K|1", ModeRoute.Undecided, true, true, false, "GPU power limit reader")]
+    [InlineData(null, ModeRoute.Undecided, false, false, true, "no route key")]
+    [InlineData("K|1", ModeRoute.NoneRaised, true, false, true, "saved route")]
+    public void TheSkipReason_NamesTheFirstMissingPrecondition(
+        string? key, ModeRoute route, bool store, bool pipe, bool reader, string expected)
+    {
+        var reason = ModeRouteDiscoveryGate.SkipReason(key, route, store, pipe, reader);
+
+        Assert.NotNull(reason);
+        Assert.Contains(expected, reason);
+    }
+
+    [Fact]
+    public void WhenEverythingIsThere_NothingIsSkipped() =>
+        Assert.Null(ModeRouteDiscoveryGate.SkipReason("K|1", ModeRoute.Undecided, true, true, true));
+
+    [Fact]
+    public async Task TheReportLines_SayKeyRouteAndTheLastMeasuredLimit()
+    {
+        var rig = new Rig(true, 85);
+        rig.Store.Values[Key] = "none";
+        using var hybrid = rig.Hybrid;
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Turbo));
+        await hybrid.PendingPowerLimitReport;
+
+        var lines = hybrid.DescribeModeRoute();
+
+        Assert.Contains($"Route key: {Key}", lines);
+        Assert.Contains(lines, l => l.StartsWith("Saved route: none", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("Discovery: would not run", StringComparison.Ordinal) && l.Contains("saved route"));
+        Assert.Contains("On the charger: yes", lines);
+        Assert.Contains(lines, l => l.StartsWith("GPU power limit reader: present", StringComparison.Ordinal));
+        Assert.Contains("Last measured GPU power limit: 85 W", lines);
+    }
+
+    [Fact]
+    public void TheReportLines_WithNothingWired_StillAnswer_AndNeverThrow()
+    {
+        using var hybrid = new HybridHardwareController(new Phase3Fakes.StubHardware());
+
+        var lines = hybrid.DescribeModeRoute();
+
+        Assert.Contains(lines, l => l.StartsWith("Route key: none", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("Saved route: unknown", StringComparison.Ordinal));
+        Assert.Contains("Last measured GPU power limit: none this session", lines);
     }
 
     // ------------------------------------------------------------------ the route text and the settings store

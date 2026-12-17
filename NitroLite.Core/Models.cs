@@ -826,6 +826,17 @@ public class AppSettings
     [JsonIgnore]
     internal int UnreadableFanCounterChanges { get; private set; }
 
+    /// <summary>
+    /// Whether <see cref="MigrateNoneModeRoutes"/> has run on this file. Same contract as
+    /// <see cref="UnreadableFanCountersMigrated"/>: no initializer, null means an old file, never written as null.
+    /// </summary>
+    [JsonPropertyName("none_mode_routes_cleared")]
+    public bool? NoneModeRoutesCleared { get; set; }
+
+    /// <summary>How many "none" routes the repair removed in this process.</summary>
+    [JsonIgnore]
+    internal int NoneModeRouteChanges { get; private set; }
+
     // Custom fan speeds (%), used when the fan mode is "Özel". Kept within MinCustomFanPercent..100.
     [JsonPropertyName("custom_fan_cpu_percent")]
     public int CustomFanCpuPercent { get; set; } = 50;
@@ -977,6 +988,7 @@ public class AppSettings
 
         // After the null guards above: it edits both maps.
         MigrateUnreadableFanCounters();
+        MigrateNoneModeRoutes();
 
         // The recovery record is what a crash mid-game leaves behind, and it is replayed straight to the firmware on
         // the next launch. Its enums come out of the same file, so they get the same range check as everything else:
@@ -1019,6 +1031,36 @@ public class AppSettings
         UnreadableFanCounterChanges = removed;
         if (removed > 0)
             AppLog.Info("Fan read-back counters repaired", $"{removed} stale entry(ies) for wmi.fanBehavior / wmi.fanSpeed / wmi.operatingMode were cleared once");
+        return removed;
+    }
+
+    /// <summary>
+    /// One-time repair (issue 3): a saved <c>none</c> mode route may have come from a pipe write that changed nothing
+    /// (the Acer service already reported the mode), so the GPU limit could not rise and the discovery concluded "no
+    /// route works". Those entries are removed so the discovery runs once more; proven routes are never touched.
+    /// </summary>
+    /// <returns>How many entries were removed. Zero when the repair had already run.</returns>
+    public int MigrateNoneModeRoutes()
+    {
+        if (NoneModeRoutesCleared == true) return 0;
+
+        int removed = 0;
+        if (ModeRoutes != null)
+        {
+            var kept = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (key, value) in ModeRoutes)
+            {
+                if (string.Equals(value?.Trim(), "none", StringComparison.OrdinalIgnoreCase)) removed++;
+                else kept[key] = value!;
+            }
+
+            if (removed > 0) ModeRoutes = kept;
+        }
+
+        NoneModeRoutesCleared = true;
+        NoneModeRouteChanges = removed;
+        if (removed > 0)
+            AppLog.Info("Saved mode routes cleared", $"{removed} saved \"none\" route(s) were removed once so the discovery can run again");
         return removed;
     }
 

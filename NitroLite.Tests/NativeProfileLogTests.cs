@@ -27,6 +27,35 @@ public class NativeProfileLogTests
     }
 
     [Fact]
+    public void PreReadAlreadyOnTheTarget_ReadBackIsNotCountedAsProof()
+    {
+        // AN16-61 (issue 3): the service already said Turbo before the write, so a Turbo read-back says nothing.
+        var trace = new NativeProfileLog.SetTrace(OperatingMode.Turbo, "OPMODE route") { PreReadMode = OperatingMode.Turbo };
+        trace.Step("pre-read " + NativeProfileLog.DescribeRead(NativeReply.Ok(0x0500), OperatingMode.Turbo));
+        trace.Step("set reply " + NativeProfileLog.DescribeSet(NativeReply.Ok(0)));
+        trace.Step("read-back 1/3 " + NativeProfileLog.DescribeRead(NativeReply.Ok(0x0500), OperatingMode.Turbo));
+        trace.Succeeded = true;
+
+        Assert.Contains("already reported Turbo before the write", trace.Detail);
+        Assert.Contains("does not prove the change", trace.Detail);
+        Assert.DoesNotContain("mode read-back matched", trace.Detail);
+        Assert.DoesNotContain('\n', trace.Detail);
+        Assert.DoesNotContain("Operating mode set", trace.Title);
+    }
+
+    [Fact]
+    public void PreReadOnAnotherMode_ReadBackStillCountsAsProof()
+    {
+        var trace = new NativeProfileLog.SetTrace(OperatingMode.Turbo, "OPMODE route") { PreReadMode = OperatingMode.Default };
+        trace.Step("read-back 1/3 " + NativeProfileLog.DescribeRead(NativeReply.Ok(0x0500), OperatingMode.Turbo));
+        trace.Succeeded = true;
+
+        Assert.EndsWith("result: mode read-back matched.", trace.Detail);
+        Assert.DoesNotContain("does not prove", trace.Detail);
+        Assert.Contains("Operating mode set", trace.Title);
+    }
+
+    [Fact]
     public void ConnectFailure_NamesStageAndExceptionType()
     {
         var text = NativeProfileLog.DescribeException("connect", new IOException("pipe is busy"));

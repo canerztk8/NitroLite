@@ -676,6 +676,55 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     public Func<OperatingMode, Task<bool>>? PipeModeWriter { get; set; }
 
+    /// <summary>
+    /// Reads the mode the Acer service reports now, read-only. Taken before the OPMODE frame so "the service already said
+    /// Turbo" is told apart from "the frame just made it Turbo". Null (or unreadable) falls back to the write's own
+    /// pre-read, which is taken after the frame and so can only over-report an echo: the safe side, since an echo
+    /// saves nothing.
+    /// </summary>
+    public Func<Task<OperatingMode?>>? PipeModeReader { get; set; }
+
+    private async Task<OperatingMode?> ReadPipeModeBeforeFrameAsync()
+    {
+        if (PipeModeReader is not { } reader) return null;
+        try { return await reader().ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The Acer pipe mode could not be read before the frame", ex.Message);
+            return null;
+        }
+    }
+
+    // key -> the mode the service had already reported when the last discovery ended without an answer.
+    private readonly Dictionary<string, OperatingMode> _echoInconclusive = new(StringComparer.Ordinal);
+
+    private string? EchoSkipReason(string? key)
+    {
+        if (key == null) return null;
+        lock (_echoInconclusive)
+            return _echoInconclusive.TryGetValue(key, out var echoed)
+                ? $"last discovery inconclusive: the service already reported {echoed} before the write"
+                : null;
+    }
+
+    private void MarkEchoInconclusive(string key, OperatingMode mode)
+    {
+        lock (_echoInconclusive) _echoInconclusive[key] = mode;
+    }
+
+    /// <summary>
+    /// Like <see cref="PipeModeWriter"/>, but also says when the service already reported the mode before the write.
+    /// Used instead of it when set; <see cref="PipeModeWriter"/> stays the "is there a pipe" switch.
+    /// </summary>
+    public Func<OperatingMode, Task<PipeModeResult>>? PipeModeWriterDetailed { get; set; }
+
+    /// <summary>The detailed pipe, for the host to hand to <see cref="PipeModeWriterDetailed"/>.</summary>
+    public static Task<PipeModeResult> WriteModeThroughAcerPipeDetailedAsync(OperatingMode mode) =>
+        AcerNativeProfiles.SetDetailedAsync(mode, AcerNativeProfiles.OpModeRoute);
+
+    /// <summary>The Acer pipe's current mode (read-only), for the host to hand to <see cref="PipeModeReader"/>.</summary>
+    public static Task<OperatingMode?> ReadModeThroughAcerPipeAsync() => AcerNativeProfiles.ReadAsync();
+
     /// <summary>The Acer pipe, for the host to hand to <see cref="PipeModeWriter"/>. The only caller is the composition root.</summary>
     public static Task<bool> WriteModeThroughAcerPipeAsync(OperatingMode mode) =>
         AcerNativeProfiles.SetAsync(mode, AcerNativeProfiles.OpModeRoute);
@@ -822,11 +871,19 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // The "before" reading has to come before the frame, so it is only taken when a discovery will actually run.
         double? before = null;
         string? skipped = null;
-        bool discover = key != null && route == ModeRoute.Undecided && ModeRouteStore != null
-            && PipeModeWriter != null && GpuPowerLimitWatts != null && mode is (OperatingMode.Turbo or OperatingMode.Extreme);
+        OperatingMode? prePipeMode = null;
+        bool turboClass = mode is (OperatingMode.Turbo or OperatingMode.Extreme);
+        var skipReason = ModeRouteDiscoveryGate.SkipReason(
+            key, route, ModeRouteStore != null, PipeModeWriter != null, GpuPowerLimitWatts != null);
+        // A discovery whose last try ended on "the service already said this mode" is not repeated this session: the
+        // service answers the same on every Turbo write, so it would only hold the gate again for the same non-answer.
+        if (skipReason == null && EchoSkipReason(key) is { } echoReason) skipReason = echoReason;
+        bool discover = skipReason == null && turboClass;
+        if (skipReason != null && turboClass) NoteDiscoveryNotRun(mode, skipReason);
         if (discover)
         {
             (before, skipped) = await ReadDiscoveryBaselineAsync().ConfigureAwait(false);
+            if (before != null) prePipeMode = await ReadPipeModeBeforeFrameAsync().ConfigureAwait(false);
             if (before == null)
             {
                 discover = false;
@@ -887,7 +944,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         {
             if (discover)
             {
-                await DiscoverRouteAsync(key!, mode, before!.Value).ConfigureAwait(false);
+                await DiscoverRouteAsync(key!, mode, before!.Value, prePipeMode).ConfigureAwait(false);
                 PendingPowerLimitReport = Task.CompletedTask;
                 return true;
             }
@@ -906,14 +963,97 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return true;
     }
 
-    private async Task<bool> SendPipeAsync(OperatingMode mode)
+    /// <summary>Where the "discovery not run" note goes. The log by default; a test replaces it to read the wording.</summary>
+    internal Action<string, string?> NoteLog { get; set; } = (title, detail) => AppLog.Info(title, detail);
+
+    private readonly HashSet<string> _notedSkips = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Says once per session and reason why a Turbo or Extreme write did not start a route discovery. Without it a
+    /// machine with a saved "none" (or no route key) logs nothing at all, and the report cannot tell that apart from a
+    /// discovery that never got the chance (AN16-61, issue 3).
+    /// </summary>
+    private void NoteDiscoveryNotRun(OperatingMode mode, string reason)
     {
-        if (PipeModeWriter == null) return false;
-        try { return await PipeModeWriter(mode).ConfigureAwait(false); }
+        lock (_notedSkips)
+        {
+            if (!_notedSkips.Add(reason)) return;
+        }
+
+        try { NoteLog("Mode route discovery not run", $"{mode}: {reason}; the mode goes out as OPMODE frame + Acer pipe."); }
+        catch (Exception ex) { AppLog.Warn("The mode route note could not be written", ex.Message); }
+    }
+
+    /// <summary>
+    /// The mode-route facts for the system report, one "label: value" per line. Read-only: the charger and the cached
+    /// telemetry are asked, the GPU power limit is not (reading it could wake a sleeping dGPU), and nothing is written.
+    /// </summary>
+    public IReadOnlyList<string> DescribeModeRoute()
+    {
+        var lines = new List<string>();
+        try
+        {
+            bool viaKeyboardController = false;
+            try { viaKeyboardController = OperatingModeViaKeyboardController?.Invoke() == true; } catch { /* unknown is "no" */ }
+            lines.Add(viaKeyboardController
+                ? "Mode path: keyboard controller (OPMODE frame)"
+                : "Mode path: not the keyboard controller (Acer native / WMI / agent)");
+
+            var key = SafeRouteKey();
+            lines.Add($"Route key: {key ?? "none (model or BIOS version not read)"}");
+
+            ModeRoute route = ModeRoute.Undecided;
+            string saved;
+            if (key == null) saved = "unknown (no route key)";
+            else if (ModeRouteStore == null) saved = "unknown (no route store)";
+            else
+            {
+                var text = SafeStoreGet(key);
+                route = ModeRoutes.Parse(text);
+                saved = route == ModeRoute.Undecided ? "not decided yet" : ModeRoutes.ToText(route)!;
+            }
+            lines.Add($"Saved route: {saved}");
+
+            var skip = ModeRouteDiscoveryGate.SkipReason(
+                key, route, ModeRouteStore != null, PipeModeWriter != null, GpuPowerLimitWatts != null)
+                ?? EchoSkipReason(key);
+            lines.Add(!viaKeyboardController
+                ? "Discovery: never runs on this mode path"
+                : skip == null
+                    ? "Discovery: would run on the next Turbo or Extreme write (if the charger and an awake dGPU allow)"
+                    : $"Discovery: would not run: {skip}");
+
+            bool? onBattery = null;
+            try { onBattery = OnBattery?.Invoke(); } catch { /* unreadable stays unknown */ }
+            lines.Add($"On the charger: {(onBattery == null ? "unknown" : onBattery == false ? "yes" : "no")}");
+            lines.Add(
+                $"dGPU: {(DgpuAsleep == null ? "unknown" : DgpuAsleepFromLastSample(TimeSpan.FromSeconds(20)) ? "asleep or not sampled recently" : "awake (recent sample)")}");
+            lines.Add($"GPU power limit reader: {(GpuPowerLimitWatts != null ? "present" : "missing")}");
+            lines.Add($"Last measured GPU power limit: {(LastGpuPowerLimitWatts is { } w ? Watts(w) : "none this session")}");
+        }
+        catch (Exception ex)
+        {
+            lines.Add($"Mode route: unreadable: {ex.GetType().Name}: {ex.Message}");
+        }
+
+        return lines;
+    }
+
+    private async Task<bool> SendPipeAsync(OperatingMode mode) =>
+        (await SendPipeDetailedAsync(mode).ConfigureAwait(false)).Applied;
+
+    private async Task<PipeModeResult> SendPipeDetailedAsync(OperatingMode mode)
+    {
+        if (PipeModeWriter == null) return new(false, false);
+        try
+        {
+            if (PipeModeWriterDetailed is { } detailed) return await detailed(mode).ConfigureAwait(false);
+            return new(await PipeModeWriter(mode).ConfigureAwait(false), false);
+        }
         catch (Exception ex)
         {
             AppLog.Warn("The Acer pipe mode request failed", $"{mode}: {ex.Message}");
-            return false;
+            return new(false, false);
         }
     }
 
@@ -979,12 +1119,17 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// both measured as not raising the limit; anything else (the pipe refused, the overlay refused, the charger
     /// pulled, readings that disagree) is inconclusive, saves nothing, and the next Turbo write tries again.
     /// </summary>
-    private async Task DiscoverRouteAsync(string key, OperatingMode mode, double before)
+    private async Task DiscoverRouteAsync(string key, OperatingMode mode, double before, OperatingMode? prePipeMode)
     {
         AppLog.Info("Mode route discovery started", $"{key}: mode {mode}, GPU power limit before: {Watts(before)}{GpuUsageNote()}");
 
         // Route 1: the frame (already sent) plus the Acer pipe.
-        var pipeOk = await SendPipeAsync(mode).ConfigureAwait(false);
+        var pipe = await SendPipeDetailedAsync(mode).ConfigureAwait(false);
+        var pipeOk = pipe.Applied;
+
+        // Did the service already report this mode before anything was sent? The read taken before the frame decides;
+        // without one, the write's own pre-read (taken after the frame) is the fallback.
+        bool echo = prePipeMode is { } was ? was == mode : pipe.AlreadyOnTarget;
         var m1 = await MeasureAsync(before).ConfigureAwait(false);
         AppLog.Info("Mode route step", $"route 1 (OPMODE frame + Acer pipe 0x15, pipe {(pipeOk ? "applied" : "not applied")}): {Watts(before)} -> {Watts(m1.Watts)}{(m1.Reason == null ? "" : $" ({m1.Reason})")}{GpuUsageNote()}");
         if (m1.Verdict == Verdict.Inconclusive) { Inconclusive(m1.Reason); return; }
@@ -999,6 +1144,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         // Route 1 measured as not raising it, but "none" is only an answer when it was really applied.
         if (!pipeOk) { Inconclusive("the Acer pipe request was not applied, so route 1 was not really tried"); return; }
+
         if (WindowsPowerMode == null) { Inconclusive("the Windows power mode is not available, so route 2 cannot be tried"); return; }
 
         // Route 2: add the Windows power mode that matches the mode. Whatever happens, it is put back unless proven.
@@ -1011,6 +1157,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (previous == target)
         {
             RememberLimit(m1.Watts);
+            if (echo) { EchoInconclusive(key, mode); return; }
             SaveRoute(key, ModeRoute.NoneRaised);
             AppLog.Warn(
                 "No route raised the GPU limit",
@@ -1044,6 +1191,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             if (m2.Verdict == Verdict.Inconclusive) { Inconclusive(m2.Reason); return; }
 
             RememberLimit(m2.Watts);
+            if (echo) { EchoInconclusive(key, mode); return; }
             SaveRoute(key, ModeRoute.NoneRaised);
             AppLog.Warn("No route raised the GPU limit", $"{key}: {Watts(before)} -> {Watts(m1.Watts)} (route 1), {Watts(m2.Watts)} (route 2). The Windows power mode is put back; the mode keeps going out as OPMODE frame + Acer pipe and discovery is not repeated (--cli retry-mode-route clears this).");
         }
@@ -1055,6 +1203,18 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         {
             if (wrote && !proven) RestoreWindowsPowerMode(previous, target);
         }
+    }
+
+    /// <summary>
+    /// "No route raised the limit" is only an answer when the pipe write was a real change. The service had already
+    /// reported the mode, so the write may have changed nothing: nothing is saved, and the discovery is not repeated
+    /// this session (the service would answer the same on every Turbo write). A rise is still proof, and is handled
+    /// before this is reached.
+    /// </summary>
+    private void EchoInconclusive(string key, OperatingMode mode)
+    {
+        MarkEchoInconclusive(key, mode);
+        Inconclusive($"the service already reported {mode} before the write; nothing was saved, so \"no route\" cannot be concluded", full: true);
     }
 
     private void RestoreWindowsPowerMode(WindowsPowerSlider? previous, WindowsPowerSlider target)
@@ -1075,8 +1235,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
     }
 
-    private static void Inconclusive(string? reason) =>
-        AppLog.Info("Mode route discovery inconclusive", $"{reason ?? "no reading"}; nothing was saved, the next Turbo write tries again.");
+    private void Inconclusive(string? reason, bool full = false) =>
+        NoteLog("Mode route discovery inconclusive", full
+            ? $"{reason}; not retried this session (the next launch tries again)."
+            : $"{reason ?? "no reading"}; nothing was saved, the next Turbo write tries again.");
 
     /// <summary>
     /// Waits for the firmware, then reads the limit twice about a second apart, re-checking the charger and the dGPU
