@@ -10,6 +10,25 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.11] - 2026-12-17
+
+### Fixed
+
+- Acer models that do not match the profile table exactly (for example the Nitro 5 AN515-53) now show the
+  temperatures and fan speeds the firmware reports, once a live check confirms them. The fan curve and the
+  temperature floors work with those values (issues #24, #21).
+- On models like the AN16-61, the check that measures which way turns Turbo on could leave a wrong "does not
+  work" record when the mode service already said Turbo. It now saves nothing in that case, and the records
+  already saved this way are cleared once so the check runs again (issue #3).
+- The log no longer counts the Acer service's earlier "Turbo" answer as proof that a Turbo request worked; when
+  the service already reported the mode before the write, the line says the read-back proves nothing (issue #3).
+
+### Added
+
+- When a Turbo or Extreme request does not start the mode route check, the log says why (once per reason), and
+  the hardware report now shows the mode route and which HID reports the Acer and ENE keyboard controllers
+  declare. Nothing is written to the keyboard controllers for this (issue #3).
+
 ## [1.4.10] - 2026-12-17
 
 ### Fixed
