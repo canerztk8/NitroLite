@@ -74,6 +74,22 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     private bool _apgeLookupDone;
     private bool _disposed;
 
+    // The method names of the gaming class, read once per instance: the class does not change under a live object.
+    private ManagementObject? _gamingMethodsOwner;
+    private HashSet<string> _gamingMethods = new(StringComparer.OrdinalIgnoreCase);
+
+    private HashSet<string> GamingMethods(ManagementObject gaming)
+    {
+        if (!ReferenceEquals(_gamingMethodsOwner, gaming))
+        {
+            _gamingMethods = MethodNames(gaming);
+            // An empty answer is a class that could not be listed; ask again next time rather than remember it.
+            _gamingMethodsOwner = _gamingMethods.Count > 0 ? gaming : null;
+        }
+
+        return _gamingMethods;
+    }
+
     public bool IsAvailable
     {
         get
@@ -150,7 +166,11 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                 ["apgeClass"] = apge != null,
                 ["methods"] = methods,
                 ["fanControl"] = gaming != null,
-                ["operatingMode"] = gaming != null,
+                // Only a class that has the setter can switch the mode: the AN515-53 has no SetGamingMiscSetting, and
+                // advertising a card whose every write ends in MethodNotImplemented is a control that cannot work.
+                // Routes that write the mode some other way (native profiles, keyboard controller, Windows power
+                // mode) set their own flag in the hybrid controller and do not read this one.
+                ["operatingMode"] = GamingStateReader.CanWriteOperatingMode(gaming != null, methodNames),
                 // Only what SetMuxMode will actually write. It refuses without the Acer registry mask (and must keep
                 // refusing: the mask is what says which modes exist), so advertising the switch from the WMI signal
                 // alone offered a control whose every write came back not-supported. The signal is still reported on
@@ -230,37 +250,23 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             {
                 var data = new JsonObject();
 
-                var mode = InvokeGetter(gaming, "GetGamingMiscSetting", AcerWmiProtocol.MiscIndexPlatformProfile);
-                if (mode.HasValue)
-                {
-                    data["operatingModeRaw"] = mode.Value;
-                    data["operatingModeStatus"] = AcerWmiProtocol.DecodeStatus(mode.Value);
-                    var decoded = AcerWmiProtocol.DecodeOperatingMode(mode.Value);
-                    if (decoded.HasValue) data["operatingMode"] = decoded.Value.ToString();
-                }
+                // One try/catch per getter, and a method the class does not have is never called: the AN515-53 has no
+                // GetGamingMiscSetting, and that one missing method used to take the fan state down with it.
+                var outcome = GamingStateReader.Read(
+                    data,
+                    GamingMethods(gaming),
+                    (method, input) => InvokeGetter(gaming, method, input),
+                    IsWedged);
 
-                var behavior = InvokeGetter(gaming, "GetGamingFanBehavior", AcerWmiProtocol.FanBitmapBoth);
-                if (behavior.HasValue)
-                {
-                    var (status, cpu, gpu) = AcerWmiProtocol.DecodeFanBehavior(behavior.Value);
-                    data["fanBehaviorStatus"] = status;
-                    data["cpuFanMode"] = cpu.ToString();
-                    data["gpuFanMode"] = gpu.ToString();
-                }
+                // A provider that stopped answering must be looked up again even when other getters still worked.
+                if (outcome.WedgedError != null && !outcome.AllFailed) Failed(outcome.WedgedError);
 
-                AppendFanSpeed(data, gaming, "cpu", AcerWmiProtocol.FanIdCpu);
-                AppendFanSpeed(data, gaming, "gpu", AcerWmiProtocol.FanIdGpu);
-
-                var mux = InvokeGetter(gaming, "GetGamingMiscSetting", AcerWmiProtocol.MiscIndexMux);
-                if (mux.HasValue)
+                // The old behaviour is kept for the case where nothing could be read at all.
+                if (outcome.AllFailed)
                 {
-                    // The raw answer is reported as well as the decoded mode: the caller has to be able to tell a
-                    // firmware that numbers the modes from one from one that numbers them from zero before it
-                    // writes a MUX value it cannot take back.
-                    data["muxRaw"] = mux.Value;
-                    data["muxStatus"] = AcerWmiProtocol.DecodeStatus(mux.Value);
-                    var decoded = AcerWmiProtocol.DecodeMuxMode(mux.Value);
-                    if (decoded.HasValue) data["muxMode"] = decoded.Value.ToString();
+                    return outcome.LastError != null
+                        ? Failed(outcome.LastError)
+                        : WmiOperationResult.WmiFailed("the gaming class has no readable getter");
                 }
 
                 var registry = AcerRegistrySnapshot.Read();
@@ -1253,13 +1259,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// </summary>
     private static void AppendFanSpeed(JsonObject data, ManagementObject gaming, string prefix, byte fanId)
     {
-        var answer = InvokeGetter(gaming, "GetGamingFanSpeed", fanId);
-        if (!answer.HasValue) return;
-
-        var status = AcerWmiProtocol.DecodeStatus(answer.Value);
-        data[$"{prefix}FanStatus"] = status;
-        if (status == AcerWmiProtocol.StatusOk)
-            data[$"{prefix}FanPercent"] = AcerWmiProtocol.DecodeFanPercent(answer.Value);
+        GamingStateReader.AppendFanSpeed(data, prefix, InvokeGetter(gaming, "GetGamingFanSpeed", fanId));
     }
 
     private static BatteryChargeMode? ReadBatteryLimit(ManagementObject battery)

@@ -809,6 +809,23 @@ public class AppSettings
     [JsonPropertyName("disabled_capabilities")]
     public List<string> DisabledCapabilities { get; set; } = new();
 
+    /// <summary>
+    /// Whether <see cref="MigrateUnreadableFanCounters"/> has run on this file. Null means "not decided": the key was
+    /// absent when the file was read, which only a file written before the repair existed can be.
+    /// </summary>
+    /// <remarks>
+    /// There is deliberately no initializer: System.Text.Json keeps a property's initializer when the key is missing,
+    /// so any value here would make an old file indistinguishable from a new one. <c>Normalize</c> turns null into
+    /// true after running the repair, and <c>SettingsManager.SaveSettingsAtomic</c> turns a null on an object built in
+    /// code into true before writing, so the file never carries null.
+    /// </remarks>
+    [JsonPropertyName("unreadable_fan_counters_migrated")]
+    public bool? UnreadableFanCountersMigrated { get; set; }
+
+    /// <summary>How many entries the repair removed in this process; the loader writes the file back when it is not zero.</summary>
+    [JsonIgnore]
+    internal int UnreadableFanCounterChanges { get; private set; }
+
     // Custom fan speeds (%), used when the fan mode is "Özel". Kept within MinCustomFanPercent..100.
     [JsonPropertyName("custom_fan_cpu_percent")]
     public int CustomFanCpuPercent { get; set; } = 50;
@@ -958,6 +975,9 @@ public class AppSettings
 
         DisabledCapabilities.RemoveAll(name => string.IsNullOrWhiteSpace(name));
 
+        // After the null guards above: it edits both maps.
+        MigrateUnreadableFanCounters();
+
         // The recovery record is what a crash mid-game leaves behind, and it is replayed straight to the firmware on
         // the next launch. Its enums come out of the same file, so they get the same range check as everything else:
         // a record holding (OperatingMode)99 would otherwise be the one hardware write that is a guess.
@@ -973,6 +993,33 @@ public class AppSettings
             if (recovery.SavedMouseProfile is < 0 or > 4) recovery.SavedMouseProfile = 0;
             if (recovery.Timestamp == default) recovery.Timestamp = DateTime.UtcNow;
         }
+    }
+
+    /// <summary>
+    /// One-time repair of the fan and mode counters that an unreadable device state left behind. On a firmware with no
+    /// getter for the setting (the AN515-53, issue 24) every write read back as nothing, which the policy counted as a
+    /// failed session, so <c>wmi.fanBehavior</c>, <c>wmi.fanSpeed</c> and <c>wmi.operatingMode</c> could sit in the
+    /// settings file as switched off for good over a fault that was never the firmware ignoring a write. The three
+    /// entries are cleared once; the flag keeps the repair from erasing a failure recorded afterwards.
+    /// </summary>
+    /// <returns>How many entries were removed. Zero when the repair had already run.</returns>
+    public int MigrateUnreadableFanCounters()
+    {
+        if (UnreadableFanCountersMigrated == true) return 0;
+
+        string[] affected = { "wmi.fanBehavior", "wmi.fanSpeed", "wmi.operatingMode" };
+        int removed = 0;
+        foreach (var name in affected)
+        {
+            if (CapabilitySessionFailures.Remove(name)) removed++;
+            removed += DisabledCapabilities.RemoveAll(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        UnreadableFanCountersMigrated = true;
+        UnreadableFanCounterChanges = removed;
+        if (removed > 0)
+            AppLog.Info("Fan read-back counters repaired", $"{removed} stale entry(ies) for wmi.fanBehavior / wmi.fanSpeed / wmi.operatingMode were cleared once");
+        return removed;
     }
 
     /// <summary>A PerfBoostMode value as Windows documents it (0..6), named by the enum or not.</summary>

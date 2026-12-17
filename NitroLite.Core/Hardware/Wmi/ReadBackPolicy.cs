@@ -58,10 +58,18 @@ public sealed record ReadBackResult
     /// </summary>
     public bool Unverifiable { get; init; }
 
+    /// <summary>
+    /// True when the firmware took the write, whether or not it could be read back: either confirmed
+    /// (<see cref="Applied"/>) or accepted and unverifiable (<see cref="Unverifiable"/>). A release of the fans to the
+    /// firmware is judged by this, because handing control back is the safe direction and a missing read-back must not
+    /// be reported to the user as a failure to do it.
+    /// </summary>
+    public bool WriteAccepted => Applied || Unverifiable;
+
     public static ReadBackResult Success(int attempts) =>
         new() { Applied = true, Verified = true, Attempts = attempts };
 
-    /// <summary>The write was accepted and there is no read-back on this machine.</summary>
+    /// <summary>The write was accepted and the read-back returned nothing.</summary>
     public static ReadBackResult Unverified(string control, string reason) => new()
     {
         Control = control,
@@ -313,11 +321,17 @@ public sealed class ReadBackPolicy
         var lastError = "";
         var lastObserved = "";
         var lastCounts = true;
+
+        // True while every attempt so far was an accepted write whose read-back answered nothing at all. That is not
+        // a firmware that contradicted the write — there is no answer to contradict — so it must not be counted
+        // toward the permanent disable (AN515-53: no getter, so every read-back came back empty).
+        var onlyUnread = true;
         for (int attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             try
             {
                 bool accepted = await write().ConfigureAwait(false);
+                if (!accepted) onlyUnread = false;
                 if (!accepted && !readBackAfterRefusal)
                 {
                     lastError = "the write was refused";
@@ -354,6 +368,7 @@ public sealed class ReadBackPolicy
                     };
                 }
 
+                if (observed.HasValue) onlyUnread = false;
                 lastObserved = observed.HasValue ? Show(observed.Value) : "";
                 lastCounts = !observed.HasValue || mismatchCounts is null || mismatchCounts(observed.Value);
                 lastError = !accepted
@@ -383,12 +398,188 @@ public sealed class ReadBackPolicy
             }
             catch (Exception ex)
             {
+                onlyUnread = false;
                 lastError = $"{ex.GetType().Name}: {ex.Message}";
                 lastCounts = true;
             }
         }
 
+        if (onlyUnread) return Unreadable(capability, requested);
+
         return Fail(capability, lastError, lastObserved, requested, lastCounts);
+    }
+
+    /// <summary>
+    /// Hands the fans back to the firmware (Auto). Unlike <see cref="ApplyAsync{T}"/> this is never skipped and never
+    /// switches anything off.
+    /// <para>
+    /// Releasing is the one fan write that is always safe, so a capability that was disabled — for the session or for
+    /// good — must not stop it: the fans would stay wherever the last accepted write left them (Max, on the AN515-53
+    /// in issue 24). The write is sent whatever the capability's state, the read-back only decides what is reported,
+    /// and nothing here moves the session switch or the permanent-disable counter: there is no failure of the control
+    /// to learn from a release that the firmware accepted. A read-back that matches is <see cref="ReadBackResult.Applied"/>;
+    /// one that answers nothing, or something else, leaves a note and is <see cref="ReadBackResult.Unverifiable"/>
+    /// when nothing was read and not applied when the firmware reported a different state.
+    /// </para>
+    /// </summary>
+    public async Task<ReadBackResult> ApplyReleaseAsync<T>(
+        string capability,
+        Func<Task<bool>> write,
+        Func<Task<T?>> readBack,
+        Func<T, bool> matches,
+        string requested = "") where T : struct
+    {
+        var lastError = "the write was refused";
+        var lastObserved = "";
+        var sawValue = false;
+        var accepted = false;
+
+        for (int attempt = 1; attempt <= MaxAttempts; attempt++)
+        {
+            try
+            {
+                if (!await write().ConfigureAwait(false))
+                {
+                    lastError = "the write was refused";
+                    continue;
+                }
+
+                accepted = true;
+                await _delay(attempt == 1 ? SettleDelay : RetryDelay).ConfigureAwait(false);
+
+                T? observed;
+                try
+                {
+                    observed = await readBack().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // A read that threw is not a read that disagreed.
+                    observed = null;
+                    AppLog.Info("The read-back after releasing the fans failed", $"{capability}: {ex.Message}");
+                }
+
+                if (observed.HasValue && matches(observed.Value))
+                {
+                    if (!IsDisabled(capability))
+                    {
+                        // A confirmed write is a confirmed write: the same bookkeeping as ApplyAsync, so a failure count
+                        // from earlier does not survive a proven release and a later mismatch does not close the control.
+                        _settings.CapabilitySessionFailures.Remove(capability);
+                        _countedThisSession.Remove(capability);
+                        _confirmedThisSession.Add(capability);
+                        _verification.Confirm(capability);
+                    }
+                    else
+                    {
+                        // The control stays off, and the note that says why it is off is kept: confirming would erase it.
+                        AppLog.Info("The fans were released while the control is switched off",
+                            $"{capability}: the release was confirmed; the control stays off");
+                    }
+
+                    return ReadBackResult.Success(attempt) with
+                    {
+                        Control = capability,
+                        Observed = Show(observed.Value)
+                    };
+                }
+
+                if (!observed.HasValue)
+                {
+                    lastError = "read-back returned nothing";
+
+                    // Nothing to compare, so nothing to retry: a second write would read back nothing again.
+                    break;
+                }
+
+                sawValue = true;
+                lastObserved = Show(observed.Value);
+                lastError = $"read-back returned {lastObserved} after the release";
+            }
+            catch (WmiTransportUnavailableException ex)
+            {
+                _verification.Mark(new VerificationNote
+                {
+                    Control = capability,
+                    Verdict = ControlVerdict.TransportMissing,
+                    Detail = ex.Message
+                });
+
+                return ReadBackResult.NoTransport(ex.Message);
+            }
+            catch (WmiCapabilityNotSupportedException ex)
+            {
+                return NotSupported(capability, requested, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                lastError = $"{ex.GetType().Name}: {ex.Message}";
+            }
+        }
+
+        if (accepted && !sawValue)
+        {
+            _verification.Mark(new VerificationNote
+            {
+                Control = capability,
+                Verdict = ControlVerdict.Unverifiable,
+                Requested = requested,
+                Detail = "the release was sent and the read-back returned nothing this session"
+            });
+
+            AppLog.Info("The fans were released but the state could not be read back", $"{capability}: {lastError}");
+            return new ReadBackResult
+            {
+                Control = capability,
+                Unverifiable = true,
+                Attempts = 1,
+                Error = lastError
+            };
+        }
+
+        // A refusal or a different state: reported, never counted, never switched off.
+        _verification.Mark(new VerificationNote
+        {
+            Control = capability,
+            Verdict = ControlVerdict.Mismatch,
+            Requested = requested,
+            Observed = lastObserved,
+            Detail = lastError
+        });
+
+        AppLog.Warn("The release of the fans was not confirmed", $"{capability}: {lastError}");
+        return new ReadBackResult { Control = capability, Observed = lastObserved, Attempts = MaxAttempts, Error = lastError };
+    }
+
+    /// <summary>
+    /// Every attempt was an accepted write and no read-back ever answered. Recorded as unverifiable and never counted
+    /// toward the permanent disable. A fixed fan speed is the exception to "leave the control on": a speed nobody can
+    /// confirm is not safe to hold, so that capability is still switched off for the session (the caller then hands the
+    /// fans back to Auto), only without a count.
+    /// </summary>
+    private ReadBackResult Unreadable(string capability, string requested)
+    {
+        if (capability.Equals(FanSpeed, StringComparison.OrdinalIgnoreCase))
+        {
+            return Fail(capability, "read-back returned nothing", "", requested, countsTowardDisable: false, unreadable: true);
+        }
+
+        _verification.Mark(new VerificationNote
+        {
+            Control = capability,
+            Verdict = ControlVerdict.Unverifiable,
+            Requested = requested,
+            Detail = "the write was accepted and the read-back returned nothing this session"
+        });
+
+        AppLog.Info("A hardware write could not be verified", $"{capability}: the write was accepted and the read-back returned nothing");
+        return new ReadBackResult
+        {
+            Control = capability,
+            Unverifiable = true,
+            Attempts = MaxAttempts,
+            Error = "read-back returned nothing"
+        };
     }
 
     /// <summary>
@@ -455,7 +646,7 @@ public sealed class ReadBackPolicy
 
         if (!observed.HasValue)
         {
-            var reason = "this machine has no read-back for the setting";
+            var reason = "the read-back returned nothing this session";
             _verification.Mark(new VerificationNote
             {
                 Control = capability,
@@ -505,15 +696,19 @@ public sealed class ReadBackPolicy
     /// <summary>
     /// Records a failed session and decides whether the capability is now off for the session or for good.
     /// </summary>
-    private ReadBackResult Fail(string capability, string error, string observed = "", string requested = "", bool countsTowardDisable = true)
+    private ReadBackResult Fail(string capability, string error, string observed = "", string requested = "", bool countsTowardDisable = true, bool unreadable = false)
     {
+        // An unreadable control is not a firmware that contradicted a write, so it is noted as unverifiable and is
+        // not reported to the mismatch diagnostics.
+        var verdict = unreadable ? ControlVerdict.Unverifiable : ControlVerdict.Mismatch;
+
         if (_confirmedThisSession.Contains(capability))
         {
             // Proven to work this session: this write missed, the control stays on, and nothing is counted.
             _verification.Mark(new VerificationNote
             {
                 Control = capability,
-                Verdict = ControlVerdict.Mismatch,
+                Verdict = verdict,
                 Requested = requested,
                 Observed = observed,
                 Detail = error
@@ -530,7 +725,7 @@ public sealed class ReadBackPolicy
         _verification.Mark(new VerificationNote
         {
             Control = capability,
-            Verdict = ControlVerdict.Mismatch,
+            Verdict = verdict,
             Requested = requested,
             Observed = observed,
             Detail = error
@@ -540,7 +735,7 @@ public sealed class ReadBackPolicy
         // machine that cannot answer, or a transport that was never there; a mismatch is the firmware contradicting
         // itself, which is the quirk worth knowing about. The call returns immediately: it queues background work
         // and cannot fail in a way the write path would see.
-        _diagnostics?.ReadBackMismatch(capability);
+        if (!unreadable) _diagnostics?.ReadBackMismatch(capability);
 
         // One increment per session, however many writes failed inside it. A mismatch the caller marked as
         // not counting is reported and disables the session, but never moves the permanent-disable counter.

@@ -651,7 +651,27 @@ public sealed class WmiHardwareController : IHardwareController
                 return false;
             }
 
-            if (!TryReadUlong(state, "muxRaw", out var raw) || !IsMuxValueInRange(raw))
+            if (!TryReadUlong(state, "muxRaw", out var raw))
+            {
+                // The getter was not answered at all (it is not on this firmware, or it threw): nothing was read, so
+                // nothing disagreed. Said as unverifiable, with the worker's own reason, and not as a mismatch.
+                var why = state["unreadable"] is JsonObject unreadable && unreadable["mux"] is JsonNode reason
+                    ? reason.ToString()
+                    : "the worker returned no MUX value";
+                AppLog.Warn("The MUX write was not attempted", $"the current mode could not be read: {why}");
+
+                SessionVerification.Shared.Mark(new VerificationNote
+                {
+                    Control = ReadBackPolicy.MuxMode,
+                    Verdict = ControlVerdict.Unverifiable,
+                    Requested = mode.ToString(),
+                    Detail = $"the current mode could not be read: {why}"
+                });
+
+                return false;
+            }
+
+            if (!IsMuxValueInRange(raw))
             {
                 AppLog.Warn("The MUX write was refused",
                     $"current GetGamingMiscSetting(0x02) value {DescribeRaw(state)}; expected high byte 1..3");
@@ -777,6 +797,7 @@ public sealed class WmiHardwareController : IHardwareController
                 AppLog.Warn("The fan speed control was disabled; handing the fans back to the firmware",
                     $"{speed.Error} (session={speed.DisabledForSession}, permanent={speed.PermanentlyDisabled})");
 
+                // A release: never blocked by a switched-off fanBehavior, never counted against it.
                 await ApplyAsync(
                     ReadBackPolicy.FanBehavior,
                     write: () => WriteOrThrowAsync(WmiWorkerCommand.SetFanBehavior, new JsonObject
@@ -786,7 +807,8 @@ public sealed class WmiHardwareController : IHardwareController
                     }),
                     readBack: GetFanModeAsync,
                     matches: observed => observed == FanMode.Auto,
-                    requested: nameof(FanMode.Auto)).ConfigureAwait(false);
+                    requested: nameof(FanMode.Auto),
+                    release: true).ConfigureAwait(false);
             }
 
             return speed.Applied;
@@ -801,9 +823,12 @@ public sealed class WmiHardwareController : IHardwareController
             }),
             readBack: GetFanModeAsync,
             matches: observed => observed == mode,
-            requested: mode.ToString()).ConfigureAwait(false);
+            requested: mode.ToString(),
+            // Handing the fans back to the firmware is always allowed and never switches the control off. A release
+            // the firmware accepted but could not confirm counts as done: it is the safe direction (issue 24).
+            release: mode == FanMode.Auto).ConfigureAwait(false);
 
-        return behaviour.Applied;
+        return mode == FanMode.Auto ? behaviour.WriteAccepted : behaviour.Applied;
     }
 
     /// <summary>
@@ -1169,7 +1194,8 @@ public sealed class WmiHardwareController : IHardwareController
         Func<T, bool> matches,
         string requested = "",
         Func<T, bool>? mismatchCounts = null,
-        bool readBackAfterRefusal = false) where T : struct
+        bool readBackAfterRefusal = false,
+        bool release = false) where T : struct
     {
         // A disposed controller writes nothing. Not counted against the capability: nothing reached the hardware.
         if (_disposed) return ReadBackResult.NoTransport("the WMI backend has been disposed");
@@ -1183,7 +1209,9 @@ public sealed class WmiHardwareController : IHardwareController
             if (!await EnsureConnectedAsync().ConfigureAwait(false))
                 return ReadBackResult.NoTransport();
 
-            return await _readBack.ApplyAsync(capability, write, readBack, matches, requested, mismatchCounts, readBackAfterRefusal).ConfigureAwait(false);
+            return release
+                ? await _readBack.ApplyReleaseAsync(capability, write, readBack, matches, requested).ConfigureAwait(false)
+                : await _readBack.ApplyAsync(capability, write, readBack, matches, requested, mismatchCounts, readBackAfterRefusal).ConfigureAwait(false);
         }
         finally
         {
