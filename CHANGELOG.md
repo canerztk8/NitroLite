@@ -10,6 +10,22 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.10] - 2026-12-17
+
+### Fixed
+
+- On Windows, fans set to Max could stay at Max until a restart on laptops whose firmware lacks some of Acer's
+  WMI methods (for example the Nitro 5 AN515-53). Setting the fans back to Auto, and every automatic hand-back
+  to the firmware, now always reaches the firmware, even after a fan control was switched off for the session
+  (issue #24).
+- A setting the firmware cannot report back no longer switches fan or mode control off for the session, and it
+  no longer counts toward switching the control off permanently. The change is shown as "not confirmed"
+  instead. A fixed fan speed that cannot be confirmed is still handed back to the firmware, as before.
+- Fan and mode failure counts left behind by this problem are cleared once, the first time 1.4.10 starts.
+- The operating mode cards are no longer offered through WMI on firmware that has no operating-mode setting.
+- One missing WMI reading no longer makes NitroLite treat the whole device state as unreadable. The fan mode,
+  fan speed and other settings that the firmware does report are still read.
+
 ## [1.4.9] - 2026-12-17
 
 ### Fixed
