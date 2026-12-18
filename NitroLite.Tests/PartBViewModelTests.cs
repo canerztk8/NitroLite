@@ -148,6 +148,97 @@ public sealed class PartBViewModelTests
     }
 
     [Fact]
+    public async Task ACrashHandBackStillWritesAutoWhenAGateHolderNeedsTheBlockedUiThread()
+    {
+        // A lighting write (like school mode, the game-session recovery and start-up) holds the write gate and finishes
+        // on the UI thread. The crash and session-end paths block that thread on the hand-back, so the gate is never
+        // released before the process ends: the last-chance hand-back writes Auto without it.
+        var landing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hardware = new Hardware { KeyboardLighting = true };
+        string folder = Path.Combine(Path.GetTempPath(), "nitrolite-partb-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var marker = new FixedFanSpeedMarker(Path.Combine(folder, FixedFanSpeedMarker.FileName));
+        using var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(),
+            powerState: () => (true, 80), fanSpeedMarker: marker);
+        await vm.InitializeAsync();
+        hardware.LightingWriteWaitsFor = landing.Task;
+        int lightingWritesBefore = hardware.LightingWritesStarted;
+        marker.Set();
+        int fanWritesBefore = hardware.FanWrites.Count;
+
+        var window = new WindowThread();
+        vm.UiDispatch = action => window.Post(_ => action(), null);
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(window);
+        Task apply;
+        try
+        {
+            apply = vm.ApplyLightingCommand.ExecuteAsync(null);
+            SpinUntil(() => hardware.LightingWritesStarted > lightingWritesBefore);
+
+            // The keyboard answers, but the write resumes on this thread, which stays busy as the crash path leaves it.
+            landing.SetResult(true);
+
+            Assert.True(vm.RestoreFansToAutoBlocking(TimeSpan.FromSeconds(5)), "the hand-back did not finish");
+            Assert.Contains(hardware.FanWrites.Skip(fanWritesBefore), w => w == FanMode.Auto);
+            Assert.False(marker.IsSet);
+
+            window.RunUntil(() => apply.IsCompleted);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        await apply;
+    }
+
+    [Fact]
+    public async Task AnOrdinaryHandBackStillWaitsForTheGate()
+    {
+        // Only the last-chance paths skip the gate. The tray's "restore fans" and a clean exit still give up when a
+        // write holds it, so they never put Auto in front of a write the user is still making.
+        var landing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hardware = new Hardware { KeyboardLighting = true };
+        string folder = Path.Combine(Path.GetTempPath(), "nitrolite-partb-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var marker = new FixedFanSpeedMarker(Path.Combine(folder, FixedFanSpeedMarker.FileName));
+        using var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(),
+            powerState: () => (true, 80), fanSpeedMarker: marker);
+        await vm.InitializeAsync();
+        hardware.LightingWriteWaitsFor = landing.Task;
+        int lightingWritesBefore = hardware.LightingWritesStarted;
+        marker.Set();
+        int fanWritesBefore = hardware.FanWrites.Count;
+
+        var window = new WindowThread();
+        vm.UiDispatch = action => window.Post(_ => action(), null);
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(window);
+        Task apply;
+        Task<bool> handBack;
+        try
+        {
+            apply = vm.ApplyLightingCommand.ExecuteAsync(null);
+            SpinUntil(() => hardware.LightingWritesStarted > lightingWritesBefore);
+            landing.SetResult(true);
+
+            handBack = Task.Run(() => vm.RestoreFansToAutoAsync());
+            SpinUntil(() => handBack.IsCompleted, timeoutMs: 15000);
+            Assert.DoesNotContain(FanMode.Auto, hardware.FanWrites.Skip(fanWritesBefore));
+
+            window.RunUntil(() => apply.IsCompleted);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        await apply;
+        Assert.False(await handBack);
+    }
+
+    [Fact]
     public async Task AWriteStatusIsShownOnTheThreadThatAskedForTheWrite()
     {
         var landing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -257,6 +348,8 @@ public sealed class PartBViewModelTests
 
         public bool ModeResult { get; set; } = true;
 
+        public bool KeyboardLighting { get; set; }
+
         /// <summary>When set, the first mode write waits for this task, as the firmware does while it answers.</summary>
         public Task? FirstModeWriteWaitsFor { get; set; }
 
@@ -273,6 +366,7 @@ public sealed class PartBViewModelTests
             Backend = "Test",
             ServiceAvailable = true,
             FanControl = true,
+            KeyboardLighting = KeyboardLighting,
             OperatingModeControl = true,
             SupportedOperatingModes = new[]
             {
@@ -315,8 +409,20 @@ public sealed class PartBViewModelTests
 
         public Task<LightingConfig?> GetLightingConfigAsync() => Task.FromResult<LightingConfig?>(null);
 
-        public Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction,
-            string primaryColor, string[]? zoneColors) => Task.FromResult(true);
+        /// <summary>When set, every lighting write waits for this task, as a slow keyboard controller does.</summary>
+        public Task? LightingWriteWaitsFor { get; set; }
+
+        public int LightingWritesStarted => Volatile.Read(ref _lightingWritesStarted);
+
+        private int _lightingWritesStarted;
+
+        public async Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction,
+            string primaryColor, string[]? zoneColors)
+        {
+            Interlocked.Increment(ref _lightingWritesStarted);
+            if (LightingWriteWaitsFor != null) await LightingWriteWaitsFor;
+            return true;
+        }
 
         public Task<bool> TurnOffLightingAsync() => Task.FromResult(true);
 
