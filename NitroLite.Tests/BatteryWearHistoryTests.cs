@@ -277,6 +277,27 @@ public class BatteryWearHistoryTests : IDisposable
     }
 
     [Fact]
+    public void ALockedFile_IsNotOverwrittenByTheNextReading()
+    {
+        var seed = new BatteryWearHistory(_path);
+        seed.TryRecord(Details(96.0), Day0);
+        seed.TryRecord(Details(95.0), Day0.AddDays(20));
+        seed.TryRecord(Details(94.0), Day0.AddDays(40));
+
+        var history = new BatteryWearHistory(_path);
+        using (new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            // A lock is not an empty history: nothing is shown and, above all, nothing is written over the file.
+            Assert.Empty(history.GetSamples());
+            Assert.False(history.TryRecord(Details(93.0), Day0.AddDays(60)));
+        }
+
+        // The failed read was not remembered: the next one loads the real history and appends to it.
+        Assert.True(history.TryRecord(Details(93.0), Day0.AddDays(60)));
+        Assert.Equal(4, new BatteryWearHistory(_path).GetSamples().Count);
+    }
+
+    [Fact]
     public void UnusableRowsAreDroppedAndTheRestIsSorted()
     {
         var rows = new[]

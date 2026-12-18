@@ -320,6 +320,28 @@ public class McpServerTests
     }
 
     [Fact]
+    public async Task Status_OnACustomFanThisSessionDidNotWrite_LeavesTheFanOut_AndRestorePutsTheModeBack()
+    {
+        // The window owns a fixed or curved fan: this session has no percentage to give back, and a snapshot that names
+        // "custom" with none is refused whole, mode included.
+        var hardware = new FakeHardware();
+        hardware.State = hardware.State with { Fan = FanMode.Custom };
+        await using var session = new McpServerSession(hardware);
+
+        var status = await CallTool(session, McpToolSet.StatusTool, new JsonObject());
+        var restorable = status.Payload["restorable"]!.AsObject();
+        Assert.Null(restorable["fanMode"]);
+        Assert.False(string.IsNullOrWhiteSpace(restorable["fanNote"]?.GetValue<string>()));
+        Assert.Equal("balanced", restorable["mode"]?.GetValue<string>());
+
+        var body = await CallTool(session, McpToolSet.RestoreTool, new JsonObject { ["snapshot"] = restorable.DeepClone() });
+
+        Assert.False(body.IsError);
+        Assert.Equal([OperatingMode.Default], hardware.ModeWrites);
+        Assert.DoesNotContain(hardware.FanWrites, w => w.Mode == FanMode.Custom);
+    }
+
+    [Fact]
     public async Task DisposingTheSession_HandsTheFansBackToTheFirmware()
     {
         var hardware = new FakeHardware();
@@ -512,10 +534,289 @@ public class McpServerTests
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
 
-        await runner.StopAsync(cancelled.Token);
+        await runner.StopAsync(cancellationToken: cancelled.Token);
 
         Assert.Equal(FanMode.Auto, hardware.FanWrites[^1].Mode);
         runner.Dispose();
+    }
+
+    [Fact]
+    public async Task AStopThatOutlivesAStuckWrite_StillLeavesTheFansOnAuto()
+    {
+        // A Custom write stuck in the backend for longer than the stop waits lands after the hand-back gave up. Nothing
+        // would own that fixed speed any more, so the step that finished it gives the fans back itself.
+        var hardware = new StuckWriteHardware();
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon,
+            stopTimeout: TimeSpan.FromMilliseconds(50));
+        runner.Start();
+        await hardware.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(await runner.StopAsync(handBackIsFinal: true));
+
+        hardware.Release.SetResult();
+        await WaitUntilAsync(() => hardware.Landed.Any(w => w.Mode == FanMode.Auto));
+
+        Assert.Equal(FanMode.Auto, hardware.Landed[^1].Mode);
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task ANewerFanWrite_IsNotOverriddenByAnAutoFromAStopThatWasNotFinal()
+    {
+        // set_fan max stops the curve first and writes after it. A late Custom write from the stopped curve must not
+        // answer that with an Auto of its own: the newer request is the one the caller asked for.
+        var hardware = new StuckWriteHardware();
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon,
+            stopTimeout: TimeSpan.FromMilliseconds(50));
+        runner.Start();
+        await hardware.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(await runner.StopAsync());
+        await hardware.SetFanAsync(FanMode.Max, null, null, CancellationToken.None);
+
+        hardware.Release.SetResult();
+        await WaitUntilAsync(() => hardware.Landed.Count(w => w.Mode == FanMode.Custom) == 1);
+        await Task.Delay(300);
+
+        // Only the write that was already in flight when the stop gave up may land late; the curve adds nothing of its
+        // own after it (no second Custom, no Auto over the Max).
+        var landed = hardware.Landed;
+        Assert.Equal([FanMode.Max, FanMode.Custom], landed.Select(w => w.Mode));
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task DisposingARunnerWhoseStepIsStillInTheBackend_StillEndsOnAuto()
+    {
+        var hardware = new StuckWriteHardware();
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon,
+            stopTimeout: TimeSpan.FromMilliseconds(50));
+        runner.Start();
+        await hardware.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        runner.Dispose();
+        hardware.Release.SetResult();
+
+        // The step finishes after the dispose gave up waiting: it still gives the fans back, and it still has a gate to
+        // release (the dispose did not take it away from under the step).
+        await WaitUntilAsync(() => hardware.Landed.Any(w => w.Mode == FanMode.Auto));
+        Assert.Equal(FanMode.Auto, hardware.Landed[^1].Mode);
+
+        // A gate disposed under the step would show up as the step's own failure.
+        await Task.Delay(150);
+        Assert.DoesNotContain("disposed", runner.LastError ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task AReadThatOutlivesANonFinalStop_WritesNothingOverTheNewerFanWrite()
+    {
+        // The curve's step is stuck reading the die when set_fan max stops it. The read comes back after the Max was
+        // written: the step belongs to a curve that has ended, so it must not send its Custom speed over the Max.
+        var hardware = new StuckWriteHardware();
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hardware.ReadWaitsFor = read.Task;
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon,
+            stopTimeout: TimeSpan.FromMilliseconds(50));
+        runner.Start();
+        await hardware.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(await runner.StopAsync());
+        await hardware.SetFanAsync(FanMode.Max, null, null, CancellationToken.None);
+
+        // The write side is open, so a Custom the stopped step still sent would land at once and show up below.
+        hardware.Release.SetResult();
+        read.SetResult();
+        await Task.Delay(300);
+
+        Assert.Equal([FanMode.Max], hardware.Landed.Select(w => w.Mode));
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task AReadThatOutlivesAFinalStop_StillLeavesTheFansOnAuto()
+    {
+        var hardware = new StuckWriteHardware();
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hardware.ReadWaitsFor = read.Task;
+        var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromMilliseconds(10), () => Noon,
+            stopTimeout: TimeSpan.FromMilliseconds(50));
+        runner.Start();
+        await hardware.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(await runner.StopAsync(handBackIsFinal: true));
+        read.SetResult();
+
+        await WaitUntilAsync(() => hardware.Landed.Any(w => w.Mode == FanMode.Auto));
+        Assert.DoesNotContain(hardware.Landed, w => w.Mode == FanMode.Custom);
+        runner.Dispose();
+    }
+
+    [Fact]
+    public async Task SetFanAuto_WithAWriteStuckPastTheStop_StillEndsOnAuto()
+    {
+        var hardware = new StuckWriteHardware();
+        var tools = new McpToolSet(hardware, TimeSpan.FromMilliseconds(10), () => Noon)
+        {
+            CurveStopTimeout = TimeSpan.FromMilliseconds(50)
+        };
+        await using var session = new McpServerSession(tools);
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+        await hardware.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var auto = await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "auto" });
+        Assert.False(auto.IsError);
+
+        hardware.Release.SetResult();
+        await WaitUntilAsync(() => hardware.Landed.Any(w => w.Mode == FanMode.Custom));
+        await Task.Delay(300);
+
+        Assert.Equal(FanMode.Auto, hardware.Landed[^1].Mode);
+    }
+
+    [Fact]
+    public async Task Restore_WithNoFanPart_WithAWriteStuckPastTheStop_StillEndsOnAuto()
+    {
+        await AssertFinalStopEndsOnAutoAsync(session => CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject { ["mode"] = "balanced" }
+        }));
+    }
+
+    [Fact]
+    public async Task Restore_ToAuto_WithAWriteStuckPastTheStop_StillEndsOnAuto()
+    {
+        await AssertFinalStopEndsOnAutoAsync(session => CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject { ["fanMode"] = "auto" }
+        }));
+    }
+
+    [Fact]
+    public async Task SetFanCurveOff_WithAWriteStuckPastTheStop_StillEndsOnAuto()
+    {
+        await AssertFinalStopEndsOnAutoAsync(session => CallTool(session, McpToolSet.SetFanCurveTool,
+            new JsonObject { ["enabled"] = false }));
+    }
+
+    [Fact]
+    public async Task EndingTheSession_WithAWriteStuckPastTheStop_StillEndsOnAuto()
+    {
+        await AssertFinalStopEndsOnAutoAsync(async session => await session.DisposeAsync());
+    }
+
+    /// <summary>
+    /// Starts a curve whose first Custom write sticks, ends it with <paramref name="finalStop"/> (a stop that owes the
+    /// fans a last Auto), then lets the stuck write land: the write that lands last must be an Auto.
+    /// </summary>
+    private static async Task AssertFinalStopEndsOnAutoAsync(Func<McpServerSession, Task> finalStop)
+    {
+        var hardware = new StuckWriteHardware();
+        var tools = new McpToolSet(hardware, TimeSpan.FromMilliseconds(10), () => Noon)
+        {
+            CurveStopTimeout = TimeSpan.FromMilliseconds(50)
+        };
+        await using var session = new McpServerSession(tools);
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+        await hardware.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await finalStop(session);
+
+        hardware.Release.SetResult();
+        await WaitUntilAsync(() => hardware.Landed.Any(w => w.Mode == FanMode.Custom));
+        await Task.Delay(300);
+
+        Assert.Equal(FanMode.Auto, hardware.Landed[^1].Mode);
+    }
+
+    [Fact]
+    public async Task SetFanMax_WithAWriteStuckPastTheStop_DoesNotGetAnAutoOverIt()
+    {
+        var hardware = new StuckWriteHardware();
+        var tools = new McpToolSet(hardware, TimeSpan.FromMilliseconds(10), () => Noon)
+        {
+            CurveStopTimeout = TimeSpan.FromMilliseconds(50)
+        };
+        await using var session = new McpServerSession(tools);
+
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+        await hardware.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "max" });
+
+        hardware.Release.SetResult();
+        await WaitUntilAsync(() => hardware.Landed.Any(w => w.Mode == FanMode.Custom));
+        await Task.Delay(300);
+
+        var landed = hardware.Landed;
+        Assert.DoesNotContain(landed.Skip(landed.FindIndex(w => w.Mode == FanMode.Max)), w => w.Mode == FanMode.Auto);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition() && DateTime.UtcNow < deadline) await Task.Delay(10);
+        Assert.True(condition(), "the condition was not reached in time");
+    }
+
+    /// <summary>A backend whose first Custom write waits for the test, ignoring the token, as a stuck WMI call does.</summary>
+    private sealed class StuckWriteHardware : IMcpHardware
+    {
+        private int _blocked;
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReadEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>When set, the first temperature read waits for this task, ignoring the token.</summary>
+        public Task? ReadWaitsFor { get; set; }
+
+        private int _readBlocked;
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Fan writes in the order they reached the firmware (a stuck one lands when it is released).</summary>
+        public List<(FanMode Mode, int? CpuPercent, int? GpuPercent)> Landed
+        {
+            get
+            {
+                lock (_landed) return _landed.ToList();
+            }
+        }
+
+        private readonly List<(FanMode Mode, int? CpuPercent, int? GpuPercent)> _landed = new();
+
+        public Task<McpState> ReadStateAsync(CancellationToken cancellationToken) => Task.FromResult(new McpState
+        {
+            Backend = "fake", Available = true, FanControl = true, ModeControl = true, Fan = FanMode.Auto
+        });
+
+        public Task<McpWriteOutcome> SetModeAsync(OperatingMode mode, CancellationToken cancellationToken) =>
+            Task.FromResult(McpWriteOutcome.Success());
+
+        public async Task<McpWriteOutcome> SetFanAsync(FanMode mode, int? cpuPercent, int? gpuPercent,
+            CancellationToken cancellationToken)
+        {
+            if (mode == FanMode.Custom && Interlocked.Exchange(ref _blocked, 1) == 0)
+            {
+                Entered.TrySetResult();
+                await Release.Task.ConfigureAwait(false);
+            }
+
+            lock (_landed) _landed.Add((mode, cpuPercent, gpuPercent));
+            return McpWriteOutcome.Success();
+        }
+
+        public async Task<McpTemperature> ReadCpuTemperatureAsync(CancellationToken cancellationToken)
+        {
+            if (ReadWaitsFor != null && Interlocked.Exchange(ref _readBlocked, 1) == 0)
+            {
+                ReadEntered.TrySetResult();
+                await ReadWaitsFor.ConfigureAwait(false);
+            }
+
+            return new McpTemperature(70, true);
+        }
     }
 
     [Fact]
@@ -616,6 +917,24 @@ public class McpServerTests
             """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""", token));
         Assert.False(McpHost.Authorizes("not json", token));
         Assert.False(McpHost.Authorizes(string.Empty, token));
+
+        // A duplicate key throws on the first property read, not at Parse: it must be a refusal, not a dead listener.
+        Assert.False(McpHost.Authorizes(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","method":"initialize","params":{"auth":{"token":"the-real-token"}}}""", token));
+    }
+
+    [Fact]
+    public async Task ADuplicateKey_IsAnError_AndTheSessionSurvives()
+    {
+        await using var session = new McpServerSession(new FakeHardware());
+
+        var response = Json(response: await session.HandleLineAsync(
+            """{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}"""));
+        Assert.Equal(McpJsonRpc.InvalidRequest, response["error"]?["code"]?.GetValue<int>());
+        Assert.Null(response["id"]);
+
+        var ping = Json(response: await session.HandleLineAsync("""{"jsonrpc":"2.0","id":3,"method":"ping"}"""));
+        Assert.NotNull(ping["result"]);
     }
 
     private static async Task<(bool IsError, JsonObject Payload)> CallTool(

@@ -150,6 +150,26 @@ public class CleanupA3PowerTests
         Assert.True(panel.Reads > before);
     }
 
+    [Fact]
+    public void OnBatteryAfterTheDrop_ARepeatedTickDoesNotReadThePanel()
+    {
+        var settings = new AppSettings { AutoRefreshRateSwitching = true };
+        var panel = new PanelFake { Rate = 165 };
+        var automation = new RefreshRateAutomation(panel, settings);
+
+        Assert.Equal(RefreshRateAction.LoweredToBattery, automation.Apply(onAc: false).Action);
+        int reads = panel.Reads;
+
+        for (int i = 0; i < 10; i++) Assert.Equal(RefreshRateAction.None, automation.Apply(onAc: false).Action);
+
+        Assert.Equal(reads, panel.Reads);
+
+        // The early return must not hide the way back: switching the option off on battery restores on the next tick.
+        settings.AutoRefreshRateSwitching = false;
+        Assert.Equal(RefreshRateAction.RestoredToMaximum, automation.Apply(onAc: false).Action);
+        Assert.Equal(165, panel.Rate);
+    }
+
     // ---------------------------------------------------------------- P3. school mode records the pre-battery rate
 
     [Fact]
@@ -535,7 +555,10 @@ public class CleanupA3PowerTests
             powerState: () => (true, 30));
         await vm.InitializeAsync();
         vm.SelectedMode = vm.Modes.First(m => m.Mode == OperatingMode.Quiet);
-        await WaitUntilAsync(() => hardware.ModeWrites().Contains(OperatingMode.Quiet));
+        // Until the Quiet write has reported itself too: its status line is written after the write is recorded, and a
+        // line that landed after the refusal's would replace it.
+        await WaitUntilAsync(() => hardware.ModeWrites().Contains(OperatingMode.Quiet) &&
+                                   vm.Status.StartsWith(vm.Labels.Applied, StringComparison.Ordinal));
 
         hardware.ReportsMode = false;
         vm.SelectedMode = vm.Modes.First(m => m.Mode == OperatingMode.Turbo);

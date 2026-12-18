@@ -15,6 +15,18 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 - Starting NitroLite without administrator rights on a laptop that has no Acer service no longer shows an
   administrator prompt by itself at startup, which could leave the desktop dimmed and the app frozen. The prompt
   now appears only when you change a hardware setting or press Start control (issue #24).
+- The battery wear history is no longer overwritten with a single reading when the file is briefly locked (for
+  example by a backup or antivirus scan) the first time it is read.
+- The MCP server: a message that repeats a key (such as two `id` fields) is now answered with an error instead of
+  ending the agent's session, and the local listener no longer stops accepting connections after one.
+- The MCP `status` result no longer offers a fan setting that `restore` would refuse when the fans are on a fixed
+  speed set by NitroLite's window; restore now puts the mode back and leaves those fans alone.
+- The MCP fan curve now still hands the fans back to automatic when it is turned off or the session ends while a
+  fan write is stuck in the hardware, instead of leaving a fixed speed that nothing owns.
+- Starting an MCP session while NitroLite's window is open no longer hands the fans back to automatic or removes the
+  window's crash-recovery note, which interrupted the window's own fan curve.
+- On battery, the refresh-rate switch no longer re-reads the display settings every second once the panel has been
+  lowered.
 
 ## [1.4.11] - 2026-12-17
 

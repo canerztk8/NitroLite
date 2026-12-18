@@ -86,14 +86,16 @@ public sealed class FixedFanSpeedMarker
     }
 
     /// <summary>
-    /// Writes the note, unless it is already there. Called before every fixed-speed write; only the first one touches
-    /// the disk.
+    /// Writes the note, unless it is already there. Called before every fixed-speed write; only the first one writes,
+    /// the others cost one existence check. The check matters because the flag is a cache and the file is shared: the
+    /// window, an MCP session and the command line each hold their own instance, and one of them removing the note
+    /// (after its own Auto) must not leave the next fixed speed of another with no note on disk.
     /// </summary>
     public void Set()
     {
         lock (_gate)
         {
-            if (_set) return;
+            if (_set && File.Exists(_path)) return;
             try
             {
                 _write(_path, Contents);
