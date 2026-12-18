@@ -288,7 +288,13 @@ public class CleanupA3PowerTests
     // ---------------------------------------------------------------- P4. school mode during a game
 
     [Fact]
-    public async Task SchoolModeDuringAGame_BacksUpThePreGameState_AndTheGamesEndDoesNotUndoIt()
+    public Task SchoolModeDuringAGame_BacksUpThePreGameState_AndTheGamesEndDoesNotUndoIt() =>
+        // On the window's single thread, as in the app. Driven from the test's pool threads, the switch set below could
+        // land while another continuation was inside SyncControls on a second thread, and the write guard dropped it:
+        // a race the window, which runs every control update on one thread, cannot have.
+        OnOneThreadAsync(SchoolModeDuringAGameAsync);
+
+    private static async Task SchoolModeDuringAGameAsync()
     {
         var settings = new AppSettings
         {
@@ -336,6 +342,57 @@ public class CleanupA3PowerTests
         finally
         {
             File.Delete(school.BackupPath!);
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> on a dedicated thread whose synchronization context queues every continuation back to
+    /// that thread, the way the window's dispatcher does, and completes with its outcome.
+    /// </summary>
+    private static Task OnOneThreadAsync(Func<Task> body)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var context = new OneThreadContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            try
+            {
+                var task = body();
+                context.RunUntil(() => task.IsCompleted, TimeSpan.FromSeconds(60));
+                if (task.IsFaulted) done.SetException(task.Exception!.InnerExceptions);
+                else if (task.IsCanceled) done.SetCanceled();
+                else done.SetResult();
+            }
+            catch (Exception ex)
+            {
+                done.SetException(ex);
+            }
+        })
+        {
+            IsBackground = true
+        };
+        thread.Start();
+        return done.Task;
+    }
+
+    private sealed class OneThreadContext : SynchronizationContext
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _queue = new();
+
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Enqueue((d, state));
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+
+        public void RunUntil(Func<bool> done, TimeSpan timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            while (!done())
+            {
+                if (_queue.TryDequeue(out var item)) item.Callback(item.State);
+                else if (DateTime.UtcNow > deadline) throw new TimeoutException("the test's thread never finished its work");
+                else Thread.Sleep(1);
+            }
         }
     }
 
