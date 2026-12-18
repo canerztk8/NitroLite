@@ -264,14 +264,23 @@ public sealed class WmiWorkerLauncher : IDisposable
         // auto-start) could assign it, and then a window that is killed, fails fast or runs out of memory takes the
         // worker down in the same instant — before it can hand a fixed fan speed back to the firmware. The worker's own
         // parent watchdog ends it instead, after the hand-back, with a hard deadline for a worker stuck in a call.
-        using (process)
+        //
+        // The handle is kept until the process exits: the client exposes the exit as a task (see WorkerExited), so a
+        // dropped helper that is still stuck in a firmware call can be waited for without starting anything new.
+        bool keepProcess = false;
+
+        // Read once: the exit watcher releases the handle as soon as the process ends, and Id is not readable after that.
+        int processId = process.Id;
+        try
         {
             try
             {
-                var client = await _connect(pipeName, nonce, process.Id, ConnectTimeout, cancellationToken).ConfigureAwait(false);
+                var client = await _connect(pipeName, nonce, processId, ConnectTimeout, cancellationToken).ConfigureAwait(false);
+                client.WatchWorkerExit(WatchExitAsync(process));
+                keepProcess = true;
                 Refusal = WmiWorkerRefusal.None;
                 LastError = "";
-                AppLog.Info("--wmi-worker connected", $"pipe='{pipeName}' pid={process.Id}");
+                AppLog.Info("--wmi-worker connected", $"pipe='{pipeName}' pid={processId}");
                 return client;
             }
             catch (Exception ex)
@@ -283,6 +292,27 @@ public sealed class WmiWorkerLauncher : IDisposable
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
+        }
+        finally
+        {
+            if (!keepProcess) process.Dispose();
+        }
+    }
+
+    /// <summary>Completes when the process has exited, then releases its handle. Never faults.</summary>
+    private static async Task WatchExitAsync(Process process)
+    {
+        try
+        {
+            await process.WaitForExitAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // No handle to wait on (access denied): the watch ends at once, which only repeats the early re-send.
+        }
+        finally
+        {
+            try { process.Dispose(); } catch { }
         }
     }
 

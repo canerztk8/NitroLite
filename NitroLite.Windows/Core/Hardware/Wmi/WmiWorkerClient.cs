@@ -219,6 +219,17 @@ public sealed class WmiWorkerClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Completes when the helper process behind this connection has exited, or null when nobody is watching it (a
+    /// client built outside the launcher). Dropping the client closes the pipe but does not end the process: a helper
+    /// stuck in a firmware call writes Auto and exits only when that call returns, which can be long after a new helper
+    /// took over. The controller waits on this to put the user's manual fan speed back after that late Auto.
+    /// </summary>
+    public Task? WorkerExited { get; private set; }
+
+    /// <summary>Set once by the launcher right after the handshake.</summary>
+    public void WatchWorkerExit(Task exited) => WorkerExited = exited;
+
     public void Dispose()
     {
         if (_disposed) return;
