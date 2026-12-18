@@ -11438,7 +11438,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         gameSessionWasActive || GameActive || _gameProfiles?.ActiveProfile != null ||
         SelectedFanMode?.Mode == FanMode.Custom || CurveEnabled || _fanSpeedMarker?.IsSet == true;
 
-    private async Task<bool> RestoreFansToAutoAsync(bool gameSessionWasActive)
+    private async Task<bool> RestoreFansToAutoAsync(bool gameSessionWasActive, bool lastChance = false)
     {
         // A copy in a second user session never wrote the fans, so it has nothing to hand back.
         if (_hardware == null || !_hardwareWritesAllowed) return true;
@@ -11474,12 +11474,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         bool ok;
         try
         {
-            if (!await _writeGate.WaitAsync(FanHandbackGateTimeout).ConfigureAwait(false))
+            bool gated = await _writeGate.WaitAsync(FanHandbackGateTimeout).ConfigureAwait(false);
+            if (!gated && !lastChance)
             {
                 AppLog.Warn("The fans could not be set to automatic", "the write gate timed out");
                 _handingBackFans = false;
                 return false;
             }
+
+            // The crash and session-end paths block the UI thread while they wait for this, and some holders of the
+            // gate (school mode, lighting, the game-session recovery, start-up) finish on that thread: their release
+            // cannot come while the process is ending. Those paths are the last chance to hand the fans back, so the
+            // Auto goes out without the gate. A holder still waiting for the UI thread cannot write after it, and a
+            // backend call it already started is ordered by the backend's own write gate.
+            if (!gated)
+                AppLog.Warn("The write gate is held while NitroLite is ending", "handing the fans back to automatic anyway");
 
             try
             {
@@ -11487,7 +11496,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
             finally
             {
-                _writeGate.Release();
+                if (gated) _writeGate.Release();
             }
         }
         catch (Exception ex)
@@ -11607,7 +11616,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var task = Task.Run(() => RestoreFansToAutoAsync());
+            var task = Task.Run(() => RestoreFansToAutoAsync(gameSessionWasActive: false, lastChance: true));
 
             if (!task.Wait(timeout))
             {
