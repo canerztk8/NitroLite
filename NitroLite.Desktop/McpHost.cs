@@ -312,14 +312,23 @@ internal static class McpHost
         }
 
         if (root == null) return false;
-        if (root["method"] is not JsonValue method || !method.TryGetValue<string>(out var name) ||
-            !string.Equals(name, "initialize", StringComparison.Ordinal)) return false;
 
-        if (root["params"] is not JsonObject parameters) return false;
-        if (parameters["auth"] is not JsonObject auth) return false;
-        if (auth["token"] is not JsonValue value || !value.TryGetValue<string>(out var presented)) return false;
+        // The property reads are lazy: a duplicate key throws here, not at Parse, so it is caught like a bad document.
+        try
+        {
+            if (root["method"] is not JsonValue method || !method.TryGetValue<string>(out var name) ||
+                !string.Equals(name, "initialize", StringComparison.Ordinal)) return false;
 
-        return FixedTimeEquals(presented, token);
+            if (root["params"] is not JsonObject parameters) return false;
+            if (parameters["auth"] is not JsonObject auth) return false;
+            if (auth["token"] is not JsonValue value || !value.TryGetValue<string>(out var presented)) return false;
+
+            return FixedTimeEquals(presented, token);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static bool FixedTimeEquals(string presented, string expected) =>

@@ -124,6 +124,12 @@ public sealed class RefreshRateAutomation
             // the power state never changed again and nothing ever asked a second time.
             if (!force && sameState && !_savedRate.HasValue && !_lastFailed) return RefreshRateResult.Nothing();
 
+            // The same holds once the panel has been lowered and the option is still on: nothing below would do more
+            // than read the panel to find it already at the battery rate, once a second for as long as the battery lasts.
+            // With the option off the pass goes on, because that is what puts the user's rate back.
+            if (!force && sameState && !onAc && _savedRate.HasValue && _settings.AutoRefreshRateSwitching &&
+                !_lastFailed) return RefreshRateResult.Nothing();
+
             // A retry that is not due yet.
             if (_lastFailed && _skipTicks > 0)
             {

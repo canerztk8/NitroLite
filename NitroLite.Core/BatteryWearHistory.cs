@@ -110,6 +110,9 @@ public sealed class BatteryWearHistory
     private readonly object _lock = new();
     private List<BatteryWearSample>? _samples;
 
+    /// <summary>True when the last load of the file failed and the file was left in place; see <see cref="Load"/>.</summary>
+    private bool _loadFailed;
+
     /// <summary>The file name of the history in the app's data folder.</summary>
     public const string DefaultFileName = "battery_wear_history.json";
 
@@ -183,6 +186,11 @@ public sealed class BatteryWearHistory
         lock (_lock)
         {
             var samples = Load();
+
+            // The file could not be read and was not set aside: what is in it is unknown, and writing one reading over
+            // it would erase the history. The next reading tries to load it again.
+            if (_loadFailed) return false;
+
             var last = samples.Count > 0 ? samples[^1] : null;
 
             if (last != null)
@@ -227,6 +235,7 @@ public sealed class BatteryWearHistory
             try
             {
                 if (File.Exists(path)) File.Delete(path);
+                _loadFailed = false;
                 return true;
             }
             catch (Exception ex)
@@ -244,6 +253,7 @@ public sealed class BatteryWearHistory
         var path = _path;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
+            _loadFailed = false;
             _samples = new List<BatteryWearSample>();
             return _samples;
         }
@@ -267,24 +277,43 @@ public sealed class BatteryWearHistory
             AppLog.Warn("The battery wear history could not be read", $"{path}: {ex.Message}");
             // An unparseable file would be overwritten by the next Append; the bytes are the user's only record of
             // the battery's past, so they are set aside first. A file that is merely locked is left alone.
-            if (ex is JsonException or InvalidDataException) QuarantineUnreadableFile(path);
-            _samples = new List<BatteryWearSample>();
+            if (ex is JsonException or InvalidDataException)
+            {
+                if (QuarantineUnreadableFile(path))
+                {
+                    _samples = new List<BatteryWearSample>();
+                    return _samples;
+                }
+            }
+
+            // A read that failed for a reason that may pass (a lock, a scan, a permission) is not an empty history:
+            // caching it would let the next reading be written over the whole file. The empty list handed back is
+            // temporary, nothing is recorded until a later load succeeds, and that load is tried again.
+            _loadFailed = true;
+            return new List<BatteryWearSample>();
         }
+
+        _loadFailed = false;
         return _samples;
     }
 
-    /// <summary>Renames an unreadable history to a stamped <c>.bad-&lt;utc&gt;</c>, never replacing an earlier copy.</summary>
-    private static void QuarantineUnreadableFile(string path)
+    /// <summary>
+    /// Renames an unreadable history to a stamped <c>.bad-&lt;utc&gt;</c>, never replacing an earlier copy. False when
+    /// it could not be set aside, in which case the file is still in place and must not be overwritten.
+    /// </summary>
+    private static bool QuarantineUnreadableFile(string path)
     {
         try
         {
             var quarantined = $"{path}.bad-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}";
             File.Move(path, quarantined, overwrite: false);
             AppLog.Warn("The battery wear history was set aside", quarantined);
+            return true;
         }
         catch (Exception ex)
         {
             AppLog.Warn("The battery wear history could not be set aside", $"{path}: {ex.Message}");
+            return false;
         }
     }
 

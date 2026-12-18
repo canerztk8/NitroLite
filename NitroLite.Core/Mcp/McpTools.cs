@@ -52,6 +52,9 @@ public sealed class McpToolSet : IAsyncDisposable
     private int? _lastGpuPercent;
     private bool _disposed;
 
+    /// <summary>How long a curve's stop waits for a stuck backend call; null keeps the runner's own. For tests.</summary>
+    internal TimeSpan? CurveStopTimeout { get; init; }
+
     public McpToolSet(IMcpHardware hardware, TimeSpan? curveInterval = null, Func<DateTime>? clock = null)
     {
         _hardware = hardware ?? throw new ArgumentNullException(nameof(hardware));
@@ -136,7 +139,8 @@ public sealed class McpToolSet : IAsyncDisposable
 
             Tool(RestoreTool,
                 "Put back a mode and fan setting read earlier. Takes the 'restorable' object from nitrolite_status, or "
-                + "the same fields flat. Stopping a session's own fan curve is part of restoring.",
+                + "the same fields flat. A fanMode that is missing or null leaves the fans as they are. Stopping a session's "
+                + "own fan curve is part of restoring.",
                 new JsonObject
                 {
                     ["snapshot"] = new JsonObject
@@ -222,6 +226,12 @@ public sealed class McpToolSet : IAsyncDisposable
             writtenMode = _lastMode;
         }
 
+        // A fixed fan speed this session did not write is not something it can give back: there is no percentage to
+        // name, and a snapshot that says "custom" without one is refused whole, mode included. The fan is left out of
+        // the snapshot instead (restore reads a missing fanMode as "leave the fans alone"), because filling in a saved
+        // speed would turn the window's curve into a fixed one.
+        bool fanNotOurs = state.Fan == FanMode.Custom && !(writtenFan == FanMode.Custom && writtenCpu != null);
+
         var telemetry = new JsonObject
         {
             ["cpuTemperatureC"] = state.CpuTemperatureC,
@@ -274,9 +284,14 @@ public sealed class McpToolSet : IAsyncDisposable
             ["restorable"] = new JsonObject
             {
                 ["mode"] = ModeName(state.Mode),
-                ["fanMode"] = FanName(state.Fan),
+                ["fanMode"] = fanNotOurs ? null : FanName(state.Fan),
                 ["cpuPercent"] = writtenCpu,
-                ["gpuPercent"] = writtenGpu
+                ["gpuPercent"] = writtenGpu,
+                ["fanNote"] = fanNotOurs
+                    ? curve != null
+                        ? "The fans follow this session's fan curve; restore stops it and hands the fans back."
+                        : "The fans are on a fixed or curved speed that NitroLite's window owns, so restore leaves them alone."
+                    : null
             },
             ["detail"] = state.Detail
         });
@@ -339,7 +354,10 @@ public sealed class McpToolSet : IAsyncDisposable
 
         // A fixed speed asked for by hand takes the fans back from this session's curve. Leaving both owners in place
         // would mean the curve writes its own speed 1.5 s later, over the one the caller just asked for.
-        var curveStopped = await StopCurveAsync(cancellationToken).ConfigureAwait(false);
+        // Asking for Auto ends the matter: nothing is written after it, so a Custom write still stuck in the backend must be
+        // answered with an Auto when it lands. A fixed speed or Max is a newer write that a late one must not override.
+        var curveStopped = await StopCurveAsync(cancellationToken, handBackIsFinal: mode == FanMode.Auto)
+            .ConfigureAwait(false);
 
         // Stopping the curve already handed the fans back, so asking for auto afterwards would be the same write twice —
         // but only when that write actually landed. A refused hand-back is not a reason to answer "the fans are free".
@@ -393,7 +411,8 @@ public sealed class McpToolSet : IAsyncDisposable
 
         if (!enabled)
         {
-            var stopped = await StopCurveAsync(cancellationToken).ConfigureAwait(false);
+            // Nothing writes the fans after this: a write stuck past the stop is answered with an Auto when it lands.
+            var stopped = await StopCurveAsync(cancellationToken, handBackIsFinal: true).ConfigureAwait(false);
             return McpToolResult.FromJson(new JsonObject
             {
                 ["running"] = false,
@@ -432,7 +451,9 @@ public sealed class McpToolSet : IAsyncDisposable
         }
 
         var curve = new FanCurve(points);
-        var runner = new McpFanCurveRunner(_hardware, curve, _curveInterval, _clock);
+        var runner = CurveStopTimeout is { } stopTimeout
+            ? new McpFanCurveRunner(_hardware, curve, _curveInterval, _clock, stopTimeout)
+            : new McpFanCurveRunner(_hardware, curve, _curveInterval, _clock);
 
         McpFanCurveRunner? previous;
         lock (_state)
@@ -443,7 +464,7 @@ public sealed class McpToolSet : IAsyncDisposable
 
         if (previous != null)
         {
-            await previous.StopAsync(cancellationToken).ConfigureAwait(false);
+            await previous.StopAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             previous.Dispose();
         }
 
@@ -512,7 +533,9 @@ public sealed class McpToolSet : IAsyncDisposable
         var results = new JsonArray();
         bool allOk = true;
 
-        var stoppedCurve = await StopCurveAsync(cancellationToken).ConfigureAwait(false);
+        // Without a fan part, or with Auto, nothing newer than the hand-back writes the fans, so it is final.
+        var stoppedCurve = await StopCurveAsync(cancellationToken, handBackIsFinal: fan is null or FanMode.Auto)
+            .ConfigureAwait(false);
 
         if (mode is { } restoreMode)
         {
@@ -557,7 +580,7 @@ public sealed class McpToolSet : IAsyncDisposable
     /// Stops this session's curve, if one is running, and gives the fans back. Returns null when there was nothing to
     /// stop, so a restore can say whether it changed the fan ownership.
     /// </summary>
-    private async Task<CurveStop?> StopCurveAsync(CancellationToken cancellationToken)
+    private async Task<CurveStop?> StopCurveAsync(CancellationToken cancellationToken, bool handBackIsFinal = false)
     {
         McpFanCurveRunner? curve;
         lock (_state)
@@ -570,7 +593,7 @@ public sealed class McpToolSet : IAsyncDisposable
 
         try
         {
-            bool handedBack = await curve.StopAsync(cancellationToken).ConfigureAwait(false);
+            bool handedBack = await curve.StopAsync(handBackIsFinal, cancellationToken).ConfigureAwait(false);
             return new CurveStop(
                 handedBack
                     ? "The fan curve was stopped and the fans went back to the firmware."
@@ -594,7 +617,7 @@ public sealed class McpToolSet : IAsyncDisposable
 
         try
         {
-            await StopCurveAsync(CancellationToken.None).ConfigureAwait(false);
+            await StopCurveAsync(CancellationToken.None, handBackIsFinal: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

@@ -74,6 +74,30 @@ public static class McpJsonRpc
 
         // The id is read before anything else is refused, so an error about the rest of the message can still be
         // answered to the request that asked for it. Its presence, not its value, is what makes an answer due.
+        // JsonNode reads its properties lazily: a duplicate key does not fail at Parse but at the first read, so every
+        // read below is inside this try, and a duplicate key is an invalid request with no id to answer to.
+        try
+        {
+            return TryReadRequest(root, out request, out errorCode, out errorMessage, out recoverableId);
+        }
+        catch (ArgumentException)
+        {
+            request = null;
+            recoverableId = null;
+            errorCode = InvalidRequest;
+            errorMessage = "The message repeats a key.";
+            return false;
+        }
+    }
+
+    private static bool TryReadRequest(JsonObject root, out McpRequest? request, out int errorCode,
+        out string errorMessage, out JsonNode? recoverableId)
+    {
+        request = null;
+        errorCode = ParseError;
+        errorMessage = string.Empty;
+        recoverableId = null;
+
         bool hasId = root.TryGetPropertyValue("id", out var idNode);
         recoverableId = hasId ? idNode?.DeepClone() : null;
 

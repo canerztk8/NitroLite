@@ -670,8 +670,9 @@ public class FanSafetyTests
         int removals = 0;
         var marker = new FixedFanSpeedMarker(
             Path.Combine(Path.GetTempPath(), "nitrolite-fansafety-note-" + Guid.NewGuid().ToString("N")),
-            (_, _) => writes++,
-            _ => removals++);
+            // The fakes still touch the file: Set checks that the note is on disk, not only its own flag.
+            (path, text) => { writes++; File.WriteAllText(path, text); },
+            path => { removals++; File.Delete(path); });
 
         Assert.False(marker.IsSet);
 
@@ -691,6 +692,9 @@ public class FanSafetyTests
         // The next fixed speed is a new change of state.
         marker.Set();
         Assert.Equal(2, writes);
+
+        // Leaves no note behind in the temp folder.
+        marker.Clear();
     }
 
     [Fact]
@@ -709,6 +713,24 @@ public class FanSafetyTests
 
         next.Clear();
         Assert.False(new FixedFanSpeedMarker(FixedFanSpeedMarker.PathFor(settingsPath)).IsSet);
+    }
+
+    [Fact]
+    public void ANoteRemovedByAnotherInstance_IsWrittenAgainBeforeTheNextFixedSpeed()
+    {
+        // The window and an MCP session each cache "the note is set". One clearing it after its own Auto must not leave
+        // the other's next fixed speed with nothing on disk.
+        string settingsPath = TempSettingsFolder();
+        string path = FixedFanSpeedMarker.PathFor(settingsPath);
+        new FixedFanSpeedMarker(path).Set();
+
+        var marker = new FixedFanSpeedMarker(path);
+        Assert.True(marker.IsSet);
+        File.Delete(path);
+
+        marker.Set();
+
+        Assert.True(File.Exists(path));
     }
 
     [Theory]
@@ -904,7 +926,8 @@ public class FanSafetyTests
 
         // The switch is on, so the app drops the machine to the coolest mode the firmware offers. The status line
         // then reports that write, which is why the stall message is not what is left on screen.
-        await WaitUntilAsync(() => hardware.ModeWrites.Count > 0);
+        // The status line follows the write, so it is waited for too: the write is recorded before it is reported.
+        await WaitUntilAsync(() => hardware.ModeWrites.Count > 0 && vm.Status.Contains(vm.Labels.OperatingMode));
         Assert.Equal(OperatingMode.Eco, hardware.ModeWrites[0]);
         Assert.Contains(vm.Labels.OperatingMode, vm.Status);
     }
