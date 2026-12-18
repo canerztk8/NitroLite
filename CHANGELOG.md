@@ -34,6 +34,11 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
   window's crash-recovery note, which interrupted the window's own fan curve.
 - On battery, the refresh-rate switch no longer re-reads the display settings every second once the panel has been
   lowered.
+- An operating mode picked from the tray or a mode card is now remembered, so the next start no longer brings back
+  the mode from before the click.
+- CPU Boost picked from the tray is written once instead of twice.
+- When NitroLite closes or crashes while a hardware change is still being written, the fans are now reliably
+  handed back to automatic instead of sometimes staying at a fixed speed.
 - Windows: when the administrator helper had to be replaced because it stopped answering, the old helper could
   switch the fans back to automatic as it exited; your manual fan speed is now restored once it is gone. A helper
   that does not answer while being reconnected is no longer reported as connected.

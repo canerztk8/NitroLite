@@ -2046,7 +2046,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!Set(ref _selectedCpuBoost, value) || value == null) return;
             foreach (var choice in CpuBoostChoices) choice.IsSelected = ReferenceEquals(choice, value);
             Raise(nameof(SystemBoostText));
-            _ = WriteCpuBoostAsync(value.Mode);
+
+            // Not under SyncControls: the tray moves the pill that way and then writes the boost itself, once.
+            if (!_suppressWrite) _ = WriteCpuBoostAsync(value.Mode);
         }
     }
 
@@ -9607,6 +9609,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // A second session's refusal already set its own status; the power-plan hint would name the wrong cause.
         if (!applied && viaWindows && HardwareWritesAllowed) Status =$"{Labels.WriteFailed}: {what}. {Labels.WindowsPowerModeFailedHint}";
 
+        // The chosen mode is saved the moment it lands: the tray and the cards reach this path and nothing else saved
+        // it, so the next launch restored the mode from before the click.
+        if (applied && remember) SaveSettings();
+
         // A mode the user set wins over a kept crash record's old one.
         if (applied) ForgetKeptRecoveryPart(mode: true);
         if (applied && _capabilities.OperatingModeFromLastWrite) _knownMode = target;
@@ -11629,26 +11635,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // A copy in a second user session leaves the hardware to the first one (HardwareWritesAllowed).
         if (WritesRefusedForSecondSession()) return false;
 
-        await _writeGate.WaitAsync().ConfigureAwait(true);
+        // The gate and the write are off the UI thread, the status and the hint on it (see RunGatedAsync).
+        var (ok, error) = await RunGatedAsync(write).ConfigureAwait(true);
+
         try
         {
-            bool ok = await write().ConfigureAwait(true);
+            if (error != null)
+            {
+                AppLog.Warn("The hardware write failed", $"{Loc.English(what)}: {error.Message}");
+                Status = $"{Labels.WriteFailed}: {what}";
+                return false;
+            }
+
             Status = ok ? successStatus ?? $"{Labels.Applied}: {what}" : $"{Labels.WriteFailed}: {what}";
 
             // A refusal for lack of permission is what the Linux card explains; it used to wait for a rescan to appear.
             if (!ok) RefreshPermissionHint();
             return ok;
         }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The hardware write failed", $"{Loc.English(what)}: {ex.Message}");
-            Status = $"{Labels.WriteFailed}: {what}";
-            return false;
-        }
         finally
         {
-            _writeGate.Release();
-
             // A write is the only thing that changes what this session has confirmed, so the hint is refreshed here
             // rather than on a timer: the user sees it appear under the control they just used.
             Raise(nameof(HasVerificationHint));
@@ -11665,22 +11671,59 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!_hardwareWritesAllowed) return false;
 
-        await _writeGate.WaitAsync().ConfigureAwait(true);
+        var (ok, error) = await RunGatedAsync(write).ConfigureAwait(true);
+
+        if (error != null)
+        {
+            AppLog.Warn("The hardware write failed", $"{Loc.English(what)}: {error.Message}");
+            return false;
+        }
+
+        if (!ok)
+        {
+            AppLog.Warn("The hardware write failed", Loc.English(what));
+            RefreshPermissionHint();
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// Takes the write gate, runs <paramref name="write"/> and releases the gate without ever needing the caller's
+    /// thread to come back. The caller resumes on its own thread afterwards and is the only one to touch a control.
+    /// </summary>
+    /// <remarks>
+    /// The crash and session-end paths block the UI thread while they hand the fans back, and the hand-back waits on
+    /// this gate with a one-second bound (<see cref="FanHandbackGateTimeout"/>). A holder that resumed on the UI thread
+    /// to release the gate could not, the wait ran out, and the fans stayed at a fixed speed. So the gate is waited for
+    /// without the caller's context, and the write is started with no synchronization context: its synchronous part
+    /// still runs right here, in click order (a free gate and a quick backend finish before this returns, as before),
+    /// but every await inside the caller's lambda continues on the pool, and the gate is released there. The lambdas
+    /// passed in therefore must not touch an observable property after their first await: they read state and talk
+    /// to the backend.
+    /// </remarks>
+    private async Task<(bool Ok, Exception? Error)> RunGatedAsync(Func<Task<bool>> write)
+    {
+        await _writeGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            bool ok = await write().ConfigureAwait(true);
-            if (!ok)
+            Task<bool> pending;
+            var context = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(null);
+            try
             {
-                AppLog.Warn("The hardware write failed", Loc.English(what));
-                RefreshPermissionHint();
+                pending = write();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(context);
             }
 
-            return ok;
+            return (await pending.ConfigureAwait(false), null);
         }
         catch (Exception ex)
         {
-            AppLog.Warn("The hardware write failed", $"{Loc.English(what)}: {ex.Message}");
-            return false;
+            return (false, ex);
         }
         finally
         {
