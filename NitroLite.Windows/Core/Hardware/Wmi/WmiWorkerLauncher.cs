@@ -30,7 +30,7 @@ public enum WmiWorkerRefusal
 /// Starts the elevated <c>--wmi-worker</c> helper, at most once per session, and only when the user asked for it.
 /// <para>
 /// The window runs <c>asInvoker</c> and stays that way. Elevation is requested at the moment a hardware write is
-/// actually needed, not at launch: a UAC prompt on startup, before the user has asked for anything, is the fastest
+/// actually needed (or the user presses Start control), not at launch, and never on the caller's thread: a UAC prompt on startup, before the user has asked for anything, is the fastest
 /// way to get an application uninstalled. If the prompt is declined the answer is remembered for the rest of the
 /// session — asking again on every fan click would be harassment, and the user already said no.
 /// </para>
@@ -227,7 +227,10 @@ public sealed class WmiWorkerLauncher : IDisposable
         Process? process;
         try
         {
-            process = _start(startInfo);
+            // Off the caller's thread: with the runas verb Process.Start does not return until the UAC prompt is answered,
+            // and a caller on the window's UI thread would sit frozen behind a prompt on the secure desktop. The
+            // exception filters below see the same exceptions, because await rethrows the original one.
+            process = await Task.Run(() => _start(startInfo)).ConfigureAwait(false);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {

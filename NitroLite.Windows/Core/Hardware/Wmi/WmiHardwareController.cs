@@ -1334,13 +1334,18 @@ public sealed class WmiHardwareController : IHardwareController
         catch (Exception ex)
         {
             AppLog.Warn("--wmi-worker connection lost", $"{command}: {ex.Message}");
+
+            // Same as after a timeout, for a process that would have to ask: without this the next automatic read starts
+            // a new elevated helper, and a new UAC prompt, every time the pipe breaks. An elevated process has no prompt
+            // to avoid, so its reads keep replacing a lost helper as before.
+            if (!_launcher.IsElevated) _readReconnectBlocked = true;
             DropClient();
             return null;
         }
     }
 
     /// <summary>
-    /// Set when a command timed out and the worker was dropped; cleared by the next successful connection. While set,
+    /// Set when a command timed out (or, without elevation, the pipe broke) and the worker was dropped; cleared by the next successful connection. While set,
     /// read-only commands answer "no worker" instead of starting a new helper.
     /// </summary>
     private volatile bool _readReconnectBlocked;

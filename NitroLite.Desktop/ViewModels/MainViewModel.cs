@@ -7889,6 +7889,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!_initialized.TryEnter()) return;
 
+        // Nothing the window does on its own while it opens may raise a UAC prompt: it appears on the secure desktop,
+        // dims the whole screen and waits for an answer to a question nobody asked (issue 24). The start-up recoveries,
+        // the first reads and the restore of the chosen mode therefore run with elevation switched off, and it is
+        // switched back on before the first control is released, so a write the user asks for can still prompt.
+        // The finally covers an exception on the way; the release itself is idempotent.
+        _startupElevation = _hardware as IElevationControl;
+        if (_startupElevation != null)
+        {
+            _startupElevationWas = _startupElevation.AllowElevation;
+            _startupElevation.AllowElevation = false;
+        }
+
+        try
+        {
+            await InitializeCoreAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            RestoreStartupElevation();
+        }
+    }
+
+    private IElevationControl? _startupElevation;
+    private bool _startupElevationWas = true;
+
+    /// <summary>Gives back the elevation right <see cref="InitializeAsync"/> took. Safe to call more than once.</summary>
+    private void RestoreStartupElevation()
+    {
+        var elevation = Interlocked.Exchange(ref _startupElevation, null);
+        if (elevation != null) elevation.AllowElevation = _startupElevationWas;
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         // Raised first, so the banner is the first thing the window has to say: the app is running on the backup or
         // on defaults, and every preference the user set may be gone.
         if (_settingsRecovery is SettingsLoadSource recovered)
@@ -8089,7 +8123,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (!gameSessionRecovered) await RecoverGameSessionAsync().ConfigureAwait(true);
 
                 // Whatever happened above, the controls must work from now on: a failed initial read is not a reason to
-                // leave the window read-only for the rest of the session.
+                // leave the window read-only for the rest of the session. A write the user starts from here on may ask
+                // for elevation again.
+                RestoreStartupElevation();
                 _suppressWrite = false;
 
                 // The machine may already be in custom mode when the window opens, in which case the fan loop has to be

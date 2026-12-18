@@ -10,6 +10,12 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+### Fixed
+
+- Starting NitroLite without administrator rights on a laptop that has no Acer service no longer shows an
+  administrator prompt by itself at startup, which could leave the desktop dimmed and the app frozen. The prompt
+  now appears only when you change a hardware setting or press Start control (issue #24).
+
 ## [1.4.11] - 2026-12-17
 
 ### Fixed
