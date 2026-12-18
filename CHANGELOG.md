@@ -10,6 +10,8 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.12] - 2026-12-19
+
 ### Fixed
 
 - Starting NitroLite without administrator rights on a laptop that has no Acer service no longer shows an
