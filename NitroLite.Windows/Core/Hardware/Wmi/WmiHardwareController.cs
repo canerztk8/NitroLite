@@ -188,8 +188,10 @@ public sealed class WmiHardwareController : IHardwareController
 
             // A worker that was dropped hands its manual fans back to the firmware when its pipe closes, and that can
             // land after this new worker exists (a hung call returning late). The last accepted manual fan command is
-            // therefore sent once more to the new worker, so the fans end where this window last put them.
-            if (_client != null && _droppedSinceConnect)
+            // therefore sent once more to the new worker, so the fans end where this window last put them. This is the
+            // early send; the one after the old worker has really exited is ResendAfterOldWorkerExitAsync.
+            var fresh = _client;
+            if (fresh != null && _droppedSinceConnect)
             {
                 _droppedSinceConnect = false;
                 var last = _lastManualFan;
@@ -197,13 +199,16 @@ public sealed class WmiHardwareController : IHardwareController
                 {
                     try
                     {
-                        await ObserveWorkerAsync(_client, command.Command, command.Args.DeepClone().AsObject()).ConfigureAwait(false);
+                        await ObserveWorkerAsync(fresh, command.Command, command.Args.DeepClone().AsObject()).ConfigureAwait(false);
                         AppLog.Info("The last fan setting was sent again to the new helper", command.Command.ToString());
                     }
                     catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException
                                                   or OperationCanceledException or TimeoutException)
                     {
+                        // A timeout closed the pipe, so the client is dead: leaving it in place would report "connected"
+                        // and fail every call after it. Dropped the same way a failed call drops it.
                         AppLog.Warn("The last fan setting could not be sent again to the new helper", ex.Message);
+                        DropAfterFailure(ex, fresh);
                     }
                 }
             }
@@ -1327,21 +1332,29 @@ public sealed class WmiHardwareController : IHardwareController
             // already closed its end; dropping it lets the worker exit once the method returns, and the next call
             // starts a fresh one.
             AppLog.Warn("--wmi-worker did not answer in time", $"{command}: {ex.Message}");
-            _readReconnectBlocked = true;
-            DropClient();
+            DropAfterFailure(ex, client);
             return null;
         }
         catch (Exception ex)
         {
             AppLog.Warn("--wmi-worker connection lost", $"{command}: {ex.Message}");
-
-            // Same as after a timeout, for a process that would have to ask: without this the next automatic read starts
-            // a new elevated helper, and a new UAC prompt, every time the pipe breaks. An elevated process has no prompt
-            // to avoid, so its reads keep replacing a lost helper as before.
-            if (!_launcher.IsElevated) _readReconnectBlocked = true;
-            DropClient();
+            DropAfterFailure(ex, client);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Drops the worker after a failed exchange and decides whether automatic reads may start a new one. A timeout always
+    /// blocks them. A broken pipe blocks them only for a process that would have to ask: without that the next automatic
+    /// read starts a new elevated helper, and a new UAC prompt, every time the pipe breaks. An elevated process has no
+    /// prompt to avoid, so its reads keep replacing a lost helper as before.
+    /// </summary>
+    private void DropAfterFailure(Exception ex, WmiWorkerClient failed)
+    {
+        if (ex is TimeoutException || !_launcher.IsElevated) _readReconnectBlocked = true;
+
+        // Only the client that failed is dropped: a newer one that replaced it in the meantime stays.
+        DropClient(failed);
     }
 
     /// <summary>
@@ -1389,11 +1402,64 @@ public sealed class WmiHardwareController : IHardwareController
         WmiWorkerCommand.GetCoolBoost or
         WmiWorkerCommand.GetBacklightTimeout;
 
-    private void DropClient()
+    private void DropClient() => DropClient(null);
+
+    private void DropClient(WmiWorkerClient? only)
     {
-        var client = Interlocked.Exchange(ref _client, null);
+        WmiWorkerClient? client;
+        if (only == null) client = Interlocked.Exchange(ref _client, null);
+        else client = Interlocked.CompareExchange(ref _client, null, only) == only ? only : null;
+
         if (client != null) _droppedSinceConnect = true;
+
+        // The dropped helper may still be inside a hung firmware call. When it returns it writes Auto and exits, which
+        // can land after a new helper already holds the user's manual speed; once it is gone that speed is sent again.
+        var exited = client?.WorkerExited;
+        if (exited != null && !_disposed) _ = ResendAfterOldWorkerExitAsync(exited);
+
         try { client?.Dispose(); } catch { }
+    }
+
+    /// <summary>
+    /// Waits for a dropped helper to exit, then sends the last accepted manual fan command to the worker that is
+    /// connected now. It never connects: nothing here starts a process or raises a prompt, and with no worker
+    /// connected the next connection's early re-send does the job.
+    /// </summary>
+    private async Task ResendAfterOldWorkerExitAsync(Task exited)
+    {
+        try
+        {
+            await exited.ConfigureAwait(false);
+            if (_disposed) return;
+
+            await _connectGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var client = _client;
+                var last = _lastManualFan;
+                if (client == null || last == null || _disposed) return;
+
+                try
+                {
+                    await ObserveWorkerAsync(client, last.Command, last.Args.DeepClone().AsObject()).ConfigureAwait(false);
+                    AppLog.Info("The last fan setting was sent again after the old helper exited", last.Command.ToString());
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException
+                                              or OperationCanceledException or TimeoutException)
+                {
+                    AppLog.Warn("The last fan setting could not be sent again after the old helper exited", ex.Message);
+                    DropAfterFailure(ex, client);
+                }
+            }
+            finally
+            {
+                _connectGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Waiting for the old helper to exit failed", ex.Message);
+        }
     }
 
     /// <summary>Set when a connected worker was dropped; the next connection re-sends <see cref="_lastManualFan"/>.</summary>
