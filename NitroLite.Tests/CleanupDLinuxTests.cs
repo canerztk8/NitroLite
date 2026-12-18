@@ -555,6 +555,43 @@ public class CleanupDLinuxTests
         }
     }
 
+    [Fact]
+    public async Task Reset_SlowListOnKeptConnection_DoesNotHandBackFans()
+    {
+        var root = TwoFanMachine();
+        var (listener, socketPath) = Listen();
+        using var _ = listener;
+        var refreshes = 0;
+        using var server = new LinuxHelperServer(listener, Policy(root), root, new Gate(), TimeSpan.FromSeconds(30),
+            refreshPolicy: () =>
+            {
+                // The first list is quick; the one a rescan asks over the kept connection is slower than the 2 s the
+                // first-query budget allows, but well inside the helper's normal 15 s.
+                if (Interlocked.Increment(ref refreshes) >= 2) Thread.Sleep(2500);
+                return Policy(root);
+            }) { PolicyRefreshInterval = TimeSpan.Zero };
+        using var stop = new CancellationTokenSource();
+        var serving = server.RunAsync(stop.Token);
+        try
+        {
+            using var client = new LinuxHelperClient(socketPath);
+            Assert.NotEmpty(client.Allowed);
+            Assert.True(client.Write(Pwm1Enable, "0").Ok); // Max through the helper
+
+            client.Reset();
+            Assert.Contains(Pwm1Enable, client.Allowed);
+
+            await Task.Delay(300);
+            Assert.Equal("0", root.Peek(Pwm1Enable)?.Trim());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await serving;
+            File.Delete(socketPath);
+        }
+    }
+
     private sealed class Hang : ICallerAuthorizer
     {
         public ManualResetEventSlim Release { get; } = new(false);

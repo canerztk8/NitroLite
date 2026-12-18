@@ -23,6 +23,21 @@ public static class CliCommands
     public const string FanFlag = "--fan";
     public const string ProfileFlag = "--profile";
 
+    /// <summary>
+    /// Why a one-shot <c>--fan</c> must be refused on Linux, or null when it may go ahead. The root helper hands a fan it
+    /// holds in manual or full-speed back to the firmware as soon as the connection that set it closes, and a one-shot
+    /// command's connection closes when the command exits: <c>--fan max</c> or <c>--fan custom</c> would be undone at
+    /// once while reporting success. Automatic is the state the helper restores anyway, so it is always fine.
+    /// </summary>
+    /// <param name="mode">The fan mode the command asked for.</param>
+    /// <param name="viaHelper">True when the fan nodes can only be written through the root helper.</param>
+    public static string? LinuxFanRefusal(FanMode mode, bool viaHelper) =>
+        mode != FanMode.Auto && viaHelper
+            ? $"{(mode == FanMode.Max ? "--fan max" : "A fixed --fan speed")} was not sent: on this system the fans are written through " +
+              "the NitroLite root helper, which returns them to automatic when this command exits. " +
+              "Set the speed from the NitroLite window or its fan curve instead (--fan auto still works)."
+            : null;
+
     /// <summary>True when the command line mentions one of the hardware flags, so the GUI must not start.</summary>
     public static bool IsHardwareCommand(string[]? args) =>
         args != null && args.Any(a => !string.IsNullOrWhiteSpace(a) && (

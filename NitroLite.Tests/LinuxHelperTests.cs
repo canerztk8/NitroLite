@@ -145,6 +145,84 @@ public class LinuxHelperTests
         Assert.Equal("invalid-value", policy.Check(keyboard, new string('A', LinuxHelperPolicy.MaxValueLength + 1)));
     }
 
+    private static readonly string KeyboardDirectory = LinuxPaths.Combine(
+        LinuxPaths.Combine(LinuxPaths.LinuwuModuleRoot, LinuxPaths.NitroSense), LinuxPaths.FourZoneKeyboard);
+
+    private static LinuxHelperPolicy KeyboardPolicy(out string perZone, out string fourZone)
+    {
+        var fs = Machine();
+        perZone = LinuxPaths.Combine(KeyboardDirectory, "per_zone_mode");
+        fourZone = LinuxPaths.Combine(KeyboardDirectory, LinuxPaths.FourZoneMode);
+        fs.WithFile(fourZone, "0,1,100,1,255,0,0\n");
+        fs.DenyWrite(fourZone);
+        return Policy(fs);
+    }
+
+    [Theory]
+    [InlineData("0,1,100,1,255,0,0,9")]  // an eighth field the module would never be given
+    [InlineData("0,1,999,1,255,0,0")]    // a brightness the parser would clamp
+    [InlineData(" 0,1,100,1,255,0,0")]   // whitespace the parser trims
+    [InlineData("+0,1,100,1,255,0,0")]   // a sign
+    [InlineData("0,1,100,3,255,0,0")]    // direction outside 0..2
+    [InlineData("8,1,100,1,255,0,0")]    // mode outside 0..7
+    [InlineData("0,10,100,1,255,0,0")]   // speed outside 0..9
+    [InlineData("0,1,100,1,256,0,0")]    // a colour channel above 255
+    [InlineData("0,1,100,1,0,256,0")]    // green above 255
+    [InlineData("0,1,100,1,0,0,256")]    // blue above 255
+    public void Policy_FourZoneLine_MustBeExactlyWhatTheClientBuilds_Refused(string value)
+    {
+        var policy = KeyboardPolicy(out _, out var fourZone);
+        Assert.Equal("invalid-value", policy.Check(fourZone, value));
+    }
+
+    [Theory]
+    [InlineData("0,0,100,1,255,0,0")]
+    [InlineData("7,9,0,2,0,255,128")]
+    [InlineData("0,0,100,0,255,0,0")]  // what the module prints for a static effect; the self-test writes it back
+    public void Policy_FourZoneLine_AcceptsTheStrictShape(string value)
+    {
+        var policy = KeyboardPolicy(out _, out var fourZone);
+        Assert.Null(policy.Check(fourZone, value));
+    }
+
+    [Theory]
+    [InlineData("FF0000,00FF00,0000FF,FFFFFF,80,1")]  // an extra field
+    [InlineData("#FF0000,00FF00,0000FF,FFFFFF,80")]   // a hash the parser strips
+    [InlineData("FF0000,00FF00,0000FF,FFFFFF, 80")]   // whitespace
+    [InlineData("FF0000,00FF00,0000FF,FFFFFF,101")]   // above 100
+    [InlineData("FF0000,00FF00,0000FF,FFFFFF,-5")]    // a sign
+    [InlineData("FF0000,00FF00,0000FF,FFFFF,80")]     // a short colour
+    public void Policy_PerZoneLine_MustBeExactlyWhatTheClientBuilds_Refused(string value)
+    {
+        var policy = KeyboardPolicy(out var perZone, out _);
+        Assert.Equal("invalid-value", policy.Check(perZone, value));
+    }
+
+    [Fact]
+    public void Policy_AcceptsEveryLineTheClientBuilders_Produce()
+    {
+        var policy = KeyboardPolicy(out var perZone, out var fourZone);
+
+        for (int level = 0; level <= LinuxKeyboardProtocol.MaxBrightnessLevel; level++)
+        {
+            Assert.Null(policy.Check(perZone, LinuxKeyboardProtocol.BuildPerZone(null, "#00E5FF", level)));
+            Assert.Null(policy.Check(perZone,
+                LinuxKeyboardProtocol.BuildPerZone(["#FF0000", "#00ff00", "0000FF", "#ffffff"], "#000000", level)));
+
+            foreach (var effect in new[] { "STATIC", "BREATHING", "WAVE", "NEON", "SHIFTING", "ZOOM", "OFF", "unknown" })
+            {
+                foreach (var speed in new[] { -3, 0, 1, 5, 9, 99 })
+                {
+                    foreach (var direction in new[] { 0, 1, 2, 5 })
+                    {
+                        var line = LinuxKeyboardProtocol.BuildFourZone(effect, speed, level, direction, "#12AB9F");
+                        Assert.Null(policy.Check(fourZone, line));
+                    }
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- the server
 
     [Fact]

@@ -633,6 +633,12 @@ public sealed class WmiWorkerServer : IDisposable
         {
             return false;
         }
+        catch (OperationCanceledException)
+        {
+            // The parent is gone (the watchdog cancelled the token) while a command was running: nobody is left to read
+            // the reply, and the host still has to reach its hand-back.
+            return false;
+        }
     }
 
     public void Dispose()

@@ -164,4 +164,26 @@ public class CliCommandsTests
         Assert.True(CliCommands.TryParse(new[] { "--autostart", "--mode", "quiet" }, out var command, out _));
         Assert.Equal(OperatingMode.Quiet, command.Mode);
     }
+
+    [Theory]
+    [InlineData(FanMode.Max)]
+    [InlineData(FanMode.Custom)]
+    public void LinuxFanRefusal_AFixedSpeedThroughTheHelper_IsRefused(FanMode mode)
+    {
+        var message = CliCommands.LinuxFanRefusal(mode, viaHelper: true);
+
+        Assert.NotNull(message);
+        Assert.Contains("automatic", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void LinuxFanRefusal_AutomaticThroughTheHelper_IsAllowed() =>
+        Assert.Null(CliCommands.LinuxFanRefusal(FanMode.Auto, viaHelper: true));
+
+    [Theory]
+    [InlineData(FanMode.Auto)]
+    [InlineData(FanMode.Max)]
+    [InlineData(FanMode.Custom)]
+    public void LinuxFanRefusal_ADirectWrite_IsAllowed(FanMode mode) =>
+        Assert.Null(CliCommands.LinuxFanRefusal(mode, viaHelper: false));
 }

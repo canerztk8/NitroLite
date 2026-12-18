@@ -312,6 +312,10 @@ public sealed class RealEvdevSource : IEvdevSource
                 // The wake pipe is level-triggered: a byte left over from an earlier wake would make every later wait
                 // return at once, so it is drained before the wait rather than after it.
                 DrainWakePipe();
+
+                // Dispose sets the flag before it wakes: a wake that landed before the drain was just swallowed by it,
+                // so the flag is the only trace of it left.
+                if (_closing) return 0;
                 fds[1] = new PollFd { Fd = _wakeRead, Events = PollIn };
 
                 var ready = Poll(ref fds[0], 2, -1);
@@ -352,6 +356,7 @@ public sealed class RealEvdevSource : IEvdevSource
             var scratch = new byte[16];
             try
             {
+                // The pipe is non-blocking: read() returns -1/EAGAIN once it is empty, which ends the loop.
                 while (ReadFromFd(_wakeRead, scratch, (nuint)scratch.Length) > 0) { }
             }
             catch (Exception)
@@ -367,7 +372,7 @@ public sealed class RealEvdevSource : IEvdevSource
             var fds = new int[2];
             try
             {
-                if (Pipe(fds) != 0) return false;
+                if (Pipe2(fds, WakePipeFlags) != 0) return false;
             }
             catch (Exception ex)
             {
@@ -447,8 +452,15 @@ public sealed class RealEvdevSource : IEvdevSource
         [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
         private static extern int Ioctl(int fd, nuint request, IntPtr argument);
 
-        [DllImport("libc", EntryPoint = "pipe", SetLastError = true)]
-        private static extern int Pipe(int[] fds);
+        /// <summary><c>O_NONBLOCK | O_CLOEXEC</c> (0x800 | 0x80000, the same on x86_64 and aarch64).</summary>
+        /// <remarks>
+        /// Non-blocking is what makes <see cref="DrainWakePipe"/> safe: it reads before the first poll, and a blocking
+        /// read of an empty pipe would never return.
+        /// </remarks>
+        internal const int WakePipeFlags = 0x800 | 0x80000;
+
+        [DllImport("libc", EntryPoint = "pipe2", SetLastError = true)]
+        private static extern int Pipe2(int[] fds, int flags);
 
         /// <summary>Writes the one byte that ends a wait on the wake pipe.</summary>
         private static void WriteToFd(int fd) => _ = WriteFd(fd, [1], 1);
