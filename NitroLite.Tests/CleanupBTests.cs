@@ -863,6 +863,37 @@ public sealed class CleanupBTests : IDisposable
         Assert.Empty(executor.Behaviours);
     }
 
+    [Fact]
+    public async Task ServeAndHandBack_ParentGoneDuringACommand_ReturnsAndHandsBack()
+    {
+        // The parent-gone watchdog cancels the token while a fan command is in the firmware call. The reply that follows
+        // is written under that cancelled token and must end the session quietly, not throw out of the host and skip
+        // the exit path.
+        using var cts = new CancellationTokenSource();
+        var executor = new FanExecutor { OnWrite = entry => { if (entry.StartsWith("speed:", StringComparison.Ordinal)) cts.Cancel(); } };
+        var pipe = "nitrolite-cleanupb-" + Guid.NewGuid().ToString("N");
+        using var server = new WmiWorkerServer(pipe, executor);
+        var serve = Task.Run(() => WmiWorkerHost.ServeAndHandBackAsync(server, TimeSpan.FromSeconds(15), cts.Token));
+
+        using (var client = await WmiWorkerClient.ConnectAsync(pipe, WmiWorkerClient.GenerateNonce(), TimeSpan.FromSeconds(5)))
+        {
+            try
+            {
+                await client.SendAsync(WmiWorkerCommand.SetFanSpeed,
+                    new JsonObject { ["cpuPercent"] = 60, ["gpuPercent"] = 60 }).WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            catch (Exception)
+            {
+                // The worker is gone before it answers; whether the client sees a failure or an exception is not the point.
+            }
+        }
+
+        var (_, busy) = await serve.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.False(busy);
+        Assert.Equal(new[] { (FanMode.Auto, FanMode.Auto) }, executor.Behaviours);
+    }
+
     /// <summary>
     /// A launcher whose every start is a fresh in-process worker on its own pipe, so a controller can be driven through
     /// real connections, drops and reconnects without an elevated process.

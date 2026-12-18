@@ -458,6 +458,18 @@ internal static class Program
 
             hardware.EnsureConnectedAsync().GetAwaiter().GetResult();
 
+#if !WINDOWS
+            // On Linux a fan written through the root helper goes back to automatic when this process (the helper's
+            // client) exits, so a fixed speed would be undone at once. Refused before anything is written.
+            if (command.Fan is FanMode requestedFan &&
+                CliCommands.LinuxFanRefusal(requestedFan,
+                    hardware is NitroLite.Linux.LinuxSysfsHardwareController { FanWritesNeedHelper: true }) is { } helperRefusal)
+            {
+                Console.Error.WriteLine(helperRefusal);
+                return 1;
+            }
+#endif
+
             // A fixed speed goes through the same thermal floor as the window's sliders, and is resolved before
             // anything is written: a command that is going to be refused must not leave half of itself applied.
             // Without a temperature there is no floor to apply, so the fixed write is refused rather than sent blind.

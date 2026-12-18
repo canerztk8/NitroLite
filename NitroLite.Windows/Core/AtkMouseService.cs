@@ -440,9 +440,11 @@ public class AtkMouseService
     }
 
     [DllImport("hid.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool HidD_GetPreparsedData(SafeFileHandle hidDeviceObject, out IntPtr preparsedData);
 
     [DllImport("hid.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool HidD_FreePreparsedData(IntPtr preparsedData);
 
     [DllImport("hid.dll")]
@@ -452,9 +454,11 @@ public class AtkMouseService
     private static extern void HidD_GetHidGuid(out Guid hidGuid);
 
     [DllImport("hid.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool HidD_SetOutputReport(SafeFileHandle hidDeviceObject, byte[] reportBuffer, int reportBufferLength);
 
     [DllImport("hid.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool HidD_FlushQueue(SafeFileHandle hidDeviceObject);
 
     [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]

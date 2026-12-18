@@ -90,6 +90,13 @@ public sealed class LinuxHelperClient : IDisposable
     private int _generation;
     private bool _refreshing;
 
+    /// <summary>
+    /// True from a <see cref="Reset"/> that kept an authorised connection until that connection is detached. The list
+    /// asked over it gets the full <see cref="Timeout"/>: a slow answer that hit the short first-query budget would close
+    /// the connection, and the helper hands the fans back when the connection that owns them goes away.
+    /// </summary>
+    private bool _keptAuthorized;
+
     private readonly Func<long> _clock;
     private readonly Func<TimeSpan, Task> _delay;
 
@@ -140,6 +147,7 @@ public sealed class LinuxHelperClient : IDisposable
             _refreshing = false;
 
             if (!keepConnection) drop = DetachLocked();
+            _keptAuthorized = keepConnection && _socket != null;
         }
 
         Close(drop);
@@ -193,7 +201,7 @@ public sealed class LinuxHelperClient : IDisposable
 
             lock (_io)
             {
-                bool first;
+                bool first, keptAuthorized;
                 int generation;
                 lock (_gate)
                 {
@@ -201,6 +209,7 @@ public sealed class LinuxHelperClient : IDisposable
                     if (_allowed != null) return _allowed;
                     if (_disposed || _clock() < _retryAt) return Empty;
                     first = _state == HelperState.Unknown;
+                    keptAuthorized = _keptAuthorized;
                     generation = _generation;
                 }
 
@@ -208,8 +217,9 @@ public sealed class LinuxHelperClient : IDisposable
                 // wait for polkit as long as the helper does. The first one still gets its second attempt when the
                 // first fails at once: after a rescan the kept connection may be one the helper closed for silence,
                 // and that is a reconnect, not a slow polkit. A slow polkit spends the whole budget on the first try.
+                // A connection a rescan kept is already authorised and may own a fan, so its list gets the full timeout.
                 var result = first
-                    ? Query(FirstQueryTimeout, 2, generation, out _, budget: true)
+                    ? Query(keptAuthorized ? Timeout : FirstQueryTimeout, 2, generation, out _, budget: true)
                     : Query(Timeout, 2, generation, out _);
 
                 bool startRetry;
@@ -538,6 +548,7 @@ public sealed class LinuxHelperClient : IDisposable
         var socket = _socket;
         _stream = null;
         _socket = null;
+        _keptAuthorized = false;
         return socket;
     }
 
@@ -674,6 +685,9 @@ public sealed class HelperBackedFileSystem : ISysfsFileSystem
 
         return result;
     }
+
+    /// <summary>Writable by this user without the helper.</summary>
+    public bool InnerCanWrite(string path) => _inner.CanWrite(path);
 
     /// <summary>Writable directly, or through the helper — either way the udev rule is not needed for it.</summary>
     public bool CanWrite(string path) => _inner.CanWrite(path) || _helper.Allowed.Contains(path);

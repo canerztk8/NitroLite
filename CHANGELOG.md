@@ -15,6 +15,13 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 - Starting NitroLite without administrator rights on a laptop that has no Acer service no longer shows an
   administrator prompt by itself at startup, which could leave the desktop dimmed and the app frozen. The prompt
   now appears only when you change a hardware setting or press Start control (issue #24).
+- Linux: the Nitro key works again. Its listener no longer waits forever on start-up, so pressing the key switches
+  the operating mode as intended.
+- Linux: `--fan max` and `--fan custom` now say they were not applied when the fans can only be written through the
+  root helper (which would return them to automatic as soon as the command exits), instead of reporting success and
+  silently undoing the change. Use the app window or the fan curve for a fixed speed.
+- Linux: rescanning the hardware no longer risks handing a manual or full-speed fan back to automatic when the root
+  helper is slow to answer.
 - The battery wear history is no longer overwritten with a single reading when the file is briefly locked (for
   example by a backup or antivirus scan) the first time it is read.
 - The MCP server: a message that repeats a key (such as two `id` fields) is now answered with an error instead of

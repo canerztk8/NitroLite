@@ -145,6 +145,19 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
 
     public bool IsAvailable => !_caps.Nodes.IsEmpty;
 
+    /// <summary>
+    /// True when the fan nodes cannot be written directly by this user and only the root helper can: the helper takes
+    /// the fans back when the connection that set them closes, so a one-shot command cannot leave a speed in place.
+    /// </summary>
+    public bool FanWritesNeedHelper
+    {
+        get
+        {
+            var node = _caps.Nodes.FanSpeed ?? _caps.Nodes.AcerPwmCpuEnable;
+            return node != null && _fs is HelperBackedFileSystem helperFs && !helperFs.InnerCanWrite(node);
+        }
+    }
+
     /// <summary>What the probe concluded, for the hardware report and the settings page.</summary>
     public LinuxCapabilities Capabilities => _caps;
 

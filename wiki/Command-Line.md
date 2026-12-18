@@ -51,7 +51,10 @@ NitroLite.exe --profile 2
 
 `--mode` takes `turbo`, `performance`, `balanced`, `quiet` or `eco`. `--fan` takes `auto`, `max`, `custom` or a
 percentage from 30 to 100 (which means custom at that speed). `--profile` takes an ATK mouse config from 1 to 4.
-A fixed `--fan` speed stays in place after the command exits. When a NitroLite window is open, the command prints a
+A fixed `--fan` speed stays in place after the command exits on Windows. On Linux, when the fans are written through
+the NitroLite root helper, `--fan max` and `--fan custom` are refused (exit code `1`): the helper returns the fans to
+automatic when the command exits, so the speed would be undone at once. Set a fixed speed from the NitroLite window or
+its fan curve instead; `--fan auto` always works. When a NitroLite window is open, the command prints a
 warning: the window owns the fans and may put its own setting back on its next tick.
 
 A flag NitroLite does not know (a typo such as `--minimzed`) is reported on stderr instead of being silently ignored.

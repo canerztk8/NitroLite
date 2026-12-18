@@ -96,8 +96,10 @@ public sealed class LinuxHelperPolicy
         if (nodes.AcerPwmGpuEnable != null) policy._fanResets.Add((nodes.AcerPwmGpuEnable, "*", "2"));
         if (nodes.FanSpeed != null) policy._fanResets.Add((nodes.FanSpeed, "*", "0,0"));
 
-        policy.Add(nodes.PerZoneMode, v => LinuxKeyboardProtocol.ParsePerZone(v) != null);
-        policy.Add(nodes.FourZoneMode, v => LinuxKeyboardProtocol.ParseFourZone(v) != null);
+        // The Parse* readers are lenient on purpose (the read-back must cope with whatever the module prints), so the
+        // values written as root are held to the exact shape the client builds instead.
+        policy.Add(nodes.PerZoneMode, IsStrictPerZone);
+        policy.Add(nodes.FourZoneMode, IsStrictFourZone);
 
         policy.Add(nodes.BatteryLimiter, IsFlag);
         policy.Add(nodes.ChargeThreshold, v => IsInt(v, 20, 100));
@@ -134,6 +136,34 @@ public sealed class LinuxHelperPolicy
     {
         var parts = value.Split(',');
         return parts.Length == 2 && IsFanPercent(parts[0]) && IsFanPercent(parts[1]);
+    }
+
+    /// <summary>Exactly <c>RRGGBB,RRGGBB,RRGGBB,RRGGBB,brightness</c>: no spaces, signs, <c>#</c> or extra fields.</summary>
+    private static bool IsStrictPerZone(string value)
+    {
+        var parts = value.Split(',');
+        if (parts.Length != LinuxKeyboardProtocol.ZoneCount + 1) return false;
+
+        for (int i = 0; i < LinuxKeyboardProtocol.ZoneCount; i++)
+        {
+            if (parts[i].Length != 6 || !parts[i].All(Uri.IsHexDigit)) return false;
+        }
+
+        return IsInt(parts[LinuxKeyboardProtocol.ZoneCount], 0, LinuxKeyboardProtocol.MaxBrightnessPercent);
+    }
+
+    /// <summary>Exactly <c>mode,speed,brightness,direction,R,G,B</c>, every field plain digits within its range.</summary>
+    private static bool IsStrictFourZone(string value)
+    {
+        var parts = value.Split(',');
+        return parts.Length == 7 &&
+               IsInt(parts[0], 0, LinuxKeyboardProtocol.MaxMode) &&
+               IsInt(parts[1], 0, LinuxKeyboardProtocol.MaxSpeed) &&
+               IsInt(parts[2], 0, LinuxKeyboardProtocol.MaxBrightnessPercent) &&
+               // Direction 0 is what the module itself prints (and accepts) for the static and breathing effects, so the
+               // self-test's write-back of a read value must pass.
+               IsInt(parts[3], 0, LinuxKeyboardProtocol.MaxDirection) &&
+               IsInt(parts[4], 0, 255) && IsInt(parts[5], 0, 255) && IsInt(parts[6], 0, 255);
     }
 
     private static bool IsFanPercent(string value) => value == "0" || IsInt(value, FanCurve.MinPercent, 100);
