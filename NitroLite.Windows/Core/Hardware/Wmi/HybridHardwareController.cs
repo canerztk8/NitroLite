@@ -20,7 +20,7 @@ namespace NitroLite.Core.Hardware.Wmi;
 /// go to WMI, which is the only path that can hold them — see <see cref="SetLightingAsync"/>.
 /// </para>
 /// </summary>
-public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IHardwareHistory
+public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IElevationControl, IHardwareHistory
 {
     public CommandHistory History { get; } = new();
 
@@ -159,6 +159,20 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     public Func<bool> IsElevated { get; set; } = MemoryCleanerService.IsRunningAsAdministrator;
 
+    /// <summary>
+    /// True when a hardware call may start the elevated helper (and so raise a UAC prompt), per <see cref="IElevationControl"/>. The view model clears it
+    /// while the window starts up, so the start-up reads, recoveries and restores never prompt on their own; it is set
+    /// again before the first control is released, and writes the user asks for leave it on.
+    /// </summary>
+    public bool AllowElevation { get; set; } = true;
+
+    /// <summary>
+    /// True only in a one-shot process (a CLI command or the MCP adapter), where the user's own invocation is the
+    /// request for elevation and the connect step at the start of the command may raise the prompt. The window leaves
+    /// it false: its reads use the helper only when it is already connected or the process is elevated.
+    /// </summary>
+    public bool StartHelperForReads { get; init; }
+
     /// <summary>The service backend, always present.</summary>
     public IHardwareController Agent => _agent;
 
@@ -186,10 +200,22 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     }
 
     /// <summary>
-    /// Chooses the backend for this call. The service is asked first and only a failed handshake moves the call to
-    /// WMI, so a healthy machine never pays for the fallback.
+    /// Chooses the backend for a call that writes (or one the user asked for). The service is asked first and only a
+    /// failed handshake moves the call to WMI, so a healthy machine never pays for the fallback. A write may start the
+    /// elevated helper unless <see cref="AllowElevation"/> was cleared for a start-up step.
     /// </summary>
-    public async Task<IHardwareController> ResolveAsync()
+    public Task<IHardwareController> ResolveAsync() => ResolveAsync(AllowElevation);
+
+    /// <summary>
+    /// Chooses the backend for a read that nobody asked for (the window opening, a capability scan, a state refresh).
+    /// Same choice as <see cref="ResolveAsync()"/>, except that a helper which is not connected is used only when this
+    /// process is already elevated: otherwise starting it would be a UAC prompt on the secure desktop with nothing
+    /// clicked, and the service backend answers "no value" instead. A one-shot process keeps the old behaviour
+    /// (<see cref="StartHelperForReads"/>).
+    /// </summary>
+    private Task<IHardwareController> ResolveForReadAsync() => ResolveAsync(AllowElevation && StartHelperForReads);
+
+    private async Task<IHardwareController> ResolveAsync(bool mayStart)
     {
         if (!_useDirectWmi())
         {
@@ -204,7 +230,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
 
         var wmi = EnsureWmi();
-        if (wmi == null)
+        if (wmi == null || (!mayStart && !wmi.IsAvailable && !IsElevated()))
         {
             SetActive(false);
             return _agent;
@@ -284,7 +310,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     public Task<bool> EnsureConnectedAsync() =>
         History.TraceAsync(() => EnsureConnectedCoreAsync());
 
-    private async Task<bool> EnsureConnectedCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    private async Task<bool> EnsureConnectedCoreAsync() => await (await ResolveForReadAsync().ConfigureAwait(false))
         .EnsureConnectedAsync().ConfigureAwait(false);
 
     /// <summary>
@@ -303,7 +329,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     {
         // The profile decides whether fans are shown, so the first scan waits for it (once, like the writes do).
         await WaitForModelProfileOnceAsync().ConfigureAwait(false);
-        var backend = await ResolveAsync().ConfigureAwait(false);
+        var backend = await ResolveForReadAsync().ConfigureAwait(false);
         var capabilities = await backend.GetCapabilitiesAsync().ConfigureAwait(false);
 
         // The service refuses the mode capability on these models; the connected helper answers it. Fan, charge-limit
@@ -391,7 +417,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     private async Task<MonitorData?> GetMonitorDataCoreAsync()
     {
         var direct = ConnectedModeAndTelemetryWmi;
-        var backend = direct ?? await ResolveAsync().ConfigureAwait(false);
+        var backend = direct ?? await ResolveForReadAsync().ConfigureAwait(false);
         return await ReadMonitorDataAsync(backend, fallbackToAgent: direct != null).ConfigureAwait(false);
     }
 
@@ -466,7 +492,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return last < 0 ? null : (OperatingMode)last;
         }
 
-        var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
+        var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveForReadAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true) return await ReadNativeModeAsync(backend).ConfigureAwait(false);
         await LearnModeSetterAsync(backend).ConfigureAwait(false);
         if (UseWindowsModes) return WindowsPowerModeMapping.ToMode(WindowsPowerMode!.Read(), _lastWindowsMode);
@@ -1339,7 +1365,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     public Task<GpuOperatingMode?> GetGpuModeAsync() =>
         History.TraceAsync(() => GetGpuModeCoreAsync());
 
-    private async Task<GpuOperatingMode?> GetGpuModeCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    private async Task<GpuOperatingMode?> GetGpuModeCoreAsync() => await (await ResolveForReadAsync().ConfigureAwait(false))
         .GetGpuModeAsync().ConfigureAwait(false);
 
     public Task<bool> SetGpuModeAsync(GpuOperatingMode mode) =>
@@ -1351,13 +1377,13 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     public Task<int?> GetGpuModeCapabilityAsync() =>
         History.TraceAsync(() => GetGpuModeCapabilityCoreAsync());
 
-    private async Task<int?> GetGpuModeCapabilityCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    private async Task<int?> GetGpuModeCapabilityCoreAsync() => await (await ResolveForReadAsync().ConfigureAwait(false))
         .GetGpuModeCapabilityAsync().ConfigureAwait(false);
 
     public Task<FanMode?> GetFanModeAsync() =>
         History.TraceAsync(() => GetFanModeCoreAsync());
 
-    private async Task<FanMode?> GetFanModeCoreAsync() => await (await ResolveAsync().ConfigureAwait(false))
+    private async Task<FanMode?> GetFanModeCoreAsync() => await (await ResolveForReadAsync().ConfigureAwait(false))
         .GetFanModeAsync().ConfigureAwait(false);
 
     public Func<bool>? ProfileDisablesFans { get; init; }
@@ -1382,7 +1408,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         History.TraceAsync(() => GetLightingConfigCoreAsync());
 
     private async Task<LightingConfig?> GetLightingConfigCoreAsync() =>
-        await (await ResolveAsync().ConfigureAwait(false)).GetLightingConfigAsync().ConfigureAwait(false);
+        await (await ResolveForReadAsync().ConfigureAwait(false)).GetLightingConfigAsync().ConfigureAwait(false);
 
     /// <summary>
     /// True when the last lighting write carried more than one zone colour and the firmware applied them; false when
@@ -1537,7 +1563,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         // A helper that is already running is used without asking; starting one is only allowed for a write the user
         // asked for, so the boot re-assertion cannot raise a prompt.
-        var wmi = _wmi is { IsAvailable: true } ? _wmi : (AllowElevationForLighting ? EnsureWmi() : null);
+        var wmi = _wmi is { IsAvailable: true } ? _wmi : (AllowElevationForLighting && AllowElevation ? EnsureWmi() : null);
         bool hidTried = false;
 
         if (wmi != null && await wmi.EnsureConnectedAsync().ConfigureAwait(false))
@@ -1791,7 +1817,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         IHardwareController? wmi;
         if (mayStart)
         {
-            wmi = _wmi is { IsAvailable: true } ? _wmi : (AllowElevationForLighting ? EnsureWmi() : null);
+            wmi = _wmi is { IsAvailable: true } ? _wmi : (AllowElevationForLighting && AllowElevation ? EnsureWmi() : null);
             if (wmi == null) return (false, default!);
             if (!await wmi.EnsureConnectedAsync().ConfigureAwait(false)) return (false, default!);
         }
@@ -1826,7 +1852,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     private async Task<BatteryChargeMode?> GetBatteryChargeModeCoreAsync()
     {
-        var backend = await ResolveAsync().ConfigureAwait(false);
+        var backend = await ResolveForReadAsync().ConfigureAwait(false);
         var mode = await backend.GetBatteryChargeModeAsync().ConfigureAwait(false);
         if (mode.HasValue || !_activeIsWmi) return mode;
 

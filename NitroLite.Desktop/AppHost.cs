@@ -910,6 +910,9 @@ public sealed class AppHost : IDisposable
                 ? NitroLite.Windows.Core.Hardware.LegacySenseSensors.ReadTelemetryAsync()
                 : Task.FromResult<MonitorData?>(null)))
         {
+            // A one-shot command is the user's own request, so its connect step may raise the prompt; the window's reads
+            // may not (issue 24).
+            StartHelperForReads = oneShot,
             // From the matched profile, never from a model name in code: the published table can then declare the
             // quirk for the next board without a release. Read without waiting, so a write during start-up never blocks
             // on the probe; until it lands, the WMI path's own profile check sends the colour to the controller.
