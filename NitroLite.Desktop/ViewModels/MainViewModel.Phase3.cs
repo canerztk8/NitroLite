@@ -611,6 +611,7 @@ public sealed partial class MainViewModel
     {
         _modeLockOfferShown = CanOfferDirectWmiForModes;
         Raise(nameof(CanOfferDirectWmiForModes));
+        Raise(nameof(OfferDirectWmiBesideWindowsNote));
         Raise(nameof(ShowPlainModeLockNote));
     }
 

@@ -102,16 +102,9 @@ public sealed class WmiHardwareController : IHardwareController
     /// <summary>The probe result as it stands right now, or null when nothing has been probed yet.</summary>
     private CapabilitySnapshot? Snapshot => _capabilities();
 
-    // This firmware pulses Balanced on every direct mode write. Acer service writes use a separate path.
-    private bool DirectModeWriteAvailable
-    {
-        get
-        {
-            var snapshot = Snapshot;
-            return snapshot?.EcMmioProfile != true
-                && !ProfileRoutes.UsesAn1661NativeModes(snapshot?.CacheKey);
-        }
-    }
+    // The AN16-61 firmware answers the mode setter by selecting Balanced, so the write is refused before the worker is
+    // asked. Every other model sends it: SetGamingMiscSetting(0x0B) is the command the NitroSense service writes too.
+    private bool DirectModeWriteAvailable => !ProfileRoutes.UsesAn1661NativeModes(Snapshot?.CacheKey);
 
     public string BackendName => "WMI";
 
@@ -533,8 +526,6 @@ public sealed class WmiHardwareController : IHardwareController
 
     public async Task<bool> SetOperatingModeAsync(OperatingMode mode)
     {
-        // A model whose firmware drives the mode through EC MMIO accepts the WMI write and ignores it. Reporting
-        // not-supported is honest; the caller falls back to the Windows power plan, which does work there.
         if (!DirectModeWriteAvailable) return false;
 
         // The status byte is not the last word on this control: the ANV16-42 answers the mode setter with an error

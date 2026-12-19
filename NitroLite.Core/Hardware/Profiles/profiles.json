@@ -480,7 +480,7 @@
       "fourZoneKeyboard": false,
       "ecMmioProfile": true,
       "unsupportedMethods": [],
-      "notes": "This chassis drives its operating mode through EC MMIO, so a SetGamingMiscSetting(0x0B) write is accepted and ignored. The mode write reports not-supported and the Windows power plan carries the setting instead. Sensor ids are the firmware-wide enum and are not measured on this model; a sensor that answers a non-zero status is discarded at runtime."
+      "notes": "On Windows the mode is written with the same SetGamingMiscSetting(0x0B) command the NitroSense service sends; this has not been verified on hardware. Newer Windows releases ignore ecMmioProfile for the mode write; it is kept only so that older releases (which read this file) fall back to the Windows power modes while the Acer service is silent. When the Acer service does not answer and direct WMI is not connected, the mode cards fall back to the Windows power mode. Sensor ids are the firmware-wide enum and are not measured on this model; a sensor that answers a non-zero status is discarded at runtime."
     },
     {
       "id": "nitro-v-16-anv16-71",

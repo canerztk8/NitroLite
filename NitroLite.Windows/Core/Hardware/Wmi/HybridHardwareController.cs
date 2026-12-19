@@ -20,7 +20,7 @@ namespace NitroLite.Core.Hardware.Wmi;
 /// go to WMI, which is the only path that can hold them — see <see cref="SetLightingAsync"/>.
 /// </para>
 /// </summary>
-public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IElevationControl, IHardwareHistory
+public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IElevationControl, IHardwareHistory, IModeRouteWatcher
 {
     public CommandHistory History { get; } = new();
 
@@ -354,6 +354,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
         {
+            _modeRoute = ScanRoute.Normal;
+
             // The firmware ignores the mode command here, so the keyboard controller (or a collection that declares the
             // mode report) is the only mode path. It is offered while a writable controller is there, and the modes are
             // the five that have a frame.
@@ -368,6 +370,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
         else if (UseAcerNativeProfiles?.Invoke() == true)
         {
+            _modeRoute = ScanRoute.Normal;
             var current = await ReadNativeModeAsync(backend).ConfigureAwait(false);
             capabilities = capabilities with
             {
@@ -376,18 +379,34 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 SupportedOperatingModes = AcerNativeProfiles.Modes
             };
         }
-        else if (SelectEcModeRoute(backend, capabilities) == EcModeRoute.Windows || UseWindowsModes)
+        else
         {
-            // The firmware's own mode list means nothing here: it refuses the command. The three Windows positions are
-            // what this machine can actually switch between.
-            capabilities = capabilities with
+            // Whether any Acer mode source answered this scan: the service (or the connected helper, whose answer is the
+            // backend's own), or a service that completes the handshake even though its capability read says nothing. One
+            // handshake that timed out, or a service that is restarting, is not "silent": it is asked once more.
+            var windowsOnly = UseWindowsModes;
+            var modeSourceAnswered = capabilities.ServiceAvailable || windowsOnly ||
+                (WindowsPowerMode != null && await ServiceAnswersAfterOneRetryAsync().ConfigureAwait(false));
+
+            // Fixed here, for every read and write until the next scan: a service that answers again must not turn a
+            // click on the Windows slider into an Acer write the page never offered. A model whose firmware has no mode
+            // setter keeps its own route (UseWindowsModes) and is not "waiting for the helper", so no start is offered.
+            var silent = WindowsPowerMode != null && !modeSourceAnswered && !windowsOnly;
+            _modeRoute = silent ? ScanRoute.AgentSilent : ScanRoute.Normal;
+
+            if (silent || windowsOnly)
             {
-                OperatingModeControl = WindowsPowerMode!.Read() != null,
-                UsesWindowsPowerMode = true,
-                EcMmioFallback = _ecModeRoute == EcModeRoute.Windows,
-                SupportedOperatingModes = WindowsPowerModeMapping.Modes,
-                SupportedModeMask = null
-            };
+                // The firmware's own mode list means nothing here: nothing can take the command. The three Windows
+                // positions are what this machine can actually switch between.
+                capabilities = capabilities with
+                {
+                    OperatingModeControl = WindowsPowerMode!.Read() != null,
+                    UsesWindowsPowerMode = true,
+                    AgentSilentFallback = silent,
+                    SupportedOperatingModes = WindowsPowerModeMapping.Modes,
+                    SupportedModeMask = null
+                };
+            }
         }
 
         if (capabilities.BatteryChargeLimit || !_activeIsWmi) return capabilities;
@@ -493,9 +512,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return last < 0 ? null : (OperatingMode)last;
         }
 
-        var route = await GetEcModeRouteAsync().ConfigureAwait(false);
-        if (route == EcModeRoute.Windows) return WindowsPowerModeMapping.ToMode(WindowsPowerMode!.Read(), _lastWindowsMode);
-        if (route == EcModeRoute.Agent) return await _agent.GetOperatingModeAsync().ConfigureAwait(false);
+        if (await ModeGoesToWindowsWhileAgentSilentAsync().ConfigureAwait(false))
+            return WindowsPowerModeMapping.ToMode(WindowsPowerMode!.Read(), _lastWindowsMode);
 
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveForReadAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true) return await ReadNativeModeAsync(backend).ConfigureAwait(false);
@@ -513,6 +531,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     private async Task<bool> SetCommandModeCoreAsync(OperatingMode mode)
     {
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
+            return await SetOperatingModeAsync(mode).ConfigureAwait(false);
+
+        if (await ModeGoesToWindowsWhileAgentSilentAsync(mayLeaveStaleRoute: true).ConfigureAwait(false))
             return await SetOperatingModeAsync(mode).ConfigureAwait(false);
 
         var direct = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false);
@@ -536,9 +557,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
             return await SetModeThroughKeyboardControllerAsync(mode).ConfigureAwait(false);
 
-        var ecRoute = await GetEcModeRouteAsync().ConfigureAwait(false);
-        if (ecRoute == EcModeRoute.Windows) return SetWindowsPowerMode(mode);
-        if (ecRoute == EcModeRoute.Agent) return await _agent.SetOperatingModeAsync(mode).ConfigureAwait(false);
+        if (await ModeGoesToWindowsWhileAgentSilentAsync(mayLeaveStaleRoute: true).ConfigureAwait(false))
+            return SetWindowsPowerMode(mode);
 
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true)
@@ -1454,30 +1474,57 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     public Func<bool>? ModesThroughWindows { get; init; }
 
-    // EC MMIO boards can still switch Acer modes through a working agent. Direct WMI cannot do it,
-    // even when the firmware advertises the setter. Keep reads and writes on the route shown by the
-    // last capability scan so a recovering service cannot turn a Windows slider click into an Acer write.
-    public Func<bool>? EcMmioProfile { get; init; }
-    private enum EcModeRoute { Unknown, Agent, Windows }
-    private volatile EcModeRoute _ecModeRoute;
+    // Where the mode goes while nothing Acer answers. The last capability scan decides and every read and write follows
+    // it until the next scan, so a recovering service cannot turn a Windows slider click into an Acer write.
+    private enum ScanRoute { Unscanned, Normal, AgentSilent }
+    private volatile ScanRoute _modeRoute;
 
-    private EcModeRoute SelectEcModeRoute(IHardwareController backend, HardwareCapabilities caps)
+    public event EventHandler? ModeRouteChanged;
+
+    /// <inheritdoc />
+    public async Task<bool> SilentModeRouteIsStaleAsync() =>
+        _modeRoute == ScanRoute.AgentSilent && await _serviceHealthy().ConfigureAwait(false);
+
+    /// <summary>How long a scan waits before it asks a silent service once more; the client's first backoff is one second.</summary>
+    public TimeSpan SilentRecheckDelay { get; init; } = TimeSpan.FromMilliseconds(1200);
+
+    private async Task<bool> ServiceAnswersAfterOneRetryAsync()
     {
-        if (WindowsPowerMode == null || EcMmioProfile?.Invoke() != true) return EcModeRoute.Unknown;
-        return _ecModeRoute = backend == _agent && caps.ServiceAvailable && caps.OperatingModeControl
-            ? EcModeRoute.Agent : EcModeRoute.Windows;
+        if (await _serviceHealthy().ConfigureAwait(false)) return true;
+        if (SilentRecheckDelay > TimeSpan.Zero) await Task.Delay(SilentRecheckDelay).ConfigureAwait(false);
+        return await _serviceHealthy().ConfigureAwait(false);
     }
 
-    private async Task<EcModeRoute> GetEcModeRouteAsync()
+    /// <summary>
+    /// True when the mode cards drive the Windows power mode because the Acer service is silent and the direct-WMI helper
+    /// is not connected. Follows the last scan; before any scan (a one-shot command) it is decided from the live state.
+    /// </summary>
+    private async Task<bool> ModeGoesToWindowsWhileAgentSilentAsync(bool mayLeaveStaleRoute = false)
     {
-        var route = _ecModeRoute;
-        if (route != EcModeRoute.Unknown || EcMmioProfile == null || WindowsPowerMode == null) return route;
-        await WaitForModelProfileOnceAsync().ConfigureAwait(false);
-        if (!EcMmioProfile() || UseAcerNativeProfiles?.Invoke() == true) return EcModeRoute.Unknown;
+        var route = _modeRoute;
+        if (route == ScanRoute.AgentSilent && mayLeaveStaleRoute && await SilentModeRouteIsStaleAsync().ConfigureAwait(false))
+        {
+            // A write nobody clicked (a game profile, school mode, a crash recovery, the CLI) must go where the Acer
+            // service owns the mode again, not into the Windows slider with a "done". The window is told to scan so its
+            // cards follow; a user's click is stopped by the view model before it gets here.
+            _modeRoute = ScanRoute.Unscanned;
+            AppLog.Info("The Acer service answers again", "the mode route left the Windows fallback before a write");
+            ModeRouteChanged?.Invoke(this, EventArgs.Empty);
+            return false;
+        }
 
-        // A one-shot command can precede the first scan. Never launch a helper for an unusable setter.
-        if (!await _serviceHealthy().ConfigureAwait(false)) return EcModeRoute.Windows;
-        return SelectEcModeRoute(_agent, await _agent.GetCapabilitiesAsync().ConfigureAwait(false));
+        if (route != ScanRoute.Unscanned) return route == ScanRoute.AgentSilent;
+        if (WindowsPowerMode == null) return false;
+
+        await WaitForModelProfileOnceAsync().ConfigureAwait(false);
+        if (UseAcerNativeProfiles?.Invoke() == true || UseWindowsModes) return false;
+
+        // A one-shot command can precede the first scan. A running helper, or a command that is allowed to start one
+        // (an elevated process, or the CLI/MCP invocation that is itself the request), keeps the Acer route; only a
+        // command that would have to raise a prompt on its own stays on Windows. The helper is never launched for it.
+        if (await _serviceHealthy().ConfigureAwait(false)) return false;
+        if (_wmi is { IsAvailable: true }) return false;
+        return !(AllowElevation && (IsElevated() || StartHelperForReads));
     }
 
     public Func<bool>? UseAcerNativeProfiles { get; init; }

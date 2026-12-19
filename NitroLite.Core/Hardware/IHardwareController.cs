@@ -22,7 +22,13 @@ public sealed record HardwareCapabilities
     /// <summary>Operating modes (Silent/Balanced/Performance/Turbo) can be written.</summary>
     public bool OperatingModeControl { get; init; }
     public bool UsesWindowsPowerMode { get; init; }
-    public bool EcMmioFallback { get; init; }
+
+    /// <summary>
+    /// True when the mode cards drive the Windows power mode only because no Acer mode source answered (the service is
+    /// silent and the direct-WMI helper is not connected). The firmware may well take Acer modes once the helper runs, so
+    /// the page offers to start it. False when the Windows modes are the model's only option (no mode setter).
+    /// </summary>
+    public bool AgentSilentFallback { get; init; }
 
     /// <summary>
     /// True when the firmware's own method list was read and has no <c>SetGamingMiscSetting</c>, so no Acer mode write can
@@ -37,7 +43,7 @@ public sealed record HardwareCapabilities
     /// </summary>
     public string? DescribeModeRoute() => (UsesWindowsPowerMode, ModeSetterMissing, OperatingModeFromLastWrite) switch
     {
-        (true, _, _) when EcMmioFallback => "Windows power mode (EC MMIO profile, Acer agent mode control unavailable)",
+        (true, _, _) when AgentSilentFallback => "Windows power mode (the Acer service does not answer and direct WMI is not connected)",
         (true, true, _) => "Windows power mode (the firmware has no SetGamingMiscSetting, so Acer modes cannot be written)",
         (true, false, _) => "Windows power mode (the model profile lists SetGamingMiscSetting as unsupported)",
         // The mode is sent to the keyboard controller: the missing setter is not what carries it, so nothing is said.
@@ -210,4 +216,24 @@ public interface IHardwareController : IDisposable
     /// that the state was read back.
     /// </summary>
     Task<bool> SetWinKeyLockAsync(bool enabled);
+}
+
+/// <summary>
+/// A controller whose mode route is fixed by the last capability scan and can go stale: on Windows, the mode cards drive
+/// the Windows power mode while the Acer service is silent, and the service can come back later (it starts after
+/// NitroLite at sign-in, or restarts). Nothing else tells the window, because Windows has no automatic rescan.
+/// </summary>
+public interface IModeRouteWatcher
+{
+    /// <summary>
+    /// True when the route is the "Acer service is silent" fallback and the service answers now, so a new scan would
+    /// move the mode to it. Read-only: it changes nothing, so a caller can decide to scan first and write after.
+    /// </summary>
+    Task<bool> SilentModeRouteIsStaleAsync();
+
+    /// <summary>
+    /// Raised (on any thread) when a write found the fallback route stale and left it. The window scans again, so its
+    /// cards stop naming Windows positions.
+    /// </summary>
+    event EventHandler? ModeRouteChanged;
 }

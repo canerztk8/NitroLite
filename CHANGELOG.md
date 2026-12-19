@@ -10,6 +10,22 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.16] - 2026-12-19
+
+### Fixed
+
+- **Windows: real Acer modes when the Acer service stops answering** ([#3](https://github.com/canerztk8/NitroLite/issues/3)).
+  Newer Acer service versions (Agent 1.2.111 and later) no longer answer other programs. On every supported model,
+  NitroLite now switches the Acer modes through direct control. This uses the same firmware command NitroSense's own
+  service sends and needs administrator permission once. Without it, the three Windows power modes are offered,
+  next to a button that starts direct control. The mode cards are no longer locked.
+- **Nitro V 15 ANV15-52:** direct control can switch modes again. An earlier, untested model rule refused it.
+- When the Acer service starts after NitroLite (for example at sign-in), NitroLite notices within about 15 seconds and
+  returns to the service. Game profiles, school mode and crash recovery never write an Acer mode to the Windows
+  slider.
+- The fan curve could put a fixed speed back right after the fans were handed back to the firmware, when a curve or
+  slider edit was waiting for the same write. The hand-back now closes that gap before it lets the next write in.
+
 ## [1.4.15] - 2026-12-19
 
 ### Fixed

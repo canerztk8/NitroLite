@@ -234,6 +234,8 @@ public class HalStep8Tests
 
         var ecMmio = catalog.Match(Identity("ANV15-52"));
         Assert.Equal("nitro-v-15-anv15-52", ecMmio.Id);
+        // Still shipped: releases before the generic silent-service route read this file and use the flag to fall back to
+        // the Windows modes. Current releases ignore it for the mode write (AgentSilentModeRouteTests).
         Assert.True(ecMmio.EcMmioProfile);
 
         var zoneArm = catalog.Match(Identity("PH315-53"));
@@ -535,8 +537,10 @@ public class HalStep8Tests
     // ---------------------------------------------------------------- EC MMIO quirk
 
     [Fact]
-    public async Task WmiController_EcMmioProfile_RefusesTheModeWriteWithoutAskingTheWorker()
+    public async Task WmiController_EcMmioProfile_StillAsksTheWorkerForTheModeWrite()
     {
+        // The flag used to refuse the write before the worker was asked (a guess made without hardware evidence). The
+        // write is the service's own command now, so a controller whose probe carries the flag must reach the launcher.
         var snapshot = new CapabilitySnapshot
         {
             CacheKey = "ANV15-52|1.10",
@@ -546,14 +550,13 @@ public class HalStep8Tests
 
         using var launcher = new WmiWorkerLauncher(
             executablePath: "NitroLite.exe",
-            start: _ => throw new InvalidOperationException("the worker must not be started for a refused write"));
+            start: _ => throw new System.ComponentModel.Win32Exception(WmiWorkerLauncher.ErrorCancelled),
+            isTrustedLocation: _ => true);
         using var controller = new WmiHardwareController(
             launcher, new ReadBackPolicy(new AppSettings(), _ => Task.CompletedTask), () => snapshot);
 
-        // The firmware accepts the WMI write and ignores it, so reporting not-supported is the honest answer and
-        // the caller falls back to the Windows power plan.
         Assert.False(await controller.SetOperatingModeAsync(OperatingMode.Turbo));
-        Assert.Equal(0, launcher.Attempts);
+        Assert.Equal(1, launcher.Attempts);
     }
 
     // ---------------------------------------------------------------- helpers

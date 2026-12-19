@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NitroLite.Core</RootNamespace>
     <AssemblyName>NitroLite.Core</AssemblyName>
-    <Version>1.4.15</Version>
+    <Version>1.4.16</Version>
     <Authors>NitroLite Team</Authors>
   </PropertyGroup>
 

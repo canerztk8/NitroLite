@@ -1152,6 +1152,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private const long GamePollPeriodMs = 5_000;
 
     private long _lastGamePollMs = Unscheduled;
+    private long _lastSilentRouteCheckMs = Unscheduled;
+    private bool _silentRouteCheckBusy;
+
+    /// <summary>
+    /// How often a silent-service fallback asks whether the service is back. The service client backs its own connects
+    /// off up to thirty seconds, so this is a cheap question; it is not asked more often to leave a service that is still
+    /// starting alone.
+    /// </summary>
+    private const long SilentRouteCheckPeriodMs = 15_000;
 
     /// <summary>
     /// True when <paramref name="periodMs"/> has passed since the last time this returned true for
@@ -1335,6 +1344,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _platformSetup = platformSetup;
         _verification = verification ?? SessionVerification.Shared;
         _hardware = hardware;
+        if (hardware is IModeRouteWatcher watcher) watcher.ModeRouteChanged += OnModeRouteChanged;
         _platform = platform;
         _rescan = rescan;
         _autoStart = autoStart;
@@ -2995,13 +3005,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool HasModeLockNote => !ModeControlAvailable;
 
     /// <summary>
-    /// True when the mode lock can be lifted from the dashboard: the tiles are locked, this platform has a direct-WMI
-    /// backend, the user has not switched it off, and its helper is not connected yet. The Acer service stopped
-    /// answering other programs in newer releases (issue 3), and the start button lived only in the settings. This
-    /// only makes the existing start command reachable; nothing is started without a click.
+    /// True when the dashboard can offer to start the direct-WMI helper for the modes: this platform has one, the user has
+    /// not switched it off, and it is not connected yet. Either the tiles are locked, or they drive the Windows power mode
+    /// only because the Acer service is silent and no helper is up (<see cref="HardwareCapabilities.AgentSilentFallback"/>;
+    /// issue 3 — the service stopped answering other programs in newer releases). A model whose firmware has no mode setter
+    /// is not offered it: the helper would not bring Acer modes. This only makes the existing start command reachable;
+    /// nothing is started without a click, and the rescan after the start moves the tiles to the Acer modes.
     /// </summary>
     public bool CanOfferDirectWmiForModes =>
-        HasModeLockNote && !ShowWindowsPowerModeNote && _directWmi != null && UseDirectWmiBackend && !_directWmi.IsAvailable;
+        _directWmi != null && UseDirectWmiBackend && !_directWmi.IsAvailable &&
+        ((HasModeLockNote && !ShowWindowsPowerModeNote) || _capabilities.AgentSilentFallback);
+
+    /// <summary>The start button beside the Windows-modes note, where the tiles are not locked but are not Acer modes either.</summary>
+    public bool OfferDirectWmiBesideWindowsNote => ShowWindowsPowerModeNote && CanOfferDirectWmiForModes;
 
     /// <summary>The plain lock note, shown when there is no direct-WMI way out to offer.</summary>
     public bool ShowPlainModeLockNote => HasModeLockNote && !ShowWindowsPowerModeNote && !CanOfferDirectWmiForModes;
@@ -7140,6 +7156,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Each hardware write on its own, so a mode write that throws does not take the fan write down with it.
         if (recovery.RestoreMode)
         {
+            // The service may be back since the last scan: scan first, so the write below goes where the mode lives.
+            await RescanIfSilentRouteStaleAsync().ConfigureAwait(true);
+        }
+
+        if (recovery.RestoreMode && _capabilities.AgentSilentFallback && !recovery.SavedViaWindowsPowerMode)
+        {
+            // The mode the game left was an Acer mode, and the only route there is the Windows slider. Writing it there
+            // would answer "done", strike the record off and leave the Acer mode unrestored for good. The record stays
+            // (RestoreMode keeps its flag) and the tick retries it once a scan finds the service or the helper.
+            AppLog.Warn("The interrupted game session could not be rolled back",
+                "operating mode: it is an Acer mode and the Acer service is not answering; kept for the next attempt");
+        }
+        else if (recovery.RestoreMode)
+        {
             if (await TryRecoverHardwareAsync("operating mode", ModeControlAvailable,
                     hardware => hardware.SetOperatingModeAsync(recovery.SavedMode)).ConfigureAwait(true))
             {
@@ -7286,6 +7316,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             RestoreMode = true,
             RestoreFan = true,
             SavedMode = _settings.LastOperatingMode ?? OperatingMode.Default,
+            SavedViaWindowsPowerMode = _capabilities.UsesWindowsPowerMode,
             SavedFan = SelectedFanMode?.Mode ?? FanMode.Auto,
             SavedAcBoost = snapshot?.RestorableAcBoost,
             SavedDcBoost = snapshot?.RestorableDcBoost,
@@ -8389,6 +8420,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // A crash record that did not fully land at start-up is tried again once the backend answers.
             if (_gameRecoveryPending && _tick % GameRecoveryRetryTickInterval == 0) _ = RetryGameSessionRecoveryAsync();
 
+            // The mode cards name Windows positions only because the Acer service was silent at the last scan, and Windows
+            // has no automatic rescan: a service that starts after NitroLite at sign-in is noticed here, and the page scans.
+            if (_capabilities.AgentSilentFallback && PeriodElapsed(ref _lastSilentRouteCheckMs, SilentRouteCheckPeriodMs))
+                _ = RescanIfSilentRouteStaleAsync();
+
             // The refresh-rate policy is transition-driven, so after the first call this is a boolean comparison. It
             // runs on every tick because a replug is not something to notice two seconds late.
             ApplyRefreshRate(force: false);
@@ -8743,6 +8779,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 if (_disposed || _handingBackFans || FanWritesBlocked) return;
                 ok = await WriteFanModeAsync(FanMode.Auto).ConfigureAwait(false);
+
+                // Raised before the gate is let go. A slider or curve write that queued on the gate while the Auto was
+                // out is let in the moment the gate is released, and it checks this flag to stay out; raised after the
+                // release, that write could slip in first and put the fixed speed back over the Auto (HW-29).
+                if (ok) _handBackPending = true;
             }
             finally
             {
@@ -8780,8 +8821,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         //
         // Until that update has run the loop stays out: the card still says Custom, and a reading that came back in
         // between would otherwise put a fixed speed back over the Auto just written, a moment before the card stops
-        // the loop. A dispatcher that never runs the update leaves the fans in Auto, which is the safe side.
-        _handBackPending = true;
+        // the loop. A dispatcher that never runs the update leaves the fans in Auto, which is the safe side. The flag
+        // itself was raised inside the gate, above.
         RunOnUi(() =>
         {
             try
@@ -9579,9 +9620,53 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---------------------------------------------------------------- writes
 
+    private void OnModeRouteChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        UiDispatch(() => _ = OnBackendCapabilitiesChangedAsync());
+    }
+
+    /// <summary>
+    /// Scans again when the mode route is the silent-service fallback and the service answers now. Returns true when it
+    /// scanned. Never writes anything.
+    /// </summary>
+    private async Task<bool> RescanIfSilentRouteStaleAsync()
+    {
+        if (_silentRouteCheckBusy || _disposed || !_capabilities.AgentSilentFallback) return false;
+        if (_hardware is not IModeRouteWatcher watcher) return false;
+
+        _silentRouteCheckBusy = true;
+        try
+        {
+            if (!await watcher.SilentModeRouteIsStaleAsync().ConfigureAwait(true)) return false;
+            AppLog.Info("The Acer service answers again", "the mode cards are scanned again");
+            await RefreshCapabilitiesAsync().ConfigureAwait(true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The mode route could not be checked", ex.Message);
+            return false;
+        }
+        finally
+        {
+            _silentRouteCheckBusy = false;
+        }
+    }
+
     private async Task ApplyModeAsync(OperatingMode? mode, bool remember = true)
     {
         if (_hardware == null || mode is not OperatingMode target) return;
+
+        // A click on a Windows card is not an Acer write. When the Acer service came back since the last scan, the page
+        // scans first and the click is dropped: the cards the user sees are now the Acer ones, and the same enum value
+        // would otherwise reach the firmware as a different mode than the card named. Writes nobody clicked
+        // (remember: false) are left to the controller, which leaves the stale route itself.
+        if (remember && await RescanIfSilentRouteStaleAsync().ConfigureAwait(true))
+        {
+            await ShowObservedModeAsync().ConfigureAwait(true);
+            return;
+        }
 
         // The battery rule is enforced here, where every user path meets — the cards, the top-bar menu, the tray —
         // rather than only in the tray's disabled rows: some Linux tray hosts never raise the menu's Opening event, and
@@ -12319,6 +12404,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_hardware is IModeRouteWatcher watcher) watcher.ModeRouteChanged -= OnModeRouteChanged;
 
         // The settings-save route must not keep pointing at a view model that is gone.
         SettingsSaveRoute.Register(null);

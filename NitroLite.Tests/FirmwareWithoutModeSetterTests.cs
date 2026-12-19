@@ -54,56 +54,6 @@ public class FirmwareWithoutModeSetterTests
             UseAcerNativeProfiles = nativeProfiles ? () => true : null
         };
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task EcMmio_UsesWindowsUntilTheAgentCanControlModesAgain(bool helperConnected)
-    {
-        var agent = new Phase3Fakes.StubHardware();
-        var healthy = agent.Capabilities;
-        agent.Capabilities = healthy with { ServiceAvailable = false, OperatingModeControl = false };
-        var wmi = Wmi(setterMissing: false);
-        wmi.IsAvailable = helperConnected;
-        var power = new FakePowerMode();
-        using var hybrid = new HybridHardwareController(agent, () => wmi,
-            serviceHealthy: () => Task.FromResult(agent.Capabilities.ServiceAvailable))
-        {
-            WindowsPowerMode = power, EcMmioProfile = () => true,
-            StartHelperForReads = false, IsElevated = () => false
-        };
-
-        var caps = await hybrid.GetCapabilitiesAsync();
-        Assert.True(caps.OperatingModeControl);
-        Assert.True(caps.UsesWindowsPowerMode);
-        Assert.Contains("EC MMIO", caps.DescribeModeRoute());
-        Assert.Equal(WindowsPowerModeMapping.Modes, caps.SupportedOperatingModes);
-        agent.Capabilities = healthy;
-        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Quiet));
-        Assert.Equal(OperatingMode.Quiet, await hybrid.GetOperatingModeAsync());
-        Assert.Equal(WindowsPowerSlider.BestEfficiency, Assert.Single(power.Writes));
-        Assert.DoesNotContain(agent.Writes.Concat(wmi.Writes), w => w.StartsWith("mode:", StringComparison.Ordinal));
-
-        Assert.False((await hybrid.GetCapabilitiesAsync()).UsesWindowsPowerMode);
-        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Extreme));
-        Assert.Contains("mode:Extreme", agent.Writes);
-        Assert.Single(power.Writes);
-    }
-
-    [Fact]
-    public async Task EcMmio_OneShotWithoutService_DoesNotStartTheHelper()
-    {
-        var power = new FakePowerMode();
-        int launches = 0;
-        using var hybrid = new HybridHardwareController(new Phase3Fakes.StubHardware(),
-            () => { launches++; return null; }, serviceHealthy: () => Task.FromResult(false))
-        {
-            WindowsPowerMode = power, EcMmioProfile = () => true
-        };
-        Assert.True(await hybrid.SetCommandModeAsync(OperatingMode.Extreme));
-        Assert.Equal(WindowsPowerSlider.BestPerformance, Assert.Single(power.Writes));
-        Assert.Equal(0, launches);
-    }
-
     [Fact]
     public async Task NoSetterNoServiceNoOtherRoute_TheModesAreTheWindowsPowerMode_AndNoFirmwareWriteIsSent()
     {
@@ -116,6 +66,8 @@ public class FirmwareWithoutModeSetterTests
 
         Assert.True(caps.UsesWindowsPowerMode);
         Assert.True(caps.OperatingModeControl);
+        // The firmware cannot take the write at all, so there is no Acer mode to offer by starting the helper.
+        Assert.False(caps.AgentSilentFallback);
         Assert.Equal(new[] { OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme }, caps.SupportedOperatingModes);
 
         Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Extreme));

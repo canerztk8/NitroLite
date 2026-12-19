@@ -151,6 +151,17 @@
           <!-- Only where the cards drive the Windows power mode: they are not Acer modes, and the page says so. -->
           <TextBlock Classes="hint" Text="{Binding Labels.WindowsPowerModeNote}" TextWrapping="Wrap"
                      Margin="0,8,0,0" IsVisible="{Binding ShowWindowsPowerModeNote}" />
+
+          <!-- The Windows modes are only here because the Acer service is silent and no helper is up. The direct backend
+               brings the Acer modes and asks for administrator rights, so it is offered beside the note and only runs on
+               a click; the scan after it replaces these cards. -->
+          <Grid Margin="0,8,0,0" ColumnDefinitions="*,Auto" IsVisible="{Binding OfferDirectWmiBesideWindowsNote}">
+            <TextBlock Classes="hint" Text="{Binding Labels.ModeLockDirectWmiNote}" TextWrapping="Wrap"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="primary" Margin="10,0,0,0" Padding="10,4" FontSize="11"
+                    Content="{Binding Labels.ModeLockDirectWmiButton}"
+                    Command="{Binding StartDirectWmiCommand}" />
+          </Grid>
         </StackPanel>
       </Border>
 

@@ -1111,6 +1111,13 @@ public class GameSessionRecoveryState
     public bool RestoreMode { get; set; } = true;
     public bool RestoreFan { get; set; } = true;
     public OperatingMode SavedMode { get; set; } = OperatingMode.Default;
+
+    /// <summary>
+    /// True when <see cref="SavedMode"/> is a Windows power position (the mode cards were driving the Windows slider when
+    /// the session began). A record without it (older files) is an Acer mode, which the Windows slider must never be
+    /// asked to restore.
+    /// </summary>
+    public bool SavedViaWindowsPowerMode { get; set; }
     public CpuBoostMode? SavedAcBoost { get; set; }
     public CpuBoostMode? SavedDcBoost { get; set; }
     public FanMode SavedFan { get; set; } = FanMode.Auto;
