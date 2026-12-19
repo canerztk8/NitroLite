@@ -518,7 +518,7 @@ public sealed class ShellLabels
     /// not the laptop's own mode, and the path says where Windows keeps it.
     /// </summary>
     public string WindowsPowerModeNote =>
-        Loc.T("Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).");
+        Loc.T("Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).");
 
     /// <summary>
     /// The line above the mode tiles when the backend cannot be reached. The page stays readable and the note says

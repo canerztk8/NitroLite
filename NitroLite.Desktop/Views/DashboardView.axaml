@@ -26,6 +26,9 @@
           <TextBlock Classes="hint" Text="{Binding Labels.ModeLockNote}"
                      Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"
                      VerticalAlignment="Center" IsVisible="{Binding ShowPlainModeLockNote}" />
+          <TextBlock Classes="hint" Text="{Binding Labels.WindowsPowerModeFailedHint}"
+                     Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"
+                     VerticalAlignment="Center" IsVisible="{Binding ShowWindowsPowerModeNote}" />
           <!-- The Acer service no longer answers other programs on newer releases. The direct backend is the way out
                and asks for administrator rights, so it is offered here and only runs on a click. -->
           <TextBlock Classes="hint" Text="{Binding Labels.ModeLockDirectWmiNote}"

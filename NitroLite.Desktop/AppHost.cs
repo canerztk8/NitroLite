@@ -934,6 +934,7 @@ public sealed class AppHost : IDisposable
                 return ProfileRoutes.UsesAn1661NativeModes(CapabilityProbe.CacheKey(current));
             },
             ModesThroughWindows = () => UnsupportedMethodGate.ModesThroughWindows(ControlProfile()),
+            EcMmioProfile = () => ControlProfile()?.EcMmioProfile == true,
             // From the shipped profile flag, limited to the tested BIOS: this model's firmware ignores the WMI mode
             // command, so the mode goes to the keyboard controller as the NitroSense OPMODE frame. Read once the
             // identity is known, and not remembered before that.

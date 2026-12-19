@@ -156,7 +156,7 @@ public sealed class TrayIconHost : IDisposable
             item.IsVisible = TrayMenuPolicy.ShowMode(_viewModel.IsModeSupported(mode), mode, active);
 
             var allowed = _viewModel.IsModeAllowed(mode);
-            item.IsEnabled = TrayMenuPolicy.EnableMode(allowed);
+            item.IsEnabled = _viewModel.ModeControlAvailable && TrayMenuPolicy.EnableMode(allowed);
             item.ToolTip = TrayMenuPolicy.ModeToolTip(allowed);
         }
 
