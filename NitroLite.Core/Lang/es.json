@@ -937,7 +937,7 @@
   "En iyi güç verimliliği": "Mejor eficiencia energética",
   "En iyi performans": "Mejor rendimiento",
   "Windows güç modu": "Modo de energía de Windows",
-  "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Este portátil no tiene modos de rendimiento de Acer. Estos botones cambian el modo de energía de Windows (Configuración › Sistema › Inicio/apagado y batería).",
+  "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Los modos de rendimiento de Acer no están disponibles en este momento. Estos botones cambian el modo de energía de Windows (Configuración › Sistema › Inicio/apagado y batería).",
   "Daha az güç harcar; pil daha uzun gider.": "Consume menos energía; la batería dura más.",
   "Windows'un önerdiği denge.": "El equilibrio que recomienda Windows.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Consume más energía; funciona más rápido.",

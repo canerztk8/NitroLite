@@ -54,6 +54,56 @@ public class FirmwareWithoutModeSetterTests
             UseAcerNativeProfiles = nativeProfiles ? () => true : null
         };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EcMmio_UsesWindowsUntilTheAgentCanControlModesAgain(bool helperConnected)
+    {
+        var agent = new Phase3Fakes.StubHardware();
+        var healthy = agent.Capabilities;
+        agent.Capabilities = healthy with { ServiceAvailable = false, OperatingModeControl = false };
+        var wmi = Wmi(setterMissing: false);
+        wmi.IsAvailable = helperConnected;
+        var power = new FakePowerMode();
+        using var hybrid = new HybridHardwareController(agent, () => wmi,
+            serviceHealthy: () => Task.FromResult(agent.Capabilities.ServiceAvailable))
+        {
+            WindowsPowerMode = power, EcMmioProfile = () => true,
+            StartHelperForReads = false, IsElevated = () => false
+        };
+
+        var caps = await hybrid.GetCapabilitiesAsync();
+        Assert.True(caps.OperatingModeControl);
+        Assert.True(caps.UsesWindowsPowerMode);
+        Assert.Contains("EC MMIO", caps.DescribeModeRoute());
+        Assert.Equal(WindowsPowerModeMapping.Modes, caps.SupportedOperatingModes);
+        agent.Capabilities = healthy;
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Quiet));
+        Assert.Equal(OperatingMode.Quiet, await hybrid.GetOperatingModeAsync());
+        Assert.Equal(WindowsPowerSlider.BestEfficiency, Assert.Single(power.Writes));
+        Assert.DoesNotContain(agent.Writes.Concat(wmi.Writes), w => w.StartsWith("mode:", StringComparison.Ordinal));
+
+        Assert.False((await hybrid.GetCapabilitiesAsync()).UsesWindowsPowerMode);
+        Assert.True(await hybrid.SetOperatingModeAsync(OperatingMode.Extreme));
+        Assert.Contains("mode:Extreme", agent.Writes);
+        Assert.Single(power.Writes);
+    }
+
+    [Fact]
+    public async Task EcMmio_OneShotWithoutService_DoesNotStartTheHelper()
+    {
+        var power = new FakePowerMode();
+        int launches = 0;
+        using var hybrid = new HybridHardwareController(new Phase3Fakes.StubHardware(),
+            () => { launches++; return null; }, serviceHealthy: () => Task.FromResult(false))
+        {
+            WindowsPowerMode = power, EcMmioProfile = () => true
+        };
+        Assert.True(await hybrid.SetCommandModeAsync(OperatingMode.Extreme));
+        Assert.Equal(WindowsPowerSlider.BestPerformance, Assert.Single(power.Writes));
+        Assert.Equal(0, launches);
+    }
+
     [Fact]
     public async Task NoSetterNoServiceNoOtherRoute_TheModesAreTheWindowsPowerMode_AndNoFirmwareWriteIsSent()
     {
@@ -210,7 +260,7 @@ public class FirmwareWithoutModeSetterTests
         Assert.DoesNotContain(vm.Modes, m => m.Label == Loc.T("Turbo") || m.Label == Loc.T("Sessiz"));
         Assert.True(vm.ShowWindowsPowerModeNote);
         Assert.Equal(vm.Labels.WindowsPowerModeNote, Loc.T(
-            "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç)."));
+            "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç)."));
         Assert.Equal(vm.Labels.WindowsPowerModeHeading, vm.PowerModeHeading);
         // The game profile form and the tray name the same three positions.
         Assert.Contains(vm.GameModeChoices, m => m.Label == Loc.T("En iyi performans"));
@@ -240,7 +290,7 @@ public class FirmwareWithoutModeSetterTests
         var keys = new[]
         {
             "En iyi güç verimliliği", "En iyi performans", "Windows güç modu",
-            "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).",
+            "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).",
             "Daha az güç harcar; pil daha uzun gider.",
             "Windows'un önerdiği denge.",
             "Daha çok güç kullanır; daha hızlı çalışır."
@@ -465,6 +515,19 @@ public class FirmwareWithoutModeSetterTests
 
         Assert.Equal(Loc.T("En iyi performans"), vm.GameProfiles.First(r => r.ExeName == "game.exe").ModeLabel);
         Assert.True(vm.ShowWindowsPowerModeNote);
+    }
+
+    [Fact]
+    public async Task LockedTrayClick_DoesNotMoveTheSelectionOrWrite()
+    {
+        var (hardware, vm) = await StartAsync(new AppSettings(), windowsMode: true);
+        using var _ = vm;
+        hardware.Capabilities = hardware.Capabilities with { OperatingModeControl = false };
+        await vm.OnBackendCapabilitiesChangedAsync();
+        var before = vm.SelectedMode;
+        await vm.ApplyModeFromTrayAsync(OperatingMode.Quiet);
+        Assert.Same(before, vm.SelectedMode);
+        Assert.DoesNotContain(hardware.Writes, w => w.StartsWith("mode:", StringComparison.Ordinal));
     }
 
     [Fact]

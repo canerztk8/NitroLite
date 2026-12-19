@@ -3001,10 +3001,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// only makes the existing start command reachable; nothing is started without a click.
     /// </summary>
     public bool CanOfferDirectWmiForModes =>
-        HasModeLockNote && _directWmi != null && UseDirectWmiBackend && !_directWmi.IsAvailable;
+        HasModeLockNote && !ShowWindowsPowerModeNote && _directWmi != null && UseDirectWmiBackend && !_directWmi.IsAvailable;
 
     /// <summary>The plain lock note, shown when there is no direct-WMI way out to offer.</summary>
-    public bool ShowPlainModeLockNote => HasModeLockNote && !CanOfferDirectWmiForModes;
+    public bool ShowPlainModeLockNote => HasModeLockNote && !ShowWindowsPowerModeNote && !CanOfferDirectWmiForModes;
 
     // ---------------------------------------------------------------- fan
 
@@ -10917,7 +10917,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task ApplyModeFromTrayAsync(OperatingMode mode)
     {
-        if (_hardware == null) return;
+        if (_hardware == null || !ModeControlAvailable) return;
 
         // Refused before the card moves: a disabled tray row is not a guarantee (a tray host that never opens the menu
         // through Opening never refreshes it), and the card must not jump to a mode that is not going to be written.
@@ -11082,9 +11082,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var hardware = _hardware;
         if (hardware == null || _disposed || !_hardwareReady || _modeReadBusy) return;
-        if (!ModeControlAvailable || !hardware.IsAvailable) return;
+        if (!ModeControlAvailable || (!ShowWindowsPowerModeNote && !hardware.IsAvailable)) return;
         if (GameActive || _gameProfiles?.ActiveProfile != null) return;
-        if (_settings.UseDirectWmiBackend && _directWmi is { IsAvailable: false }) return;
+        if (!ShowWindowsPowerModeNote && _settings.UseDirectWmiBackend && _directWmi is { IsAvailable: false }) return;
         if (_writeGate.CurrentCount == 0) return;
 
         var before = SelectedMode;

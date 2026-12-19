@@ -22,6 +22,7 @@ public sealed record HardwareCapabilities
     /// <summary>Operating modes (Silent/Balanced/Performance/Turbo) can be written.</summary>
     public bool OperatingModeControl { get; init; }
     public bool UsesWindowsPowerMode { get; init; }
+    public bool EcMmioFallback { get; init; }
 
     /// <summary>
     /// True when the firmware's own method list was read and has no <c>SetGamingMiscSetting</c>, so no Acer mode write can
@@ -36,6 +37,7 @@ public sealed record HardwareCapabilities
     /// </summary>
     public string? DescribeModeRoute() => (UsesWindowsPowerMode, ModeSetterMissing, OperatingModeFromLastWrite) switch
     {
+        (true, _, _) when EcMmioFallback => "Windows power mode (EC MMIO profile, Acer agent mode control unavailable)",
         (true, true, _) => "Windows power mode (the firmware has no SetGamingMiscSetting, so Acer modes cannot be written)",
         (true, false, _) => "Windows power mode (the model profile lists SetGamingMiscSetting as unsupported)",
         // The mode is sent to the keyboard controller: the missing setter is not what carries it, so nothing is said.

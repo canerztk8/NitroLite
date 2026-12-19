@@ -10,6 +10,13 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.15] - 2026-12-19
+
+### Fixed
+
+- **Windows, Nitro V 15 ANV15-52** ([#3](https://github.com/canerztk8/NitroLite/issues/3#issuecomment-7871713944)). When the Acer service cannot switch modes, NitroLite now offers the three Windows power modes without an administrator prompt. The page labels them as Windows settings. They do not change Acer fan profiles or GPU power limits directly. If the service can control modes again, a hardware rescan or restart restores the Acer controls.
+- The tray menu now disables mode changes when the mode cards are locked. A stale menu click no longer changes the selection or attempts a write.
+
 ## [1.4.14] - 2026-12-19
 
 ### Fixed

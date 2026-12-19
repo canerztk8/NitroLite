@@ -937,7 +937,7 @@
   "En iyi güç verimliliği": "Максимальная энергоэффективность",
   "En iyi performans": "Максимальная производительность",
   "Windows güç modu": "Режим питания Windows",
-  "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "В этом ноутбуке нет режимов производительности Acer. Эти кнопки меняют режим питания Windows (Параметры › Система › Питание).",
+  "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Режимы производительности Acer сейчас недоступны. Эти кнопки меняют режим питания Windows (Параметры › Система › Питание).",
   "Daha az güç harcar; pil daha uzun gider.": "Потребляет меньше энергии; батарея держится дольше.",
   "Windows'un önerdiği denge.": "Баланс, рекомендованный Windows.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Потребляет больше энергии; работает быстрее.",

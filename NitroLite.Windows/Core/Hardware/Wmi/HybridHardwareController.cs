@@ -376,7 +376,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 SupportedOperatingModes = AcerNativeProfiles.Modes
             };
         }
-        else if (UseWindowsModes)
+        else if (SelectEcModeRoute(backend, capabilities) == EcModeRoute.Windows || UseWindowsModes)
         {
             // The firmware's own mode list means nothing here: it refuses the command. The three Windows positions are
             // what this machine can actually switch between.
@@ -384,6 +384,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             {
                 OperatingModeControl = WindowsPowerMode!.Read() != null,
                 UsesWindowsPowerMode = true,
+                EcMmioFallback = _ecModeRoute == EcModeRoute.Windows,
                 SupportedOperatingModes = WindowsPowerModeMapping.Modes,
                 SupportedModeMask = null
             };
@@ -492,6 +493,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return last < 0 ? null : (OperatingMode)last;
         }
 
+        var route = await GetEcModeRouteAsync().ConfigureAwait(false);
+        if (route == EcModeRoute.Windows) return WindowsPowerModeMapping.ToMode(WindowsPowerMode!.Read(), _lastWindowsMode);
+        if (route == EcModeRoute.Agent) return await _agent.GetOperatingModeAsync().ConfigureAwait(false);
+
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveForReadAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true) return await ReadNativeModeAsync(backend).ConfigureAwait(false);
         await LearnModeSetterAsync(backend).ConfigureAwait(false);
@@ -530,6 +535,10 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // (no WMI 0x0B, no Acer agent, no Windows power mode), and no helper has to be started for it.
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
             return await SetModeThroughKeyboardControllerAsync(mode).ConfigureAwait(false);
+
+        var ecRoute = await GetEcModeRouteAsync().ConfigureAwait(false);
+        if (ecRoute == EcModeRoute.Windows) return SetWindowsPowerMode(mode);
+        if (ecRoute == EcModeRoute.Agent) return await _agent.SetOperatingModeAsync(mode).ConfigureAwait(false);
 
         var backend = await GetModeAndTelemetryWmiAsync().ConfigureAwait(false) ?? await ResolveAsync().ConfigureAwait(false);
         if (UseAcerNativeProfiles?.Invoke() == true)
@@ -1444,6 +1453,32 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// the laptop's own firmware exactly as before.
     /// </summary>
     public Func<bool>? ModesThroughWindows { get; init; }
+
+    // EC MMIO boards can still switch Acer modes through a working agent. Direct WMI cannot do it,
+    // even when the firmware advertises the setter. Keep reads and writes on the route shown by the
+    // last capability scan so a recovering service cannot turn a Windows slider click into an Acer write.
+    public Func<bool>? EcMmioProfile { get; init; }
+    private enum EcModeRoute { Unknown, Agent, Windows }
+    private volatile EcModeRoute _ecModeRoute;
+
+    private EcModeRoute SelectEcModeRoute(IHardwareController backend, HardwareCapabilities caps)
+    {
+        if (WindowsPowerMode == null || EcMmioProfile?.Invoke() != true) return EcModeRoute.Unknown;
+        return _ecModeRoute = backend == _agent && caps.ServiceAvailable && caps.OperatingModeControl
+            ? EcModeRoute.Agent : EcModeRoute.Windows;
+    }
+
+    private async Task<EcModeRoute> GetEcModeRouteAsync()
+    {
+        var route = _ecModeRoute;
+        if (route != EcModeRoute.Unknown || EcMmioProfile == null || WindowsPowerMode == null) return route;
+        await WaitForModelProfileOnceAsync().ConfigureAwait(false);
+        if (!EcMmioProfile() || UseAcerNativeProfiles?.Invoke() == true) return EcModeRoute.Unknown;
+
+        // A one-shot command can precede the first scan. Never launch a helper for an unusable setter.
+        if (!await _serviceHealthy().ConfigureAwait(false)) return EcModeRoute.Windows;
+        return SelectEcModeRoute(_agent, await _agent.GetCapabilitiesAsync().ConfigureAwait(false));
+    }
 
     public Func<bool>? UseAcerNativeProfiles { get; init; }
 

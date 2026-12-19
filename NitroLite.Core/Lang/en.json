@@ -937,7 +937,7 @@
   "En iyi güç verimliliği": "Best power efficiency",
   "En iyi performans": "Best performance",
   "Windows güç modu": "Windows power mode",
-  "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "This laptop has no Acer performance modes. These buttons change the Windows power mode (Settings › System › Power).",
+  "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Acer performance modes are currently unavailable. These buttons change the Windows power mode (Settings › System › Power).",
   "Daha az güç harcar; pil daha uzun gider.": "Uses less power; the battery lasts longer.",
   "Windows'un önerdiği denge.": "Windows' recommended balance.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Uses more power; runs faster.",

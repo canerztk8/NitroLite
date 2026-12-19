@@ -937,7 +937,7 @@
   "En iyi güç verimliliği": "最佳能效",
   "En iyi performans": "最佳性能",
   "Windows güç modu": "Windows 电源模式",
-  "Bu dizüstünde Acer performans modu yok. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "这台笔记本没有 Acer 性能模式。这些按钮会更改 Windows 电源模式（设置 › 系统 › 电源）。",
+  "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "目前无法使用 Acer 性能模式。这些按钮会更改 Windows 电源模式（设置 › 系统 › 电源）。",
   "Daha az güç harcar; pil daha uzun gider.": "耗电更少，电池续航更久。",
   "Windows'un önerdiği denge.": "Windows 推荐的平衡。",
   "Daha çok güç kullanır; daha hızlı çalışır.": "耗电更多，运行更快。",
