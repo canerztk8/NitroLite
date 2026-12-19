@@ -183,6 +183,8 @@
   "Donanım Telemetrisi ve OSD Göstergesi": "Telemetri Perangkat Keras dan OSD",
   "Donanım arka ucu yanıt vermedi. Linux'ta acer-wmi veya Linuwu-Sense modülünün yüklü olduğunu, Windows'ta uygulamanın yönetici olarak çalıştığını denetleyin.": "Tidak ada backend perangkat keras yang menjawab. Di Linux, periksa apakah modul acer-wmi atau Linuwu-Sense sudah dimuat; di Windows, periksa apakah aplikasi berjalan sebagai administrator.",
   "Donanım arka ucu yanıt vermediği için mod değiştirme devre dışı. Okuma ve diğer ayarlar çalışmaya devam eder.": "Pergantian mode dinonaktifkan karena backend perangkat keras tidak merespons. Pembacaan dan pengaturan lain tetap berfungsi.",
+  "Acer servisi cevap vermiyor (yeni Acer servis sürümleri dış programlara cevap vermeyebilir). Doğrudan denetim yönetici izni ister.": "Layanan Acer tidak merespons (versi layanan Acer yang lebih baru mungkin tidak menjawab program lain). Kontrol langsung memerlukan izin administrator.",
+  "Yönetici izniyle doğrudan denetimi başlat": "Mulai kontrol langsung dengan izin administrator",
   "Donanım arka ucu yok": "Tidak ada backend perangkat keras",
   "Donanım arka ucu yok.": "Tidak ada backend perangkat keras.",
   "Donanım raporu": "Laporan perangkat keras",

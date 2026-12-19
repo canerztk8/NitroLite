@@ -605,10 +605,21 @@ public sealed partial class MainViewModel
     public bool ShowHelperFolderWarning => _directWmi?.HelperFolderRefused == true;
 
     private bool _helperFolderWarningShown;
+    private bool _modeLockOfferShown;
+
+    private void RaiseModeLockOffer()
+    {
+        _modeLockOfferShown = CanOfferDirectWmiForModes;
+        Raise(nameof(CanOfferDirectWmiForModes));
+        Raise(nameof(ShowPlainModeLockNote));
+    }
 
     /// <summary>Raises the warning only when it changes, so the per-tick check costs nothing.</summary>
     private void RefreshHelperFolderWarning()
     {
+        // The helper can connect or drop between ticks, which flips the dashboard's start button.
+        if (CanOfferDirectWmiForModes != _modeLockOfferShown) RaiseModeLockOffer();
+
         var now = ShowHelperFolderWarning;
         if (now == _helperFolderWarningShown) return;
         _helperFolderWarningShown = now;
@@ -815,6 +826,7 @@ public sealed partial class MainViewModel
             if (_settings.UseDirectWmiBackend == value) return;
             _settings.UseDirectWmiBackend = value;
             Raise();
+            RaiseModeLockOffer();
             SaveSettings();
             Status = value ? Labels.DirectWmiBackendOn : Labels.DirectWmiBackendOff;
         }
@@ -1617,6 +1629,7 @@ public sealed partial class MainViewModel
         {
             var started = await _directWmi.StartAsync().ConfigureAwait(true);
             Raise(nameof(DirectWmiStatus));
+            RaiseModeLockOffer();
             RefreshHelperFolderWarning();
 
             // What the machine can do was asked before the helper existed, so every row that needed it still says

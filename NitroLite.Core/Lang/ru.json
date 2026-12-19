@@ -183,6 +183,8 @@
   "Donanım Telemetrisi ve OSD Göstergesi": "Телеметрия оборудования и OSD",
   "Donanım arka ucu yanıt vermedi. Linux'ta acer-wmi veya Linuwu-Sense modülünün yüklü olduğunu, Windows'ta uygulamanın yönetici olarak çalıştığını denetleyin.": "Ни один аппаратный бэкенд не ответил. В Linux проверьте, загружен ли модуль acer-wmi или Linuwu-Sense; в Windows — запущено ли приложение от имени администратора.",
   "Donanım arka ucu yanıt vermediği için mod değiştirme devre dışı. Okuma ve diğer ayarlar çalışmaya devam eder.": "Переключение режимов отключено: аппаратный бэкенд не ответил. Показания и остальные настройки продолжают работать.",
+  "Acer servisi cevap vermiyor (yeni Acer servis sürümleri dış programlara cevap vermeyebilir). Doğrudan denetim yönetici izni ister.": "Служба Acer не отвечает (новые версии службы Acer могут не отвечать другим программам). Для прямого управления требуется разрешение администратора.",
+  "Yönetici izniyle doğrudan denetimi başlat": "Запустить прямое управление с правами администратора",
   "Donanım arka ucu yok": "Нет аппаратного бэкенда",
   "Donanım arka ucu yok.": "Аппаратный бэкенд отсутствует.",
   "Donanım raporu": "Отчёт об оборудовании",
