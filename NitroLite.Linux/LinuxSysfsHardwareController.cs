@@ -158,6 +158,18 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
         }
     }
 
+    /// <summary>
+    /// True when the root helper this backend writes through can leave a fixed fan speed in place after this process
+    /// exits (protocol 2). Only meaningful with <see cref="FanWritesNeedHelper"/>.
+    /// </summary>
+    public bool HelperKeepsFans => _fs is HelperBackedFileSystem helperFs && helperFs.Helper.SupportsLeavingFans;
+
+    /// <summary>
+    /// True when the root helper answered with its list: it is running and polkit allows this session. Read after
+    /// <see cref="HelperKeepsFans"/>, which asks for the list first.
+    /// </summary>
+    public bool HelperAnswered => _fs is HelperBackedFileSystem helperFs && helperFs.Helper.State == HelperState.Ready;
+
     /// <summary>What the probe concluded, for the hardware report and the settings page.</summary>
     public LinuxCapabilities Capabilities => _caps;
 

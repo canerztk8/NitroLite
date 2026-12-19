@@ -25,18 +25,32 @@ public static class CliCommands
 
     /// <summary>
     /// Why a one-shot <c>--fan</c> must be refused on Linux, or null when it may go ahead. The root helper hands a fan it
-    /// holds in manual or full-speed back to the firmware as soon as the connection that set it closes, and a one-shot
-    /// command's connection closes when the command exits: <c>--fan max</c> or <c>--fan custom</c> would be undone at
-    /// once while reporting success. Automatic is the state the helper restores anyway, so it is always fine.
+    /// holds in manual or full-speed back to the firmware when the connection that set it closes, unless the write asked
+    /// it not to — and only a helper speaking protocol 2 understands that request. A helper from before it would undo
+    /// <c>--fan max</c> or <c>--fan custom</c> as soon as the command exits while reporting success, so that case is
+    /// refused. Automatic is the state the helper restores anyway, so it is always fine.
     /// </summary>
     /// <param name="mode">The fan mode the command asked for.</param>
     /// <param name="viaHelper">True when the fan nodes can only be written through the root helper.</param>
-    public static string? LinuxFanRefusal(FanMode mode, bool viaHelper) =>
-        mode != FanMode.Auto && viaHelper
-            ? $"{(mode == FanMode.Max ? "--fan max" : "A fixed --fan speed")} was not sent: on this system the fans are written through " +
-              "the NitroLite root helper, which returns them to automatic when this command exits. " +
-              "Set the speed from the NitroLite window or its fan curve instead (--fan auto still works)."
-            : null;
+    /// <param name="helperKeepsFans">True when that helper can leave a fan as written after the command exits.</param>
+    /// <param name="helperAnswered">
+    /// True when the helper answered at all. One that did not (not running, or polkit does not allow this session, as
+    /// over SSH) is not called old: the user is told what is actually in the way.
+    /// </param>
+    public static string? LinuxFanRefusal(FanMode mode, bool viaHelper, bool helperKeepsFans, bool helperAnswered = true)
+    {
+        if (mode == FanMode.Auto || !viaHelper || helperKeepsFans) return null;
+
+        var what = mode == FanMode.Max ? "--fan max" : "A fixed --fan speed";
+        return helperAnswered
+            ? $"{what} was not sent: the NitroLite root helper running on this system is from an older version and " +
+              "would return the fans to automatic when this command exits. Update NitroLite (the helper comes with it) " +
+              "or run 'sudo systemctl restart nitrolite-helper.socket', or set the speed from the NitroLite window " +
+              "(--fan auto still works)."
+            : $"{what} was not sent: the fans on this system are written through the NitroLite root helper, and it did " +
+              "not answer or does not allow this session (polkit allows only the active local desktop session, not SSH). " +
+              "Run the command from the desktop session, or set the speed from the NitroLite window.";
+    }
 
     /// <summary>True when the command line mentions one of the hardware flags, so the GUI must not start.</summary>
     public static bool IsHardwareCommand(string[]? args) =>

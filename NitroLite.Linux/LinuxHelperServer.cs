@@ -281,6 +281,12 @@ public sealed class LinuxHelperServer : IDisposable
     /// <summary>The shortest time between two policy re-probes; <see cref="MinPolicyRefreshInterval"/> outside the tests.</summary>
     internal TimeSpan PolicyRefreshInterval { get; init; } = MinPolicyRefreshInterval;
 
+    /// <summary>
+    /// The protocol the "list" answer names. 2 added "leaveFans" on a write; a client that needs it checks this first,
+    /// because a helper from before it ignores the field and would hand the fan back anyway.
+    /// </summary>
+    public const int ProtocolVersion = 2;
+
     /// <summary>Serves until the idle timeout passes with no connection open, or <paramref name="cancel"/> fires.</summary>
     public async Task RunAsync(CancellationToken cancel = default)
     {
@@ -572,6 +578,7 @@ public sealed class LinuxHelperServer : IDisposable
     internal async Task<string> HandleAsync(string line, int connection)
     {
         string? op, path, value;
+        bool leaveFans;
         try
         {
             using var doc = JsonDocument.Parse(line);
@@ -581,6 +588,10 @@ public sealed class LinuxHelperServer : IDisposable
             op = Text(root, "op");
             path = Text(root, "path");
             value = Text(root, "value");
+
+            // Protocol 2: a one-shot command (NitroLite --fan) asks for the fan it writes to stay as written after it
+            // exits. Only a literal true counts; anything else is the default, which hands the fan back.
+            leaveFans = root.TryGetProperty("leaveFans", out var leave) && leave.ValueKind == JsonValueKind.True;
         }
         catch (JsonException)
         {
@@ -606,7 +617,7 @@ public sealed class LinuxHelperServer : IDisposable
                 {
                     var trimmed = value!.TrimEnd('\n');
                     var result = _fs.WriteAllText(path!, trimmed + "\n");
-                    if (result.Ok) TrackManual(connection, path!, trimmed);
+                    if (result.Ok) TrackManual(connection, path!, trimmed, leaveFans);
                     return result.Ok ? Ok() : Error("write-failed", $"{result.Status} {result.Detail}");
                 }
                 finally
@@ -625,7 +636,13 @@ public sealed class LinuxHelperServer : IDisposable
     /// to act on. Tracked per attribute: putting one fan back to automatic while the other is still manual (or at full
     /// speed) must not end the ownership, or the second fan would never be handed back.
     /// </summary>
-    private void TrackManual(int connection, string path, string value)
+    /// <remarks>
+    /// A write with <paramref name="leaveFans"/> (protocol 2, the one-shot <c>--fan</c> command) is the user asking for
+    /// that state to outlive the connection, as it does on Windows. The connection then does not own the fan, and the
+    /// fan is no longer one the helper took out of automatic — unless another connection (an open window) still owns
+    /// it, in which case that owner's departure still hands it back.
+    /// </remarks>
+    private void TrackManual(int connection, string path, string value, bool leaveFans = false)
     {
         foreach (var (fanPath, manual, automatic) in _policy.FanResets)
         {
@@ -634,7 +651,17 @@ public sealed class LinuxHelperServer : IDisposable
             var isManual = manual == "*" ? value != automatic : value == manual;
             lock (_manualOwners)
             {
-                if (isManual)
+                if (isManual && leaveFans)
+                {
+                    if (_manualOwners.TryGetValue(connection, out var mine))
+                    {
+                        mine.Remove(path);
+                        if (mine.Count == 0) _manualOwners.Remove(connection);
+                    }
+
+                    if (!_manualOwners.Values.Any(owned => owned.Contains(path))) _touchedFans.Remove(path);
+                }
+                else if (isManual)
                 {
                     if (!_manualOwners.TryGetValue(connection, out var owned))
                     {
@@ -699,7 +726,7 @@ public sealed class LinuxHelperServer : IDisposable
         {
             writer.WriteStartObject();
             writer.WriteBoolean("ok", true);
-            writer.WriteNumber("version", 1);
+            writer.WriteNumber("version", ProtocolVersion);
             writer.WriteStartArray("paths");
             foreach (var path in _policy.Paths.OrderBy(p => p, StringComparer.Ordinal)) writer.WriteStringValue(path);
             writer.WriteEndArray();

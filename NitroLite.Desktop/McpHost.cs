@@ -70,6 +70,8 @@ internal static class McpHost
         // The window never sets this, so a window that dies hands the fans back. An MCP session must behave like the
         // window, not like the one-shot --fan command: when the agent goes away, the firmware owns the fans again.
         WmiHardwareController.LeaveFansOnDisconnect = false;
+#else
+        NitroLite.Linux.LinuxHelperClient.LeaveFansOnDisconnect = false;
 #endif
 
         using var adapter = new McpHardwareAdapter();

@@ -10,6 +10,13 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+### Fixed
+
+- Linux: `--fan max` and `--fan custom` work again through the root helper. The fan speed now stays as set after
+  the command exits, as it does on Windows. If an older helper is still running, the command still refuses the
+  setting and asks you to update NitroLite. The app window and an AI-assistant (MCP) session still hand the fans
+  back to automatic when they close or crash.
+
 ## [1.4.12] - 2026-12-19
 
 ### Fixed

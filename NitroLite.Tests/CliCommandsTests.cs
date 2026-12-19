@@ -168,22 +168,40 @@ public class CliCommandsTests
     [Theory]
     [InlineData(FanMode.Max)]
     [InlineData(FanMode.Custom)]
-    public void LinuxFanRefusal_AFixedSpeedThroughTheHelper_IsRefused(FanMode mode)
+    public void LinuxFanRefusal_AFixedSpeedThroughAnOldHelper_IsRefused(FanMode mode)
     {
-        var message = CliCommands.LinuxFanRefusal(mode, viaHelper: true);
+        var message = CliCommands.LinuxFanRefusal(mode, viaHelper: true, helperKeepsFans: false);
 
         Assert.NotNull(message);
-        Assert.Contains("automatic", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("older version", message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(FanMode.Max)]
+    [InlineData(FanMode.Custom)]
+    public void LinuxFanRefusal_AHelperThatDidNotAnswer_IsNotCalledOld(FanMode mode)
+    {
+        var message = CliCommands.LinuxFanRefusal(mode, viaHelper: true, helperKeepsFans: false, helperAnswered: false);
+
+        Assert.NotNull(message);
+        Assert.DoesNotContain("older version", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("polkit", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(FanMode.Max)]
+    [InlineData(FanMode.Custom)]
+    public void LinuxFanRefusal_AFixedSpeedThroughAHelperThatKeepsIt_IsAllowed(FanMode mode) =>
+        Assert.Null(CliCommands.LinuxFanRefusal(mode, viaHelper: true, helperKeepsFans: true));
+
     [Fact]
-    public void LinuxFanRefusal_AutomaticThroughTheHelper_IsAllowed() =>
-        Assert.Null(CliCommands.LinuxFanRefusal(FanMode.Auto, viaHelper: true));
+    public void LinuxFanRefusal_AutomaticThroughAnOldHelper_IsAllowed() =>
+        Assert.Null(CliCommands.LinuxFanRefusal(FanMode.Auto, viaHelper: true, helperKeepsFans: false));
 
     [Theory]
     [InlineData(FanMode.Auto)]
     [InlineData(FanMode.Max)]
     [InlineData(FanMode.Custom)]
     public void LinuxFanRefusal_ADirectWrite_IsAllowed(FanMode mode) =>
-        Assert.Null(CliCommands.LinuxFanRefusal(mode, viaHelper: false));
+        Assert.Null(CliCommands.LinuxFanRefusal(mode, viaHelper: false, helperKeepsFans: false));
 }

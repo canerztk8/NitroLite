@@ -437,6 +437,9 @@ internal static class Program
         // back to the firmware when its client disappears (that protects a crashed window), so this client says it is
         // a one-shot before the backend is built.
         WmiHardwareController.LeaveFansOnDisconnect = true;
+#else
+        // The Linux root helper does the same hand-back when its client goes; these writes ask it to leave them.
+        NitroLite.Linux.LinuxHelperClient.LeaveFansOnDisconnect = true;
 #endif
 
         // A running window owns the fans and the mode: its next tick (fan curve, game profile, school mode) can put
@@ -459,11 +462,15 @@ internal static class Program
             hardware.EnsureConnectedAsync().GetAwaiter().GetResult();
 
 #if !WINDOWS
-            // On Linux a fan written through the root helper goes back to automatic when this process (the helper's
-            // client) exits, so a fixed speed would be undone at once. Refused before anything is written.
+            // On Linux a fan written through a root helper from before protocol 2 goes back to automatic when this
+            // process (the helper's client) exits, so a fixed speed would be undone at once. Refused before anything is
+            // written; a current helper is asked to leave the fan as written instead.
             if (command.Fan is FanMode requestedFan &&
-                CliCommands.LinuxFanRefusal(requestedFan,
-                    hardware is NitroLite.Linux.LinuxSysfsHardwareController { FanWritesNeedHelper: true }) is { } helperRefusal)
+                hardware is NitroLite.Linux.LinuxSysfsHardwareController linuxHardware &&
+                linuxHardware.FanWritesNeedHelper &&
+                CliCommands.LinuxFanRefusal(requestedFan, viaHelper: true,
+                    helperKeepsFans: linuxHardware.HelperKeepsFans,
+                    helperAnswered: linuxHardware.HelperAnswered) is { } helperRefusal)
             {
                 Console.Error.WriteLine(helperRefusal);
                 return 1;
