@@ -26,11 +26,11 @@ public class LinuxHelperTests
         return dir!.FullName;
     }
 
-    private const string Pwm1 = "/sys/class/hwmon/hwmon4/pwm1";
-    private const string Pwm1Enable = "/sys/class/hwmon/hwmon4/pwm1_enable";
+    internal const string Pwm1 = "/sys/class/hwmon/hwmon4/pwm1";
+    internal const string Pwm1Enable = "/sys/class/hwmon/hwmon4/pwm1_enable";
 
     /// <summary>An AN16-41 on Linux 7.4 with Linuwu-Sense's keyboard and limiter, every attribute root-only.</summary>
-    private static InMemorySysfsFileSystem Machine()
+    internal static InMemorySysfsFileSystem Machine()
     {
         var fs = new InMemorySysfsFileSystem();
         fs.WithFile("/sys/class/dmi/id/sys_vendor", "Acer\n");
@@ -62,11 +62,11 @@ public class LinuxHelperTests
         return fs;
     }
 
-    private static LinuxHelperPolicy Policy(InMemorySysfsFileSystem fs) =>
+    internal static LinuxHelperPolicy Policy(InMemorySysfsFileSystem fs) =>
         LinuxHelperPolicy.For(new LinuxCapabilityProbe(fs, Catalog()).Probe(), fs);
 
     /// <summary>The same tree, but writable: what the helper sees as root.</summary>
-    private static InMemorySysfsFileSystem AsRoot()
+    internal static InMemorySysfsFileSystem AsRoot()
     {
         var fs = Machine();
         var root = new InMemorySysfsFileSystem();
@@ -84,7 +84,7 @@ public class LinuxHelperTests
         return root;
     }
 
-    private sealed class Allow : ICallerAuthorizer
+    internal sealed class Allow : ICallerAuthorizer
     {
         public bool Result { get; init; } = true;
         public int Calls { get; private set; }
@@ -387,7 +387,7 @@ public class LinuxHelperTests
 
     // ---------------------------------------------------------------- the fan watchdog and the cap
 
-    private static (Socket Listener, string Path) Listen()
+    internal static (Socket Listener, string Path) Listen()
     {
         var path = Path.Combine(Path.GetTempPath(), $"nl-{Guid.NewGuid():N}.sock");
         var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);

@@ -82,6 +82,7 @@ public sealed class LinuxHelperClient : IDisposable
     private TimeSpan _backoff = InitialBackoff;
     private bool _disposed;
     private string? _lastWriteRefusal;
+    private int _protocolVersion;
 
     /// <summary>
     /// Bumped by <see cref="Reset"/> and <see cref="Dispose"/>. A query that started under an older value discards its
@@ -122,6 +123,28 @@ public sealed class LinuxHelperClient : IDisposable
     public event EventHandler? StateChanged;
 
     /// <summary>
+    /// Process-wide: set only by the one-shot hardware commands (<c>--fan</c>, <c>--mode</c>, <c>--profile</c>) before
+    /// the backend is built. Every write then asks the helper to leave a fixed fan speed in place when this process
+    /// exits, as the Windows helper does for the same commands. The window and an MCP session never set it, so when
+    /// they go away the helper still hands the fans back to the firmware.
+    /// </summary>
+    public static bool LeaveFansOnDisconnect { get; set; }
+
+    /// <summary>
+    /// True when the helper can keep a fan as written after this process exits (protocol 2 or later). Asks for the list
+    /// first when it has not been asked yet. False for an unreachable helper, and for one from before protocol 2, which
+    /// would hand the fan back whatever the request said.
+    /// </summary>
+    public bool SupportsLeavingFans
+    {
+        get
+        {
+            _ = Allowed;
+            lock (_gate) return _protocolVersion >= 2;
+        }
+    }
+
+    /// <summary>
     /// Forgets the cached answer, so the next <see cref="Allowed"/> asks the helper again (with the short first-query
     /// timeout). The rescan button calls this: after "Grant access", after a module was installed, or once the session
     /// became active, the helper's answer may well be different. Never waits for a request in flight.
@@ -139,6 +162,7 @@ public sealed class LinuxHelperClient : IDisposable
         {
             var keepConnection = _state == HelperState.Ready;
             _allowed = null;
+            _protocolVersion = 0;
             _state = HelperState.Unknown;
             _retryAt = 0;
             _backoff = InitialBackoff;
@@ -246,6 +270,7 @@ public sealed class LinuxHelperClient : IDisposable
 
         HelperState outcome;
         HashSet<string>? list = null;
+        var version = 0;
         if (answer is not { } doc)
         {
             outcome = HelperState.Unreachable;
@@ -269,6 +294,12 @@ public sealed class LinuxHelperClient : IDisposable
                 else
                 {
                     list = new HashSet<string>(StringComparer.Ordinal);
+                    if (doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number &&
+                        v.TryGetInt32(out var number))
+                    {
+                        version = number;
+                    }
+
                     foreach (var p in paths.EnumerateArray())
                     {
                         if (p.ValueKind == JsonValueKind.String && p.GetString() is { } s) list.Add(s);
@@ -287,6 +318,7 @@ public sealed class LinuxHelperClient : IDisposable
             if (list == null) return Failed(outcome);
 
             _allowed = list;
+            _protocolVersion = version;
             _state = HelperState.Ready;
             _backoff = InitialBackoff;
         }
@@ -366,6 +398,7 @@ public sealed class LinuxHelperClient : IDisposable
     /// <summary>Records a failed answer and schedules the next ask. Called with <see cref="_gate"/> held.</summary>
     private IReadOnlySet<string> Failed(HelperState state)
     {
+        _protocolVersion = 0;
         _state = state;
         _retryAt = _clock() + (long)_backoff.TotalMilliseconds;
         _backoff = TimeSpan.FromTicks(Math.Min(_backoff.Ticks * 2, MaxBackoff.Ticks));
@@ -382,6 +415,7 @@ public sealed class LinuxHelperClient : IDisposable
             writer.WriteString("op", "write");
             writer.WriteString("path", path);
             writer.WriteString("value", value.TrimEnd('\n'));
+            if (LeaveFansOnDisconnect) writer.WriteBoolean("leaveFans", true);
             writer.WriteEndObject();
         }
 
