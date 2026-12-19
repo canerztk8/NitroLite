@@ -10,6 +10,8 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.13] - 2026-12-19
+
 ### Fixed
 
 - Linux: `--fan max` and `--fan custom` work again through the root helper. The fan speed now stays as set after
