@@ -10,6 +10,15 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.14] - 2026-12-19
+
+### Fixed
+
+- Windows: when the Acer service stops answering, the "Mode switching is disabled" message on the Modes page now has
+  a button that starts direct control (it asks for administrator permission once). Newer Acer service versions
+  (Acer Agent 1.2.111 and later, installed with NitroSense 5.2.84) no longer answer other programs, so on an updated
+  Acer stack this is how mode switching is turned back on. The same start button is still in Settings → Direct WMI.
+
 ## [1.4.13] - 2026-12-19
 
 ### Fixed
