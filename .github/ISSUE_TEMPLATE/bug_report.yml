@@ -47,7 +47,7 @@ body:
     attributes:
       label: NitroLite version
       description: Shown at the top left of the window and in Settings.
-      placeholder: v1.4.15
+      placeholder: v1.4.16
     validations:
       required: true
 
