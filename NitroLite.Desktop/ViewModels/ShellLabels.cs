@@ -852,6 +852,8 @@ public sealed class ShellLabels
     public string RestoreOptimize => Loc.T("Geri Al");
     public string DirectWmi => Loc.T("Doğrudan WMI arka ucu");
     public string StartCheck => Loc.T("Kontrolü başlat");
+    public string ModeLockDirectWmiNote => Loc.T("Acer servisi cevap vermiyor (yeni Acer servis sürümleri dış programlara cevap vermeyebilir). Doğrudan denetim yönetici izni ister.");
+    public string ModeLockDirectWmiButton => Loc.T("Yönetici izniyle doğrudan denetimi başlat");
     public string DirectWmiStarted => Loc.T("Doğrudan WMI arka ucu başlatıldı.");
     public string DirectWmiDeclined => Loc.T("Yönetici izni verilmedi; Acer servisi kullanılıyor.");
     public string DirectWmiFailed(string error) => Loc.T($"Doğrudan WMI başlatılamadı: {error}");

@@ -174,6 +174,7 @@ public sealed partial class MainViewModel
                 BuildGameProfileRows();
                 Raise(nameof(ModeControlAvailable));
                 Raise(nameof(HasModeLockNote));
+                RaiseModeLockOffer();
                 Raise(nameof(FanControlAvailable));
                 Raise(nameof(LightingAvailable));
                 Raise(nameof(LightingUnsupported));

@@ -183,6 +183,8 @@
   "Donanım Telemetrisi ve OSD Göstergesi": "硬件遥测与 OSD",
   "Donanım arka ucu yanıt vermedi. Linux'ta acer-wmi veya Linuwu-Sense modülünün yüklü olduğunu, Windows'ta uygulamanın yönetici olarak çalıştığını denetleyin.": "没有硬件后端响应。在 Linux 上，请检查 acer-wmi 或 Linuwu-Sense 模块是否已加载；在 Windows 上，请检查应用是否以管理员身份运行。",
   "Donanım arka ucu yanıt vermediği için mod değiştirme devre dışı. Okuma ve diğer ayarlar çalışmaya devam eder.": "由于硬件后端未响应，模式切换已禁用。读数和其他设置仍可正常使用。",
+  "Acer servisi cevap vermiyor (yeni Acer servis sürümleri dış programlara cevap vermeyebilir). Doğrudan denetim yönetici izni ister.": "Acer 服务无响应（较新的 Acer 服务版本可能不再响应其他程序）。直接控制需要管理员权限。",
+  "Yönetici izniyle doğrudan denetimi başlat": "以管理员权限启动直接控制",
   "Donanım arka ucu yok": "无硬件后端",
   "Donanım arka ucu yok.": "无硬件后端。",
   "Donanım raporu": "硬件报告",

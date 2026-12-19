@@ -183,6 +183,8 @@
   "Donanım Telemetrisi ve OSD Göstergesi": "हार्डवेयर टेलीमेट्री और OSD",
   "Donanım arka ucu yanıt vermedi. Linux'ta acer-wmi veya Linuwu-Sense modülünün yüklü olduğunu, Windows'ta uygulamanın yönetici olarak çalıştığını denetleyin.": "किसी हार्डवेयर बैकएंड ने उत्तर नहीं दिया। Linux पर जाँचें कि acer-wmi या Linuwu-Sense मॉड्यूल लोड है; Windows पर जाँचें कि ऐप व्यवस्थापक के रूप में चल रहा है।",
   "Donanım arka ucu yanıt vermediği için mod değiştirme devre dışı. Okuma ve diğer ayarlar çalışmaya devam eder.": "मोड स्विचिंग अक्षम है क्योंकि हार्डवेयर बैकएंड ने जवाब नहीं दिया। रीडिंग और अन्य सेटिंग्स काम करती रहती हैं।",
+  "Acer servisi cevap vermiyor (yeni Acer servis sürümleri dış programlara cevap vermeyebilir). Doğrudan denetim yönetici izni ister.": "Acer सेवा जवाब नहीं दे रही है (Acer सेवा के नए संस्करण अन्य प्रोग्राम को जवाब नहीं दे सकते)। सीधे नियंत्रण के लिए एडमिनिस्ट्रेटर अनुमति चाहिए।",
+  "Yönetici izniyle doğrudan denetimi başlat": "एडमिनिस्ट्रेटर अनुमति से सीधा नियंत्रण शुरू करें",
   "Donanım arka ucu yok": "कोई हार्डवेयर बैकएंड नहीं",
   "Donanım arka ucu yok.": "कोई हार्डवेयर बैकएंड नहीं।",
   "Donanım raporu": "हार्डवेयर रिपोर्ट",

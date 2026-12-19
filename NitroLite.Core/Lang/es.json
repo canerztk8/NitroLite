@@ -183,6 +183,8 @@
   "Donanım Telemetrisi ve OSD Göstergesi": "Telemetría del hardware y OSD",
   "Donanım arka ucu yanıt vermedi. Linux'ta acer-wmi veya Linuwu-Sense modülünün yüklü olduğunu, Windows'ta uygulamanın yönetici olarak çalıştığını denetleyin.": "Ningún backend de hardware respondió. En Linux, compruebe que el módulo acer-wmi o Linuwu-Sense esté cargado; en Windows, que la aplicación se ejecute como administrador.",
   "Donanım arka ucu yanıt vermediği için mod değiştirme devre dışı. Okuma ve diğer ayarlar çalışmaya devam eder.": "El cambio de modo está desactivado porque el backend de hardware no respondió. Las lecturas y los demás ajustes siguen funcionando.",
+  "Acer servisi cevap vermiyor (yeni Acer servis sürümleri dış programlara cevap vermeyebilir). Doğrudan denetim yönetici izni ister.": "El servicio de Acer no responde (las versiones nuevas del servicio de Acer pueden no responder a otros programas). El control directo pide permiso de administrador.",
+  "Yönetici izniyle doğrudan denetimi başlat": "Iniciar el control directo con permiso de administrador",
   "Donanım arka ucu yok": "Sin backend de hardware",
   "Donanım arka ucu yok.": "No hay backend de hardware.",
   "Donanım raporu": "Informe de hardware",

@@ -2994,6 +2994,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool HasModeLockNote => !ModeControlAvailable;
 
+    /// <summary>
+    /// True when the mode lock can be lifted from the dashboard: the tiles are locked, this platform has a direct-WMI
+    /// backend, the user has not switched it off, and its helper is not connected yet. The Acer service stopped
+    /// answering other programs in newer releases (issue 3), and the start button lived only in the settings. This
+    /// only makes the existing start command reachable; nothing is started without a click.
+    /// </summary>
+    public bool CanOfferDirectWmiForModes =>
+        HasModeLockNote && _directWmi != null && UseDirectWmiBackend && !_directWmi.IsAvailable;
+
+    /// <summary>The plain lock note, shown when there is no direct-WMI way out to offer.</summary>
+    public bool ShowPlainModeLockNote => HasModeLockNote && !CanOfferDirectWmiForModes;
+
     // ---------------------------------------------------------------- fan
 
     public ObservableCollection<FanModeChoice> FanModes { get; } = new();
@@ -8052,6 +8064,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             BuildGameProfileRows();
             Raise(nameof(ModeControlAvailable));
             Raise(nameof(HasModeLockNote));
+            RaiseModeLockOffer();
             Raise(nameof(FanControlAvailable));
             Raise(nameof(LightingAvailable));
             Raise(nameof(LightingUnsupported));
