@@ -10,6 +10,22 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+## [1.4.17] - 2026-12-21
+
+### Fixed
+
+- **Windows: 80% battery charge limit on Acer laptops that expose `BatteryControl`.** Newer Acer firmware registers
+  the `WMID_GUID5` charge-limit interface under the `BatteryControl` WMI class (`GetBatteryHealthControlStatus` /
+  `SetBatteryHealthControl`) rather than an `Acer*` class name. NitroLite now detects `BatteryControl` during hardware
+  probing, reads and writes the 80% health limit through its named parameters with real read-back verification, and
+  refreshes older cached capability probes automatically. (Thanks to @vanes430 for the `BatteryControl` WMI work.)
+
+### Added
+
+- **Windows: device Serial Number and Acer SNID in Settings.** The Device card now displays the BIOS serial number
+  and the derived Acer SNID with one-click copy buttons, translated across all nine languages. Both values stay local
+  to the window and are never written to logs or exported compatibility reports. (Thanks to @vanes430.)
+
 ## [1.4.16] - 2026-12-19
 
 ### Fixed

@@ -47,13 +47,14 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// addressed by name, so the executor tries the documented names and reports not-supported when none is there —
     /// the same outcome the caller sees on a machine with no class at all.
     /// <para>
-    /// <c>GetBatteryHealthControl</c> / <c>SetBatteryHealthControl</c> come first because that is the pair the Linux
-    /// <c>acer-wmi-battery</c> driver documents for <c>WMID_GUID5</c>, and it is the pair that takes a four-byte
-    /// buffer rather than a scalar.
+    /// <c>GetBatteryHealthControlStatus</c> / <c>SetBatteryHealthControl</c> come first because newer Acer firmware
+    /// exposes <c>WMID_GUID5</c> as the <c>BatteryControl</c> class with named parameters (<c>uBatteryNo</c>,
+    /// <c>uFunctionMask</c>/<c>uFunctionQuery</c>, <c>uFunctionStatus</c>); older firmware exposes
+    /// <c>GetBatteryHealthControl</c> / <c>SetBatteryHealthControl</c> with a single four-byte buffer or scalar.
     /// </para>
     /// </summary>
     private static readonly string[] BatteryGetMethods =
-        { "GetBatteryHealthControl", "GetBatteryHealth", "GetBatteryCare", "GetBatteryChargeMode" };
+        { "GetBatteryHealthControlStatus", "GetBatteryHealthControl", "GetBatteryHealth", "GetBatteryCare", "GetBatteryChargeMode" };
 
     private static readonly string[] BatterySetMethods =
         { "SetBatteryHealthControl", "SetBatteryHealth", "SetBatteryCare", "SetBatteryChargeMode" };
@@ -474,17 +475,60 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                     return WmiOperationResult.NotSupported("WMID_GUID5 exposes no known charge-limit setter");
 
                 using var inParams = battery.GetMethodParameters(method);
-                SetBatteryInput(inParams, (byte)mode);
+                bool isHealthControl = HasProperty(inParams, "uBatteryNo") &&
+                                       HasProperty(inParams, "uFunctionMask") &&
+                                       HasProperty(inParams, "uFunctionStatus");
+                if (isHealthControl)
+                {
+                    var statusFlag = AcerWmiProtocol.EncodeBatteryHealthStatus(mode);
+                    if (!statusFlag.HasValue)
+                        return WmiOperationResult.NotSupported(
+                            $"BatteryControl.SetBatteryHealthControl does not support {mode}");
+
+                    inParams["uBatteryNo"] = AcerWmiProtocol.BatteryHealthBatteryNo;
+                    inParams["uFunctionMask"] = AcerWmiProtocol.BatteryHealthFunctionHealthMode;
+                    inParams["uFunctionStatus"] = statusFlag.Value;
+                    if (HasProperty(inParams, "uReservedIn"))
+                        inParams["uReservedIn"] = new byte[AcerWmiProtocol.BatteryHealthSetReservedLength];
+                }
+                else
+                {
+                    SetBatteryInput(inParams, (byte)mode);
+                }
+
                 using var outParams = battery.InvokeMethod(method, inParams, null);
 
-                // No status check here: WMID_GUID5 answers the mode it now holds, not a status code, so the low byte
-                // of a scalar answer and byte 0 of a buffer answer are the mode itself. Reading that as a status made
-                // every write of "Full" look like a failure. The controller's read-back is the real verification.
+                BatteryChargeMode? readBack;
+                if (isHealthControl)
+                {
+                    if (outParams == null)
+                        return WmiOperationResult.StatusError(
+                            "BatteryControl.SetBatteryHealthControl returned no output");
+
+                    if (TryGetProperty(outParams, "uReturn", out var retObj) &&
+                        !AcerWmiProtocol.IsBatteryHealthReturnOk(retObj))
+                    {
+                        return WmiOperationResult.StatusError(
+                            $"BatteryControl.SetBatteryHealthControl returned uReturn={AcerWmiProtocol.FormatBatteryHealthReturn(retObj)}");
+                    }
+
+                    // SetBatteryHealthControl returns only uReturn/uReservedOut, not the resulting mode, so ask the
+                    // controller directly rather than echoing the requested value back as read-back.
+                    readBack = ReadBatteryLimit(battery);
+                }
+                else
+                {
+                    // No status check here: legacy WMID_GUID5 answers the mode it now holds, not a status code, so the
+                    // low byte of a scalar answer and byte 0 of a buffer answer are the mode itself. Reading that as a
+                    // status made every write of "Full" look like a failure.
+                    readBack = ReadBatteryAnswer(outParams);
+                }
+
                 return WmiOperationResult.Success(new JsonObject
                 {
                     ["method"] = method,
                     ["batteryLimit"] = mode.ToString(),
-                    ["readBack"] = ReadBatteryAnswer(outParams)?.ToString()
+                    ["readBack"] = readBack?.ToString()
                 });
             }
             catch (Exception ex)
@@ -1034,7 +1078,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             var scope = new ManagementScope(WmiNamespace);
             scope.Connect();
             using var searcher = new ManagementObjectSearcher(
-                scope, new ObjectQuery("SELECT * FROM meta_class WHERE __CLASS LIKE 'Acer%'"));
+                scope, new ObjectQuery(AcerWmiProbe.AcerClassMetaQuery));
             using var classes = searcher.Get();
             foreach (ManagementClass cls in classes)
             {
@@ -1273,6 +1317,21 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             if (method == null) return null;
 
             using var inParams = battery.GetMethodParameters(method);
+            if (HasProperty(inParams, "uBatteryNo") && HasProperty(inParams, "uFunctionQuery"))
+            {
+                inParams["uBatteryNo"] = AcerWmiProtocol.BatteryHealthBatteryNo;
+                inParams["uFunctionQuery"] = AcerWmiProtocol.BatteryHealthFunctionHealthMode;
+                if (HasProperty(inParams, "uReserved"))
+                    inParams["uReserved"] = new byte[AcerWmiProtocol.BatteryHealthGetReservedLength];
+
+                using var healthOut = battery.InvokeMethod(method, inParams, null);
+                if (healthOut == null) return null;
+
+                object? uReturn = TryGetProperty(healthOut, "uReturn", out var retVal) ? retVal : (uint)0;
+                TryGetProperty(healthOut, "uFunctionStatus", out var statusVal);
+                return AcerWmiProtocol.DecodeBatteryHealthControlStatus(uReturn, statusVal);
+            }
+
             SetBatteryInput(inParams, 0);
             using var outParams = battery.InvokeMethod(method, inParams, null);
             return ReadBatteryAnswer(outParams);
@@ -1283,14 +1342,45 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         }
     }
 
+    private static bool HasProperty(ManagementBaseObject? parameters, string name)
+    {
+        if (parameters == null) return false;
+        foreach (PropertyData property in parameters.Properties)
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryGetProperty(ManagementBaseObject? parameters, string name, out object? value)
+    {
+        if (parameters != null)
+        {
+            foreach (PropertyData property in parameters.Properties)
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+        }
+
+        value = null;
+        return false;
+    }
+
     /// <summary>
     /// Fills the charge-limit input. <c>WMID_GUID5</c>'s documented interface is a four-byte buffer — the Linux
     /// <c>acer-wmi-battery</c> driver sends <c>{mode, 0, 0, 0}</c> — while some firmware exposes the same method with a
     /// scalar parameter. The two are told apart by the parameter's type rather than by the method name, because the
     /// name has shipped under both shapes.
     /// </summary>
-    private static void SetBatteryInput(ManagementBaseObject parameters, byte mode)
+    private static void SetBatteryInput(ManagementBaseObject? parameters, byte mode)
     {
+        if (parameters == null) return;
         foreach (PropertyData property in parameters.Properties)
         {
             if (property.IsArray)

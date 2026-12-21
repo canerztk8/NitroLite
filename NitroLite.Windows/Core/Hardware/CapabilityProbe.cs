@@ -181,12 +181,13 @@ public static class CapabilityProbe
     /// <summary>
     /// Bumped when a capability answer changes meaning, which makes every older cache a miss.
     /// <para>
-    /// Version 2 added the Acer Care Center source for the battery charge limit. A version 1 cache says "not
-    /// supported" on a machine where the limit works, so without this the user would have to find the rescan button
-    /// to see the fix — or conclude there was nothing to fix.
+    /// Version 2 added the Acer Care Center source for the battery charge limit. Version 3 widens the
+    /// <c>WMID_GUID5</c> schema lookup to include the <c>BatteryControl</c> class name shipped by newer Acer firmware;
+    /// without the bump, a machine that previously cached <c>WmiBatteryChargeLimitPresent = false</c> would keep
+    /// skipping the WMI charge limit until the user rescanned.
     /// </para>
     /// </summary>
-    public const int CurrentProbeVersion = 2;
+    public const int CurrentProbeVersion = 3;
 
     /// <summary>
     /// Runs all three layers. The schema read is the only part that touches the system; the profile match and the

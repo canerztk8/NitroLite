@@ -1495,6 +1495,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         TurnOffLightingCommand = new AsyncCommand(TurnOffLightingAsync);
         ToggleLightingBlackoutCommand = new AsyncCommand(ToggleLightingBlackoutAsync);
         CopyUdevCommand = new RelayCommand(CopyUdevCommandText);
+        CopySerialNumberCommand = new RelayCommand(CopySerialNumber);
+        CopySnidCommand = new RelayCommand(CopySnid);
         GrantLinuxAccessCommand = new AsyncCommand(GrantLinuxAccessAsync);
         EnablePredatorV4Command = new AsyncCommand(EnablePredatorV4Async);
         OpenLinuwuSenseCommand = new RelayCommand(() => _urlOpener?.Invoke(LinuwuSenseUrl));
@@ -7645,6 +7647,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>False when the probe could not read the BIOS version, so the row is dropped instead of left blank.</summary>
     public bool HasDeviceBios => !string.IsNullOrWhiteSpace(DeviceBios);
 
+    public string DeviceSerialNumber =>
+#if WINDOWS
+        AcerSerialInfo.SerialNumber;
+#else
+        "";
+#endif
+
+    public bool HasDeviceSerialNumber => !string.IsNullOrWhiteSpace(DeviceSerialNumber);
+
+    public string DeviceSnid =>
+#if WINDOWS
+        _platform is { Identity.IsAcer: false } ? "" : AcerSerialInfo.Snid;
+#else
+        "";
+#endif
+
+    public bool HasDeviceSnid => !string.IsNullOrWhiteSpace(DeviceSnid);
+
     /// <summary>The raw tier the probe reported: "acer-wmi", "linuwu-sense", "both" or "none".</summary>
     public string TierText => _platform?.Tier ?? "none";
 
@@ -7899,6 +7919,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public AsyncCommand ApplyLightingCommand { get; }
     public AsyncCommand TurnOffLightingCommand { get; }
     public RelayCommand CopyUdevCommand { get; }
+    public RelayCommand CopySerialNumberCommand { get; }
+    public RelayCommand CopySnidCommand { get; }
     public AsyncCommand GrantLinuxAccessCommand { get; }
     public AsyncCommand EnablePredatorV4Command { get; }
     public RelayCommand OpenLinuwuSenseCommand { get; }
@@ -11861,6 +11883,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(UdevCommand)) return;
         ClipboardService.SetText(UdevCommand);
+        Status = Labels.Copied;
+    }
+
+    private void CopySerialNumber()
+    {
+        if (string.IsNullOrWhiteSpace(DeviceSerialNumber)) return;
+        ClipboardService.SetText(DeviceSerialNumber);
+        Status = Labels.Copied;
+    }
+
+    private void CopySnid()
+    {
+        if (string.IsNullOrWhiteSpace(DeviceSnid)) return;
+        ClipboardService.SetText(DeviceSnid);
         Status = Labels.Copied;
     }
 

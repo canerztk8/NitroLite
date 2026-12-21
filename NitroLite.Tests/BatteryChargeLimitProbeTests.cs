@@ -95,6 +95,24 @@ public class BatteryChargeLimitProbeTests
     }
 
     [Fact]
+    public void BatteryControlClassName_IsDetectedAsWmiBatteryChargeLimit()
+    {
+        var guids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["AcerGamingFunction"] = GamingFunctionGuid,
+            ["BatteryControl"] = BatteryGuid
+        };
+
+        var snapshot = CapabilityProbe.Probe(Identity(), Catalog(), Schema(guids: guids));
+
+        var battery = snapshot.Find(CapabilitySnapshot.WmiBatteryChargeLimit);
+        Assert.NotNull(battery);
+        Assert.True(battery!.IsSupported);
+        Assert.Equal("BatteryControl", battery.Detail);
+        Assert.True(snapshot.WmiBatteryChargeLimitPresent);
+    }
+
+    [Fact]
     public void NeitherInterface_ReportsUnsupported()
     {
         var snapshot = CapabilityProbe.Probe(Identity(), Catalog(), Schema());
@@ -282,8 +300,84 @@ public class BatteryChargeLimitProbeTests
             .ToList();
 
         Assert.Equal(2, fields.Count);
+        Assert.Contains("GetBatteryHealthControlStatus", fields[0]);
         Assert.Contains("GetBatteryHealthControl", fields[0]);
         Assert.Contains("SetBatteryHealthControl", fields[1]);
+    }
+
+    // ---------------------------------------------------------------- BatteryControl named-parameter protocol
+
+    [Fact]
+    public void AcerClassMetaQuery_IncludesBothAcerPrefixAndBatteryControl()
+    {
+        Assert.Contains("__CLASS LIKE 'Acer%'", AcerWmiProbe.AcerClassMetaQuery, StringComparison.Ordinal);
+        Assert.Contains("__CLASS = 'BatteryControl'", AcerWmiProbe.AcerClassMetaQuery, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BatteryHealthConstants_MatchDocumentedMofLayout()
+    {
+        Assert.Equal((byte)1, AcerWmiProtocol.BatteryHealthBatteryNo);
+        Assert.Equal((byte)1, AcerWmiProtocol.BatteryHealthFunctionHealthMode);
+        Assert.Equal(5, AcerWmiProtocol.BatteryHealthSetReservedLength);
+        Assert.Equal(2, AcerWmiProtocol.BatteryHealthGetReservedLength);
+    }
+
+    [Fact]
+    public void FormatBatteryHealthReturn_FormatsNullArraysAndScalars()
+    {
+        Assert.Equal("null", AcerWmiProtocol.FormatBatteryHealthReturn(null));
+        Assert.Equal("[]", AcerWmiProtocol.FormatBatteryHealthReturn(Array.Empty<byte>()));
+        Assert.Equal("01-00", AcerWmiProtocol.FormatBatteryHealthReturn(new byte[] { 1, 0 }));
+        Assert.Equal("42", AcerWmiProtocol.FormatBatteryHealthReturn((ushort)42));
+    }
+
+    [Fact]
+    public void EncodeBatteryHealthStatus_MapsSupportedModesAndRejectsAdaptive()
+    {
+        Assert.Equal((byte)1, AcerWmiProtocol.EncodeBatteryHealthStatus(BatteryChargeMode.Optimized80));
+        Assert.Equal((byte)0, AcerWmiProtocol.EncodeBatteryHealthStatus(BatteryChargeMode.Full));
+        Assert.Null(AcerWmiProtocol.EncodeBatteryHealthStatus(BatteryChargeMode.Adaptive));
+    }
+
+    [Fact]
+    public void IsBatteryHealthReturnOk_AcceptsZeroScalarAndZeroArraysAndRejectsErrors()
+    {
+        Assert.True(AcerWmiProtocol.IsBatteryHealthReturnOk((ushort)0));
+        Assert.True(AcerWmiProtocol.IsBatteryHealthReturnOk(0u));
+        Assert.True(AcerWmiProtocol.IsBatteryHealthReturnOk((byte)0));
+        Assert.True(AcerWmiProtocol.IsBatteryHealthReturnOk(new byte[] { 0, 0 }));
+        Assert.True(AcerWmiProtocol.IsBatteryHealthReturnOk(new byte[] { 0 }));
+
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk(null));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk(Array.Empty<byte>()));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk((ushort)1));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk(1u));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk(-1));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk(new byte[] { 1, 0 }));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk(new byte[] { 0, 1 }));
+        Assert.False(AcerWmiProtocol.IsBatteryHealthReturnOk("0"));
+    }
+
+    [Fact]
+    public void DecodeBatteryHealthControlStatus_DecodesStatusAndRejectsErrors()
+    {
+        Assert.Equal(BatteryChargeMode.Optimized80,
+            AcerWmiProtocol.DecodeBatteryHealthControlStatus(new byte[] { 0, 0 }, new byte[] { 1, 0, 0, 0, 0 }));
+        Assert.Equal(BatteryChargeMode.Full,
+            AcerWmiProtocol.DecodeBatteryHealthControlStatus(new byte[] { 0, 0 }, new byte[] { 0, 0, 0, 0, 0 }));
+        Assert.Equal(BatteryChargeMode.Optimized80,
+            AcerWmiProtocol.DecodeBatteryHealthControlStatus(0u, (byte)1));
+        Assert.Equal(BatteryChargeMode.Full,
+            AcerWmiProtocol.DecodeBatteryHealthControlStatus(0u, (byte)0));
+
+        // Non-zero return status or missing/empty status array must be reported as unreadable.
+        Assert.Null(AcerWmiProtocol.DecodeBatteryHealthControlStatus(new byte[] { 1, 0 }, new byte[] { 1, 0, 0, 0, 0 }));
+        Assert.Null(AcerWmiProtocol.DecodeBatteryHealthControlStatus(new byte[] { 0, 1 }, new byte[] { 1, 0, 0, 0, 0 }));
+        Assert.Null(AcerWmiProtocol.DecodeBatteryHealthControlStatus(1u, new byte[] { 1, 0, 0, 0, 0 }));
+        Assert.Null(AcerWmiProtocol.DecodeBatteryHealthControlStatus(new byte[] { 0, 0 }, Array.Empty<byte>()));
+        Assert.Null(AcerWmiProtocol.DecodeBatteryHealthControlStatus(new byte[] { 0, 0 }, null));
+        Assert.Null(AcerWmiProtocol.DecodeBatteryHealthControlStatus(null, new byte[] { 1, 0, 0, 0, 0 }));
     }
 
     // ---------------------------------------------------------------- the real machine

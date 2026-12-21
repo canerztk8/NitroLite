@@ -358,7 +358,7 @@
                     FontSize="11" Command="{Binding RescanCommand}" />
           </Grid>
 
-          <Grid ColumnDefinitions="120,*" RowDefinitions="Auto,Auto,Auto,Auto">
+          <Grid ColumnDefinitions="120,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
             <!-- A row whose value the probe could not read is dropped rather than drawn as a label with nothing
                  beside it, which reads as a broken page. -->
             <TextBlock Grid.Row="0" Classes="caps" Text="{Binding Labels.Model}" Margin="0,0,0,4"
@@ -376,8 +376,32 @@
             <TextBlock Grid.Row="2" Grid.Column="1" Classes="mono" Text="{Binding TierDisplay}"
                        Margin="0,0,0,4" />
 
-            <TextBlock Grid.Row="3" Classes="caps" Text="{Binding Labels.DataFolder}" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Classes="mono" Text="{Binding DataFolder}" />
+            <TextBlock Grid.Row="3" Classes="caps" Text="{Binding Labels.DataFolder}" Margin="0,0,0,4" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="mono" Text="{Binding DataFolder}" Margin="0,0,0,4" />
+
+            <TextBlock Grid.Row="4" Classes="caps" Text="{Binding Labels.SerialNumber}" VerticalAlignment="Center"
+                       Margin="0,0,0,4" IsVisible="{Binding HasDeviceSerialNumber}" />
+            <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,4"
+                        IsVisible="{Binding HasDeviceSerialNumber}">
+              <TextBlock Classes="mono" Text="{Binding DeviceSerialNumber}" VerticalAlignment="Center" />
+              <Button Padding="6,3" Command="{Binding CopySerialNumberCommand}"
+                      ToolTip.Tip="{Binding Labels.CopySerialNumber}"
+                      AutomationProperties.Name="{Binding Labels.CopySerialNumber}">
+                <TextBlock Classes="cardicon" Text="&#xE8C8;" FontSize="11" Margin="0" />
+              </Button>
+            </StackPanel>
+
+            <TextBlock Grid.Row="5" Classes="caps" Text="{Binding Labels.Snid}" VerticalAlignment="Center"
+                       IsVisible="{Binding HasDeviceSnid}" />
+            <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                        IsVisible="{Binding HasDeviceSnid}">
+              <TextBlock Classes="mono" Text="{Binding DeviceSnid}" VerticalAlignment="Center" />
+              <Button Padding="6,3" Command="{Binding CopySnidCommand}"
+                      ToolTip.Tip="{Binding Labels.CopySnid}"
+                      AutomationProperties.Name="{Binding Labels.CopySnid}">
+                <TextBlock Classes="cardicon" Text="&#xE8C8;" FontSize="11" Margin="0" />
+              </Button>
+            </StackPanel>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource CardBorderBrush}" Margin="0,10,0,4" />

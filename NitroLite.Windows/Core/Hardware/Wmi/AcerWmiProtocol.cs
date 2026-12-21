@@ -589,6 +589,114 @@ public static class AcerWmiProtocol
 
     // ---------------------------------------------------------------- battery charge limit
 
+    /// <summary>Primary battery selector for <c>BatteryControl.GetBatteryHealthControlStatus</c> / <c>SetBatteryHealthControl</c>.</summary>
+    public const byte BatteryHealthBatteryNo = 1;
+
+    /// <summary>Function mask / query bit for the 80 % health-mode charge limit on <c>BatteryControl</c>.</summary>
+    public const byte BatteryHealthFunctionHealthMode = 1;
+
+    /// <summary>Length of <c>uReservedIn</c> on <c>BatteryControl.SetBatteryHealthControl</c>.</summary>
+    public const int BatteryHealthSetReservedLength = 5;
+
+    /// <summary>Length of <c>uReserved</c> on <c>BatteryControl.GetBatteryHealthControlStatus</c>.</summary>
+    public const int BatteryHealthGetReservedLength = 2;
+
+    /// <summary>
+    /// Maps a charge mode onto the <c>uFunctionStatus</c> flag of <c>BatteryControl.SetBatteryHealthControl</c>:
+    /// <c>1</c> enables the 80 % health limit and <c>0</c> restores full charging. Returns null for modes that
+    /// <c>BatteryControl</c> cannot express (such as <see cref="BatteryChargeMode.Adaptive"/>), so the caller refuses
+    /// them rather than silently writing full charging.
+    /// </summary>
+    public static byte? EncodeBatteryHealthStatus(BatteryChargeMode mode) => mode switch
+    {
+        BatteryChargeMode.Optimized80 => 1,
+        BatteryChargeMode.Full => 0,
+        _ => null
+    };
+
+    /// <summary>
+    /// True when a <c>BatteryControl</c> <c>uReturn</c> value indicates success (zero). Accepts both the scalar
+    /// <c>uint16</c> returned by <c>SetBatteryHealthControl</c> and the two-byte <c>uint8[2]</c> array returned by
+    /// <c>GetBatteryHealthControlStatus</c>. Null, empty arrays and non-zero values are treated as failures.
+    /// </summary>
+    public static bool IsBatteryHealthReturnOk(object? uReturn)
+    {
+        if (uReturn is byte[] bytes)
+        {
+            if (bytes.Length == 0) return false;
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] != 0) return false;
+            }
+
+            return true;
+        }
+
+        return TryConvertUnsigned(uReturn, out var scalar) && scalar == 0;
+    }
+
+    /// <summary>Formats a <c>BatteryControl</c> <c>uReturn</c> value for diagnostic status messages.</summary>
+    public static string FormatBatteryHealthReturn(object? uReturn) => uReturn switch
+    {
+        null => "null",
+        byte[] bytes => bytes.Length == 0 ? "[]" : BitConverter.ToString(bytes),
+        _ => Convert.ToString(uReturn, System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"
+    };
+
+    /// <summary>
+    /// Decodes the answer of <c>BatteryControl.GetBatteryHealthControlStatus</c>. Returns null when <c>uReturn</c>
+    /// reports an error or <c>uFunctionStatus</c> is missing/empty.
+    /// </summary>
+    public static BatteryChargeMode? DecodeBatteryHealthControlStatus(object? uReturn, object? uFunctionStatus)
+    {
+        if (!IsBatteryHealthReturnOk(uReturn)) return null;
+
+        if (uFunctionStatus is byte[] statusBytes)
+        {
+            if (statusBytes.Length == 0) return null;
+            return statusBytes[0] != 0 ? BatteryChargeMode.Optimized80 : BatteryChargeMode.Full;
+        }
+
+        if (TryConvertUnsigned(uFunctionStatus, out var scalar))
+            return scalar != 0 ? BatteryChargeMode.Optimized80 : BatteryChargeMode.Full;
+
+        return null;
+    }
+
+    private static bool TryConvertUnsigned(object? raw, out ulong value)
+    {
+        switch (raw)
+        {
+            case byte b:
+                value = b;
+                return true;
+            case ushort us:
+                value = us;
+                return true;
+            case uint ui:
+                value = ui;
+                return true;
+            case ulong ul:
+                value = ul;
+                return true;
+            case sbyte sb when sb >= 0:
+                value = (ulong)sb;
+                return true;
+            case short s when s >= 0:
+                value = (ulong)s;
+                return true;
+            case int i when i >= 0:
+                value = (ulong)i;
+                return true;
+            case long l when l >= 0:
+                value = (ulong)l;
+                return true;
+            default:
+                value = 0;
+                return false;
+        }
+    }
+
     /// <summary>
     /// The four-byte buffer <c>SetBatteryHealthControl</c> takes on <c>WMID_GUID5</c>: the mode in byte 0 and three
     /// reserved bytes. This is the shape the Linux <c>acer-wmi-battery</c> driver sends and the one the firmware

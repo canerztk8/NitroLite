@@ -347,12 +347,21 @@ public static class AcerWmiProbe
     }
 
     /// <summary>
-    /// The GUID qualifier of every <c>root\WMI</c> class whose name starts with "Acer", keyed by class name.
+    /// Shared WQL query used by both the read-only schema probe and the elevated WMI executor to locate Acer classes
+    /// and <c>BatteryControl</c> (<c>WMID_GUID5</c> on newer Acer firmware).
+    /// </summary>
+    internal const string AcerClassMetaQuery =
+        "SELECT * FROM meta_class WHERE __CLASS LIKE 'Acer%' OR __CLASS = 'BatteryControl'";
+
+    /// <summary>
+    /// The GUID qualifier of every <c>root\WMI</c> class whose name starts with "Acer" plus <c>BatteryControl</c>,
+    /// keyed by class name.
     /// <para>
     /// This is how the probe answers "is the battery charge limit interface present" without hardcoding a class
     /// name: WMID_GUID5 (<c>79772EC5-04B1-4BFD-843C-61E7F77B6CC9</c>) is registered under whatever name the firmware
-    /// chose, and on an AN16-41 it is not registered at all. Enumerating only the Acer-prefixed classes keeps the
-    /// query cheap; <c>root\WMI</c> carries thousands of classes and a full walk takes seconds.
+    /// chose — <c>BatteryControl</c> on newer models, an Acer-prefixed name on older ones, and absent altogether on an
+    /// AN16-41. Narrowing the query to Acer-prefixed classes plus <c>BatteryControl</c> keeps it cheap;
+    /// <c>root\WMI</c> carries thousands of classes and a full walk takes seconds.
     /// </para>
     /// <para>Read-only, never throws. An empty result means "could not ask", not "nothing is there".</para>
     /// </summary>
@@ -365,7 +374,7 @@ public static class AcerWmiProbe
             scope.Connect();
             using var searcher = new ManagementObjectSearcher(
                 scope,
-                new ObjectQuery("SELECT * FROM meta_class WHERE __CLASS LIKE 'Acer%'"));
+                new ObjectQuery(AcerClassMetaQuery));
             using var classes = searcher.Get();
             foreach (ManagementClass cls in classes)
             {

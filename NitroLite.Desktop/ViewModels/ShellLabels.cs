@@ -71,6 +71,10 @@ public sealed class ShellLabels
     public string Device => Loc.T("Cihaz");
     public string Model => Loc.T("Model");
     public string Bios => Loc.T("BIOS");
+    public string SerialNumber => Loc.T("Seri numarası");
+    public string Snid => Loc.T("SNID");
+    public string CopySerialNumber => Loc.T("Seri numarasını kopyala");
+    public string CopySnid => Loc.T("SNID'yi kopyala");
     public string Tier => Loc.T("Katman");
     public string TierNone => Loc.T("Yok / Desteklenmiyor");
     public string TierAcerWmi => Loc.T("acer-wmi (çekirdek modülü)");
