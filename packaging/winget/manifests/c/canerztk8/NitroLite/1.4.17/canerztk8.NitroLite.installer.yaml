@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: canerztk8.NitroLite
+PackageVersion: 1.4.17
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.0.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: NitroLite\NitroLite.exe
+    PortableCommandAlias: nitrolite
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/canerztk8/NitroLite/releases/download/v1.4.17/NitroLite-v1.4.17-win-x64.zip
+    InstallerSha256: 576EF6E6ADAF900C1026A0863DA306B839352D4C7DC4EE3D2ED324C9ABA7C625
+ManifestType: installer
+ManifestVersion: 1.6.0
