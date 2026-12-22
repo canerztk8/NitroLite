@@ -792,6 +792,21 @@ public static class AcerWmiProtocol
         return (brightness, enabled);
     }
 
+    /// <summary>
+    /// The state in a reply of the dedicated timeout switch (hotkey 0x84): the low 32 bits are exactly
+    /// <c>0x80000</c>, byte 4 is the brightness (0..100), byte 5 is 0 or 30 seconds and bytes 6-7 are zero.
+    /// Anything else is null, so that nothing is ever written to 0x84 on the strength of a reply this build
+    /// does not fully understand.
+    /// </summary>
+    public static (int BrightnessPercent, bool Enabled)? DecodeDedicatedBacklightTimeout(ulong answer)
+    {
+        if ((answer & 0xFFFFFFFF) != ApgeBacklightFlag || (answer >> 48) != 0) return null;
+        var brightness = (int)((answer >> 32) & 0xFF);
+        var seconds = (int)((answer >> 40) & 0xFF);
+        if (brightness > 100 || (seconds != 0 && seconds != BacklightTimeoutSeconds)) return null;
+        return (brightness, seconds == BacklightTimeoutSeconds);
+    }
+
     // ---------------------------------------------------------------- gaming profile
 
     /// <summary>

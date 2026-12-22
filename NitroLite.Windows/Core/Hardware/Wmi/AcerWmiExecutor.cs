@@ -837,8 +837,8 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// </remarks>
     internal static TimeoutReading? ReadTimeout(Func<ulong, ulong?> get, List<string>? answers)
     {
-        // Linuwu-Sense uses hotkey 0x84 for the dedicated timeout switch. Only its two
-        // documented replies identify that interface. Other boards use selector 0.
+        // Linuwu-Sense uses hotkey 0x84 for the dedicated timeout switch. Only a reply in that
+        // switch's exact layout identifies the interface. Other boards use selector 0.
         var dedicated = AcerWmiProtocol.EncodeBacklightTimeoutGet(0x84);
         ulong? raw;
         string dedicatedAnswer;
@@ -857,8 +857,8 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             raw = null;
             dedicatedAnswer = $"GetFunction(0x{dedicated:X}) threw {Describe(ex)}";
         }
-        if (raw is 0x80000UL or 0x1E0000080000UL)
-            return new TimeoutReading(0x84, 0, raw == 0x1E0000080000UL, raw.Value);
+        if (raw is ulong reply && AcerWmiProtocol.DecodeDedicatedBacklightTimeout(reply) is { } own)
+            return new TimeoutReading(0x84, own.BrightnessPercent, own.Enabled, reply);
         answers?.Add(dedicatedAnswer);
 
         var combined = AcerWmiProtocol.EncodeBacklightTimeoutGet(0);
@@ -915,7 +915,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
     /// <summary>
     /// Writes the 30-second keyboard backlight timeout. The brightness the firmware stores alongside it is read
-    /// first on the combined selector. An unreadable setting cannot be safely updated.
+    /// first, on the selector that will be written, and sent back. An unreadable setting cannot be safely updated.
     /// </summary>
     public WmiOperationResult SetBacklightTimeout(bool enabled)
     {
