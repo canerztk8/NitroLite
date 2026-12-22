@@ -196,6 +196,22 @@ public static class HidLightingDevices
         }
     }
 
+    /// <summary>
+    /// <see cref="ResetCache"/> for a caller on the window's thread, which must not wait for a search that is stuck on a
+    /// slow device: when one is running, the reset follows on the pool as soon as that search is over.
+    /// </summary>
+    internal static void ResetCacheWithoutWaiting()
+    {
+        if (!Monitor.TryEnter(Gate))
+        {
+            _ = Task.Run(ResetCache);
+            return;
+        }
+
+        try { ResetCache(); }
+        finally { Monitor.Exit(Gate); }
+    }
+
     /// <summary>Forgets the probe. Called by a rescan and by tests that need a fresh walk.</summary>
     public static void ResetCache()
     {

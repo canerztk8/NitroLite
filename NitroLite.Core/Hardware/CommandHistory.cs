@@ -79,7 +79,7 @@ public sealed class CommandHistory
         bool failed;
         try
         {
-            var result = await action().ConfigureAwait(false);
+            var result = await OffTheWindowAsync(action, write).ConfigureAwait(false);
             failed = result is null || (result is false && (write || name == "EnsureConnectedAsync"));
             outcome = result switch
             {
@@ -99,6 +99,41 @@ public sealed class CommandHistory
         {
             Complete(entry, start, field, write, $"exception 0x{ex.HResult:X8}", true, false);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Where commands given by the window start: on the pool, one at a time, in the order they were given. Reads and
+    /// writes have a queue each, so a sensor that hangs does not hold back the mode the user just picked.
+    /// </summary>
+    private readonly TaskScheduler _windowReads = new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler;
+    private readonly TaskScheduler _windowWrites = new ConcurrentExclusiveSchedulerPair().ExclusiveScheduler;
+
+    /// <summary>
+    /// Runs <paramref name="action"/>, away from the caller's thread when that thread is the window's.
+    /// </summary>
+    /// <remarks>
+    /// An async method runs on its caller's thread until its first real wait, and a backend does real work there: it
+    /// waits for the capability probe, opens HID devices and sends feature reports. When one of those was slow to
+    /// answer, the window stopped drawing with it. Any other caller (the fan loop, the crash hand-back, a one-shot
+    /// command) runs the action where it is, so nothing the window queued can hold it up.
+    /// </remarks>
+    private Task<T> OffTheWindowAsync<T>(Func<Task<T>> action, bool write) =>
+        WindowThread.IsCurrent
+            ? Task.Factory.StartNew(action, CancellationToken.None,
+                TaskCreationOptions.DenyChildAttach | TaskCreationOptions.HideScheduler,
+                write ? _windowWrites : _windowReads).Unwrap()
+            : action();
+
+    /// <summary>The commands that have not finished yet, oldest first, with how long they have been running.</summary>
+    public string DescribePending()
+    {
+        lock (_gate)
+        {
+            var pending = _writes.Concat(_reads).Where(e => e.Outcome == "pending").OrderBy(e => e.Id)
+                .Select(e => FormattableString.Invariant($"{e.Name} {(DateTime.UtcNow - e.Started).TotalSeconds:F0} s"))
+                .ToList();
+            return pending.Count == 0 ? "none" : string.Join(", ", pending);
         }
     }
 

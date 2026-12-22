@@ -2469,12 +2469,60 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>True when the operating system answered at least one of the rows the Acer backend cannot.</summary>
     public bool MonitorAvailable => _monitor?.IsAvailable == true;
 
+    private MonitorInfo? _monitorInfo;
+    private bool _monitorInfoLoading;
+
+    /// <summary>
+    /// The hardware names read so far, null until then. The first question starts the read on the pool: the page's
+    /// bindings ask on the UI thread, and three WMI queries behind a slow WMI service would freeze the window.
+    /// </summary>
+    private MonitorInfo? KnownMonitorInfo
+    {
+        get
+        {
+            if (_monitorInfo == null) _ = LoadMonitorInfoAsync();
+            return _monitorInfo;
+        }
+    }
+
+    private async Task LoadMonitorInfoAsync()
+    {
+        if (_monitorInfoLoading || _disposed || _monitor is not { } monitor) return;
+
+        _monitorInfoLoading = true;
+        try
+        {
+            var info = await Task.Run(() => monitor.Info).ConfigureAwait(true);
+            if (!_disposed) SetMonitorInfo(info);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Hardware information could not be read", ex.Message);
+        }
+        finally
+        {
+            _monitorInfoLoading = false;
+        }
+    }
+
+    private void SetMonitorInfo(MonitorInfo info)
+    {
+        if (ReferenceEquals(_monitorInfo, info)) return;
+
+        _monitorInfo = info;
+        Raise(nameof(CpuNameText));
+        Raise(nameof(CpuCoreCountText));
+        Raise(nameof(GpuNameText));
+        Raise(nameof(MemoryInfoText));
+        Raise(nameof(HasMemoryInfo));
+    }
+
     /// <summary>The processor's marketing name, or the page's own label when nothing could read it.</summary>
     public string CpuNameText
     {
         get
         {
-            var name = _monitor?.Info.CpuName ?? "";
+            var name = KnownMonitorInfo?.CpuName ?? "";
             return name.Length > 0 ? name : Labels.Cpu;
         }
     }
@@ -2484,7 +2532,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         get
         {
-            var info = _monitor?.Info;
+            var info = KnownMonitorInfo;
             if (info == null) return "";
             var text = info.FormatCoreText(CpuCores);
             return text.Length > 0 ? $" ({text})" : "";
@@ -2496,13 +2544,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         get
         {
-            var name = _monitor?.Info.GpuName ?? "";
+            var name = KnownMonitorInfo?.GpuName ?? "";
             return name.Length > 0 ? name : Labels.Gpu;
         }
     }
 
     /// <summary>"DDR5 5600 MT/s · 2 modül · 32 GB", or empty when the platform did not say.</summary>
-    public string MemoryInfoText => _monitor?.Info.MemoryText ?? "";
+    public string MemoryInfoText => KnownMonitorInfo?.MemoryText ?? "";
 
     public bool HasMemoryInfo => MemoryInfoText.Length > 0;
 
@@ -8394,13 +8442,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (_monitor != null)
             {
                 var firmware = data;
-                data = await Task.Run(() =>
+                (data, var info) = await Task.Run(() =>
                 {
-                    if (firmware == null) return _monitor.CreateFallback();
+                    if (firmware == null) return (_monitor.CreateFallback(), _monitor.Info);
                     _monitor.Enrich(firmware);
-                    return firmware;
+                    return (firmware, _monitor.Info);
                 }).ConfigureAwait(true);
                 if (_disposed) return;
+                SetMonitorInfo(info);
             }
             if (data == null)
             {
@@ -8455,7 +8504,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // CurvePreview is raised by the temperature setters, which are the only thing it depends on. Raising it
             // again here would format the same sentence a second time on every tick for no visible change.
 
-            CpuCores = data.CpuCores > 0 ? data.CpuCores : _monitor?.Info.CpuThreads ?? 0;
+            CpuCores = data.CpuCores > 0 ? data.CpuCores : _monitorInfo?.CpuThreads ?? 0;
             CpuUsage = data.CpuUsage;
             CpuPowerWatts = data.CpuPowerWatts;
             CpuFrequencyMhz = data.CpuFrequencyMHz;
@@ -11680,7 +11729,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // gate (school mode, lighting, the game-session recovery, start-up) finish on that thread: their release
             // cannot come while the process is ending. Those paths are the last chance to hand the fans back, so the
             // Auto goes out without the gate. A holder still waiting for the UI thread cannot write after it, and a
-            // backend call it already started is ordered by the backend's own write gate.
+            // backend call it already started is ordered by the backend's own write gate. What can still land
+            // after this Auto is a fan click waiting for the gate, or one queued behind a write stuck in the driver.
             if (!gated)
                 AppLog.Warn("The write gate is held while NitroLite is ending", "handing the fans back to automatic anyway");
 
@@ -11899,9 +11949,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The crash and session-end paths block the UI thread while they hand the fans back, and the hand-back waits on
     /// this gate with a one-second bound (<see cref="FanHandbackGateTimeout"/>). A holder that resumed on the UI thread
     /// to release the gate could not, the wait ran out, and the fans stayed at a fixed speed. So the gate is waited for
-    /// without the caller's context, and the write is started with no synchronization context: its synchronous part
-    /// still runs right here, in click order (a free gate and a quick backend finish before this returns, as before),
-    /// but every await inside the caller's lambda continues on the pool, and the gate is released there. The lambdas
+    /// without the caller's context, and the write is started with no synchronization context: the lambda's own
+    /// synchronous part still runs right here, in click order, and the backend moves its part off the window's thread
+    /// (<see cref="NitroLite.Core.Hardware.CommandHistory"/>). Every await inside the caller's lambda continues on the pool, and the gate is released there. The lambdas
     /// passed in therefore must not touch an observable property after their first await: they read state and talk
     /// to the backend.
     /// </remarks>

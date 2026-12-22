@@ -8,6 +8,17 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [Unreleased]
+
+### Fixed
+
+- **The window no longer freezes while a slow driver, WMI service or keyboard controller is answering.** Hardware commands
+  started on the window's own thread, so a slow answer stopped the window from drawing; the next click then turned it white
+  and Windows offered to close it. They now start in the background, in the same order. The hardware names on the
+  Monitoring page and the automatic rescan after start-up no longer make the window wait either.
+- When the window does stop answering for several seconds, the log now says so while it is happening and names the hardware
+  commands that had not finished.
+
 ## [1.4.18] - 2026-12-22
 
 ### Fixed

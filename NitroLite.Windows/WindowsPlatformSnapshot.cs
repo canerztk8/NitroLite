@@ -200,7 +200,7 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
         // A rescan is the user saying "try again", and the lighting transports are part of that: the HID probe runs
         // again and the remembered WMI-or-HID choice is dropped, so a keyboard that came back after a driver
         // reinstall is found again.
-        HidLightingDevices.ResetCache();
+        HidLightingDevices.ResetCacheWithoutWaiting();
         KeyboardLightingRuntime.Router.Reset();
 
         // The capability caches go last, and the probe that follows reads the machine instead of the cache.
