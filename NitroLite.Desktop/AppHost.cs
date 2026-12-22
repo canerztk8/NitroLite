@@ -222,6 +222,9 @@ public sealed class AppHost : IDisposable
 
     public MainViewModel ViewModel { get; }
 
+    /// <summary>The hardware commands that have not finished, for the log line about a window that stopped answering.</summary>
+    internal string PendingHardwareCommands => (_hardware as IHardwareHistory)?.History.DescribePending() ?? "unknown";
+
 #if !WINDOWS
     /// <summary>The Linux controller whose late capability changes the window follows; null elsewhere.</summary>
     private LinuxSysfsHardwareController? _linuxController;

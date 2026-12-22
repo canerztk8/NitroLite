@@ -20,6 +20,7 @@ public partial class App : Application, IDisposable
     private NitroKeyActivationGate? _nitroGate;
     private INitroSenseWatcher? _nitroSense;
     private AppLifecycle? _lifecycle;
+    private UiStallWatch? _stallWatch;
 
     /// <summary>
     /// The single-instance guard the entry point acquired. Held here so a second launch can be turned into "show the
@@ -63,6 +64,9 @@ public partial class App : Application, IDisposable
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // From here on a hardware command given on this thread starts in the background (CommandHistory).
+            WindowThread.IsCurrent = true;
+
             // The composition root runs before the window exists, so a machine with no Acer support still opens a
             // window that explains why instead of failing to start. The dialog service takes the window as a delegate
             // because the window does not exist yet.
@@ -139,6 +143,10 @@ public partial class App : Application, IDisposable
             SubscribeToResume();
 
             _window = new MainWindow { DataContext = _host.ViewModel };
+
+            var host = _host;
+            _stallWatch = new UiStallWatch(action => Dispatcher.UIThread.Post(action), () => host.PendingHardwareCommands);
+            _stallWatch.Start();
 
             // "Start in the tray" is a stored preference, and the sign-in entry carries --minimized while it is on.
             // Either one means the window must not appear: a launch at sign-in that opened a window is the opposite
@@ -455,6 +463,9 @@ public partial class App : Application, IDisposable
         // after the host was disposed would write to a disposed gate.
         _lifecycle?.Dispose();
         _lifecycle = null;
+
+        _stallWatch?.Dispose();
+        _stallWatch = null;
 
         // A process-wide static event, so it pins this App for the life of the process unless it is removed. Left
         // armed after the host is gone, it would also swallow a UI exception raised during shutdown and count it
