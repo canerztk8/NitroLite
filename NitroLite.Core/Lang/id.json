@@ -547,7 +547,7 @@
   "Pilde": "Pakai baterai",
   "Pilde otomatik 60 Hz'e düşür": "Turunkan ke 60 Hz saat memakai baterai",
   "Pilde · adaptör takılınca bu renk": "Baterai · warna ini muncul saat adaptor terpasang",
-  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "Di adaptor · batas pengisian %{0} · keyboard berwarna ini",
+  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "Di adaptor · batas pengisian {0}% · keyboard berwarna ini",
   "PowerShell işlemi başlatılamadı.": "Proses PowerShell tidak dapat dimulai.",
   "PowerShell işlemi {0} saniye içinde tamamlanamadı ve arka planda devam ediyor. Süreç sonlanana kadar yeni işlem başlatılamaz.": "Proses PowerShell tidak selesai dalam {0} detik dan berlanjut di latar belakang. Tidak ada operasi baru yang dapat dimulai sampai proses itu berakhir.",
   "PowerShell işlemi {0} çıkış koduyla bitti.": "Proses PowerShell keluar dengan kode {0}.",

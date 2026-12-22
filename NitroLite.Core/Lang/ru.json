@@ -547,7 +547,7 @@
   "Pilde": "От батареи",
   "Pilde otomatik 60 Hz'e düşür": "Снижать до 60 Гц при работе от батареи",
   "Pilde · adaptör takılınca bu renk": "От батареи · этот цвет появится с адаптером",
-  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "На адаптере · лимит заряда %{0} % · клавиатура этого цвета",
+  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "На адаптере · лимит заряда {0} % · клавиатура этого цвета",
   "PowerShell işlemi başlatılamadı.": "Не удалось запустить процесс PowerShell.",
   "PowerShell işlemi {0} saniye içinde tamamlanamadı ve arka planda devam ediyor. Süreç sonlanana kadar yeni işlem başlatılamaz.": "Процесс PowerShell не завершился за {0} секунд и продолжается в фоне. Пока он не завершится, новую операцию запустить нельзя.",
   "PowerShell işlemi {0} çıkış koduyla bitti.": "Процесс PowerShell завершился с кодом {0}.",

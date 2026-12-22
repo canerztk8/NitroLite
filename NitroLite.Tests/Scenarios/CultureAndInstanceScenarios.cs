@@ -85,7 +85,7 @@ public class CultureAndInstanceScenarios
     [Fact]
     public void AnUnknownOrRegionalCode_FallsBackToEnglish()
     {
-        // "tr-TR" is not one of the nine codes the catalogue carries. Falling back to English is the documented
+        // "tr-TR" is not one of the ten codes the catalogue carries. Falling back to English is the documented
         // behaviour; silently picking Turkish because the prefix matches would surprise a user who typed it.
         string previous = Loc.Language;
         try
@@ -109,7 +109,8 @@ public class CultureAndInstanceScenarios
     [InlineData("tr-TR", "tr")]
     [InlineData("de-DE", "de")]
     [InlineData("ru-RU", "ru")]
-    [InlineData("pt-BR", "pt")]
+    [InlineData("pt-BR", "pt-BR")]
+    [InlineData("pt-PT", "pt-PT")]
     [InlineData("hi-IN", "hi")]
     [InlineData("id-ID", "id")]
     [InlineData("es-ES", "es")]
@@ -117,7 +118,7 @@ public class CultureAndInstanceScenarios
     [InlineData("ja-JP", "en")]
     public void SystemLanguageDetection_MapsWindowsToTheCatalogue(string windows, string expected)
     {
-        // A fresh install follows the Windows display language. Anything outside the nine falls back to English
+        // A fresh install follows the Windows display language. Anything outside the ten falls back to English
         // rather than to Turkish, which is the source language but not a sensible default for a stranger.
         Assert.Equal(expected, Loc.DetectSystemLanguage(CultureInfo.GetCultureInfo(windows)));
     }

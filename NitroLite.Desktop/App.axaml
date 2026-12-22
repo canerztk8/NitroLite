@@ -21,7 +21,7 @@
       The UI typeface. The settings page swaps this key through DesktopThemeManager.ApplyFont, and the Window style
       below reads it with DynamicResource, so a font change repaints every text in the tree without a restart. The
       value here is the default face; the tail of the list is script coverage, not a style choice — the app ships in
-      nine languages, and Hindi needs a Devanagari face and Chinese a CJK one.
+      ten languages, and Hindi needs a Devanagari face and Chinese a CJK one.
 
       The first entry is not a name but an avares URI: Quicksand travels inside the assembly, so it is resolved from
       the folder it was compiled into rather than from the machine's font directory. That is what makes the window

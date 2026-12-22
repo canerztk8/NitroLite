@@ -1011,7 +1011,7 @@ public class DataIntegrityCliTests
     public void TheRefusalAndTheUnsavedSettingsNotice_AreTranslatedInEveryLanguage()
     {
         const string unsaved = "Ayarlar kaydedilemedi: {0}";
-        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt", "ru", "zh" })
+        foreach (var code in new[] { "en", "de", "es", "hi", "id", "pt-BR", "pt-PT", "ru", "zh" })
         {
             var catalogue = Loc.LoadCatalog(code);
             Assert.True(catalogue.ContainsKey(CliTaskRunner.RefusedWhileRunningSource), code + " lacks the refusal");

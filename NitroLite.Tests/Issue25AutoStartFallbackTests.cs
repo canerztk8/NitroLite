@@ -447,7 +447,7 @@ public class Issue25AutoStartFallbackTests
 
         string langDir = Path.Combine(RepoRoot(), "NitroLite.Core", "Lang");
         var files = Directory.GetFiles(langDir, "*.json");
-        Assert.Equal(8, files.Length);
+        Assert.Equal(9, files.Length);
 
         foreach (var file in files)
         {

@@ -16,7 +16,7 @@ NitroLite.Core/                     net10.0 — no Windows-only assembly, no UI 
 │   ├── LightingConfig.cs           # Zone colours, effect, brightness, speed
 │   ├── OpenRgb/                    # OpenRGB SDK client: detects a server on 127.0.0.1:6742
 │   └── Wmi/                        # AcerSensorIds, SensorDiscovery, ReadBackPolicy
-├── Lang/                           # de, en, es, hi, id, pt, ru (Turkish is the source text)
+├── Lang/                           # de, en, es, hi, id, pt-BR, pt-PT, ru, zh (Turkish is the source text)
 ├── Loc.cs                          # gettext-style catalogues and the {loc:T} markup extension
 ├── ThemeCatalog.cs                 # Which palettes exist and which of them are dark
 ├── UiFontCatalog.cs                # The interface's own font stack

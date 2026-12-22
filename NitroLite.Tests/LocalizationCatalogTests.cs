@@ -6,14 +6,14 @@ using Xunit;
 namespace NitroLite.Tests;
 
 /// <summary>
-/// Keeps the nine languages honest. English is the reference: every other language must carry every English
+/// Keeps the ten languages honest. English is the reference: every other language must carry every English
 /// key, with the same placeholders, and no empty value. A gap here would show up as a half-translated window.
 /// </summary>
 public class LocalizationCatalogTests
 {
     private static readonly Regex Placeholder = new(@"\{(\d+)(?:,(-?\d+))?(?::([^}]*))?\}", RegexOptions.Compiled);
 
-    private static readonly string[] TranslatedLanguages = { "de", "es", "ru", "pt", "hi", "id", "zh" };
+    private static readonly string[] TranslatedLanguages = { "de", "es", "ru", "pt-BR", "pt-PT", "hi", "id", "zh" };
 
     private static IReadOnlyDictionary<string, string> English => Loc.LoadCatalog("en");
 
@@ -31,7 +31,7 @@ public class LocalizationCatalogTests
     [Fact]
     public void EverySupportedLanguageIsListedOnce()
     {
-        Assert.Equal(9, Loc.Languages.Count);
+        Assert.Equal(10, Loc.Languages.Count);
         Assert.Equal(Loc.Languages.Count, Loc.Languages.Select(l => l.Code).Distinct().Count());
         Assert.Contains(Loc.Languages, l => l.Code == Loc.SourceLanguage);
         Assert.Contains(Loc.Languages, l => l.Code == Loc.DefaultLanguage);
@@ -47,7 +47,8 @@ public class LocalizationCatalogTests
     [InlineData("de")]
     [InlineData("es")]
     [InlineData("ru")]
-    [InlineData("pt")]
+    [InlineData("pt-BR")]
+    [InlineData("pt-PT")]
     [InlineData("hi")]
     [InlineData("id")]
     [InlineData("zh")]
@@ -69,7 +70,8 @@ public class LocalizationCatalogTests
     [InlineData("de")]
     [InlineData("es")]
     [InlineData("ru")]
-    [InlineData("pt")]
+    [InlineData("pt-BR")]
+    [InlineData("pt-PT")]
     [InlineData("hi")]
     [InlineData("id")]
     [InlineData("zh")]
@@ -84,7 +86,8 @@ public class LocalizationCatalogTests
     [InlineData("de")]
     [InlineData("es")]
     [InlineData("ru")]
-    [InlineData("pt")]
+    [InlineData("pt-BR")]
+    [InlineData("pt-PT")]
     [InlineData("hi")]
     [InlineData("id")]
     [InlineData("zh")]
@@ -274,7 +277,12 @@ public class LocalizationCatalogTests
     [InlineData("de-DE", "de")]
     [InlineData("es-ES", "es")]
     [InlineData("ru-RU", "ru")]
-    [InlineData("pt-BR", "pt")]
+    // Portuguese has two catalogues: Brazil reads its own, and every other region follows the European one.
+    [InlineData("pt-BR", "pt-BR")]
+    [InlineData("pt", "pt-BR")]
+    [InlineData("pt-PT", "pt-PT")]
+    [InlineData("pt-AO", "pt-PT")]
+    [InlineData("pt-MZ", "pt-PT")]
     [InlineData("hi-IN", "hi")]
     [InlineData("id-ID", "id")]
     // The match is on the two-letter code: every Chinese display language starts in the Simplified Chinese catalogue.
@@ -302,6 +310,8 @@ public class LocalizationCatalogTests
     [InlineData("de", true, "en-US", "de")]
     [InlineData("EN", true, "tr-TR", "en")]
     [InlineData("hi", false, "de-DE", "hi")]
+    [InlineData("pt-BR", false, "pt-PT", "pt-BR")]
+    [InlineData("pt-pt", false, "pt-BR", "pt-PT")]
     public void ResolveStartupLanguage_KeepsAStoredChoice(
         string stored, bool freshInstall, string windowsCulture, string expected)
     {
@@ -326,6 +336,58 @@ public class LocalizationCatalogTests
         // A settings file written before v1.2 has no language field, and its user has been reading Turkish. The
         // Windows display language must not override that.
         Assert.Equal("tr", Loc.ResolveStartupLanguage(stored, freshInstall: false, new CultureInfo("en-US")));
+    }
+
+    [Theory]
+    [InlineData("pt", "pt-BR", "pt-BR")]
+    [InlineData("pt", "pt-PT", "pt-PT")]
+    [InlineData("PT", "pt-AO", "pt-PT")]
+    [InlineData("pt", "en-US", "pt-BR")]
+    public void ResolveStartupLanguage_AStoredPtBecomesTheVariantWindowsUses(
+        string stored, string windowsCulture, string expected)
+    {
+        // "pt" was the only Portuguese before the split. It is no longer a supported code, and an unsupported code in
+        // an existing file means Turkish, so every Portuguese user would have changed language on the update.
+        Assert.Equal(expected, Loc.ResolveStartupLanguage(stored, freshInstall: false, new CultureInfo(windowsCulture)));
+    }
+
+    [Theory]
+    [InlineData("pt", "pt-BR", "pt-BR")]
+    [InlineData("PT", "pt-PT", "pt-PT")]
+    [InlineData("pt", "en-US", "pt-BR")]
+    [InlineData("xx", "pt-BR", "tr")]
+    public void AStoredPt_SurvivesTheSettingsCleanUpThatRunsBeforeTheStartupLanguageIsResolved(
+        string stored, string windowsCulture, string expected)
+    {
+        // Normalize drops unsupported codes while the file is loaded or a backup restored. Dropping "pt" there would
+        // leave nothing for ResolveStartupLanguage to map, and the app would open in Turkish.
+        var settings = new AppSettings { Language = stored };
+        settings.Normalize();
+
+        Assert.Equal(expected,
+            Loc.ResolveStartupLanguage(settings.Language, freshInstall: false, new CultureInfo(windowsCulture)));
+    }
+
+    [Fact]
+    public void NoTranslationKeepsTheTurkishPercentOrder()
+    {
+        // Turkish writes "%80"; every translated language puts the sign after the number.
+        foreach (var language in Loc.Languages.Where(l => l.Code != Loc.SourceLanguage))
+        {
+            Assert.DoesNotContain(Loc.LoadCatalog(language.Code).Values, v => Regex.IsMatch(v, @"%[\{\d]"));
+        }
+    }
+
+    [Fact]
+    public void TheTwoPortugueseCataloguesKeepTheirOwnVocabulary()
+    {
+        // The single catalogue mixed both variants in one window. These words exist in only one of them, so finding
+        // one in the other file means a row was added to both without being translated twice.
+        var brazilianOnly = new Regex(@"\b(arquivos?|tela|usuário|aplicativos?|salvar|compartilhar)\b", RegexOptions.IgnoreCase);
+        var europeanOnly = new Regex(@"\b(ficheiros?|ecrã|utilizador|guardar|partilhar|registo)\b", RegexOptions.IgnoreCase);
+
+        Assert.DoesNotContain(Loc.LoadCatalog("pt-PT").Values, v => brazilianOnly.IsMatch(v));
+        Assert.DoesNotContain(Loc.LoadCatalog("pt-BR").Values, v => europeanOnly.IsMatch(v));
     }
 
     [Fact]
@@ -378,7 +440,8 @@ public class LocalizationCatalogTests
     [InlineData("de")]
     [InlineData("es")]
     [InlineData("ru")]
-    [InlineData("pt")]
+    [InlineData("pt-BR")]
+    [InlineData("pt-PT")]
     [InlineData("hi")]
     [InlineData("id")]
     [InlineData("zh")]
@@ -412,7 +475,7 @@ public class LocalizationCatalogTests
     {
         // The key used to stop at "{0}" with no closing parenthesis, so the call site's "...{0})." never matched it.
         const string truncated = "Care Center ayarı doğrulanamadı (okunan: {0}";
-        foreach (var code in new[] { "en", "de", "es", "ru", "pt", "hi", "id", "zh" })
+        foreach (var code in new[] { "en", "de", "es", "ru", "pt-BR", "pt-PT", "hi", "id", "zh" })
         {
             Assert.False(Loc.LoadCatalog(code).ContainsKey(truncated), $"{code} still carries the truncated key");
         }

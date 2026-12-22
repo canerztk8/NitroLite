@@ -3,7 +3,7 @@ namespace NitroLite.Core;
 /// <summary>One selectable UI typeface.</summary>
 /// <remarks>
 /// <see cref="Stack"/> is a comma-separated family list, not a single name, and the tail of every stack is script
-/// coverage rather than a style choice: NitroLite ships in nine languages, and Hindi needs a Devanagari face, Chinese
+/// coverage rather than a style choice: NitroLite ships in ten languages, and Hindi needs a Devanagari face, Chinese
 /// a CJK face and Russian Cyrillic. A stack that named only the Latin face would leave a Hindi or Chinese reader with
 /// empty boxes, so each one ends in the script fallbacks and a generic family.
 /// </remarks>

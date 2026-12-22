@@ -30,6 +30,12 @@ public static class Loc
     public const string SourceLanguage = "tr";
     public const string DefaultLanguage = "en";
 
+    /// <summary>
+    /// The code Portuguese had while one catalogue served both variants. It is no longer a language of its own, but
+    /// settings files and backups still carry it; see <see cref="ResolveStartupLanguage"/>.
+    /// </summary>
+    private const string UnsplitPortuguese = "pt";
+
     public static readonly IReadOnlyList<LocLanguage> Languages = new[]
     {
         new LocLanguage("en", "English", "en-US"),
@@ -37,7 +43,8 @@ public static class Loc
         new LocLanguage("de", "Deutsch", "de-DE"),
         new LocLanguage("es", "Español", "es-ES"),
         new LocLanguage("ru", "Русский", "ru-RU"),
-        new LocLanguage("pt", "Português", "pt-BR"),
+        new LocLanguage("pt-BR", "Português (Brasil)", "pt-BR"),
+        new LocLanguage("pt-PT", "Português (Portugal)", "pt-PT"),
         new LocLanguage("hi", "हिन्दी", "hi-IN"),
         new LocLanguage("id", "Bahasa Indonesia", "id-ID"),
         new LocLanguage("zh", "简体中文", "zh-CN")
@@ -58,14 +65,34 @@ public static class Loc
         !string.IsNullOrWhiteSpace(code) && Languages.Any(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
+    /// True for a stored code <see cref="ResolveStartupLanguage"/> can turn into a language: a supported one, or the
+    /// "pt" from before the split. Settings clean-up has to keep both.
+    /// </summary>
+    public static bool IsResolvableStoredCode(string? code) =>
+        IsSupported(code) || string.Equals(code, UnsplitPortuguese, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The supported language matching the Windows display language, or English. The match is on the two-letter
     /// code, so every Chinese display language (zh-CN, zh-TW, zh-HK) starts in the Simplified Chinese catalogue.
+    /// Portuguese is the exception: it has two catalogues, and the region decides between them.
     /// </summary>
     public static string DetectSystemLanguage(CultureInfo? uiCulture = null)
     {
-        var two = (uiCulture ?? CultureInfo.CurrentUICulture).TwoLetterISOLanguageName;
+        var culture = uiCulture ?? CultureInfo.CurrentUICulture;
+        var two = culture.TwoLetterISOLanguageName;
+        if (two.Equals(UnsplitPortuguese, StringComparison.OrdinalIgnoreCase)) return PortugueseVariant(culture);
         return IsSupported(two) ? two.ToLowerInvariant() : DefaultLanguage;
     }
+
+    /// <summary>
+    /// The Portuguese catalogue for a display language. Portugal, Angola, Mozambique and the other pt-* regions write
+    /// European Portuguese, so they share pt-PT; Brazil, and anything that names no Portuguese region, reads pt-BR.
+    /// </summary>
+    private static string PortugueseVariant(CultureInfo culture) =>
+        culture.Name.StartsWith("pt-", StringComparison.OrdinalIgnoreCase)
+        && !culture.Name.Equals("pt-BR", StringComparison.OrdinalIgnoreCase)
+            ? "pt-PT"
+            : "pt-BR";
 
     /// <summary>
     /// The language to start in. A stored choice wins. A settings file written before v1.2 has no language field and
@@ -75,10 +102,17 @@ public static class Loc
     /// (both have no language), and the second case must stay Turkish. Without the write, an English install would
     /// switch to Turkish on its second run.
     /// </para>
+    /// <para>
+    /// A stored "pt" predates the split into pt-BR and pt-PT. It says Portuguese but not which one, so the Windows
+    /// display language settles it; left unhandled it would count as no choice at all and open in Turkish.
+    /// </para>
     /// </summary>
     public static string ResolveStartupLanguage(string? stored, bool freshInstall, CultureInfo? uiCulture = null)
     {
-        if (IsSupported(stored)) return stored!.ToLowerInvariant();
+        var known = Languages.FirstOrDefault(l => l.Code.Equals(stored, StringComparison.OrdinalIgnoreCase));
+        if (known != null) return known.Code;
+        if (string.Equals(stored, UnsplitPortuguese, StringComparison.OrdinalIgnoreCase))
+            return PortugueseVariant(uiCulture ?? CultureInfo.CurrentUICulture);
         return freshInstall ? DetectSystemLanguage(uiCulture) : SourceLanguage;
     }
 

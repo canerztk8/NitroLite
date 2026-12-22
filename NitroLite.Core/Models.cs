@@ -904,7 +904,7 @@ public class AppSettings
         FanCurveHysteresisC = Math.Clamp(FanCurveHysteresisC, 0, 15);
         FanCurveMinDwellSeconds = Math.Clamp(FanCurveMinDwellSeconds, 0, 120);
 
-        if (Language != null && !Loc.IsSupported(Language)) Language = null;
+        if (Language != null && !Loc.IsResolvableStoredCode(Language)) Language = null;
 
         // A face this build no longer ships would leave the window asking for a font that is not there. Null is the
         // default, so the unknown id is dropped rather than kept and resolved on every launch.

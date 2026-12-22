@@ -1,11 +1,13 @@
 # Languages, themes and typefaces
 
-**Nine languages.** English, Türkçe, Deutsch, Español, Русский, Português, हिन्दी, Bahasa Indonesia and 简体中文. Pick one
+**Ten languages.** English, Türkçe, Deutsch, Español, Русский, Português (Brasil), Português (Portugal), हिन्दी, Bahasa Indonesia and 简体中文. Pick one
 in **Settings → Language**; NitroLite restarts itself in about a second to apply it. On first launch it follows the
-Windows display language when it is one of the nine, and falls back to English otherwise. Numbers, percentages and
+Windows display language when it is one of the ten, and falls back to English otherwise. Numbers, percentages and
 dates follow the chosen language; technical terms (Boost, OSD, MUX) stay untranslated, and so do Turbo and Eco in
 every language but Chinese, which names those modes 极速 and 节能. The Chinese catalogue
-is Simplified only: a Windows display language set to Traditional Chinese (zh-TW or zh-HK) also opens in it.
+is Simplified only: a Windows display language set to Traditional Chinese (zh-TW or zh-HK) also opens in it. Portuguese comes in two
+variants: Windows in Portuguese (Brazil) opens the Brazilian one, and every other Portuguese display language, Portugal
+included, opens the European one.
 
 The translations were written by the author, not by native speakers. If a word reads wrong in your language, please
 [open a translation issue](https://github.com/canerztk8/NitroLite/issues/new?title=Translation%20correction&labels=translation)
@@ -73,7 +75,7 @@ ideographs, so Chinese is always drawn in a CJK face named in the stack. On Wind
 Linux Noto Sans CJK SC (Noto Serif CJK SC for the serif face), each followed by the other CJK faces in the stack.
 The Microsoft YaHei faces are named first so Simplified Chinese is drawn with its own glyph forms, not with the
 Japanese ones a system fallback may pick. The face that draws the recorded figures and the OSD lines names the same
-CJK faces, because translated words share those lines. Nothing renders as tofu in any of the nine languages.
+CJK faces, because translated words share those lines. Nothing renders as tofu in any of the ten languages.
 
 ---
 

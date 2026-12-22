@@ -37,7 +37,7 @@ The same hardware control, delivered in a single process with no extra backgroun
 - System services, debloat and repair tools.
 - Constraint: lightweight. Idle CPU and RAM consumption must stay low; no continuous animation, heavy effects or large visual layers.
 - Constraint: no invented data. An unreadable value is shown as `--`, never guessed.
-- Languages: English, Turkish, German, Spanish, Russian, Portuguese, Hindi, Indonesian and Simplified Chinese.
+- Languages: English, Turkish, German, Spanish, Russian, Portuguese (Brazil and Portugal), Hindi, Indonesian and Simplified Chinese.
 
 ## Brand Commitments
 

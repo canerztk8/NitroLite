@@ -547,7 +547,7 @@
   "Pilde": "बैटरी पर",
   "Pilde otomatik 60 Hz'e düşür": "बैटरी पर 60 Hz पर आएँ",
   "Pilde · adaptör takılınca bu renk": "बैटरी पर · एडेप्टर लगने पर यह रंग",
-  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "अडैप्टर पर · %{0} चार्ज सीमा · कीबोर्ड इस रंग में",
+  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "अडैप्टर पर · {0}% चार्ज सीमा · कीबोर्ड इस रंग में",
   "PowerShell işlemi başlatılamadı.": "PowerShell प्रक्रिया शुरू नहीं की जा सकी।",
   "PowerShell işlemi {0} saniye içinde tamamlanamadı ve arka planda devam ediyor. Süreç sonlanana kadar yeni işlem başlatılamaz.": "PowerShell प्रक्रिया {0} सेकंड में पूरी नहीं हुई और पृष्ठभूमि में जारी है। इसके समाप्त होने तक कोई नई कार्रवाई शुरू नहीं की जा सकती।",
   "PowerShell işlemi {0} çıkış koduyla bitti.": "PowerShell प्रक्रिया कोड {0} के साथ समाप्त हुई।",

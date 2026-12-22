@@ -547,7 +547,7 @@
   "Pilde": "Con batería",
   "Pilde otomatik 60 Hz'e düşür": "Bajar a 60 Hz con batería",
   "Pilde · adaptör takılınca bu renk": "Con batería · este color llega con el adaptador",
-  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "En el adaptador · límite de carga del %{0} · teclado en este color",
+  "Adaptörde · %{0} şarj sınırı · klavye bu renkte": "En el adaptador · límite de carga del {0} % · teclado en este color",
   "PowerShell işlemi başlatılamadı.": "No se pudo iniciar el proceso de PowerShell.",
   "PowerShell işlemi {0} saniye içinde tamamlanamadı ve arka planda devam ediyor. Süreç sonlanana kadar yeni işlem başlatılamaz.": "El proceso de PowerShell no terminó en {0} segundos y continúa en segundo plano. No se puede iniciar ninguna operación nueva hasta que finalice.",
   "PowerShell işlemi {0} çıkış koduyla bitti.": "El proceso de PowerShell finalizó con el código {0}.",

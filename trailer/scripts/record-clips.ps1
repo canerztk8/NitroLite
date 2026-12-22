@@ -175,7 +175,7 @@ try {
     # ------------------------------------------------------------------ 06 six themes, then the other seven languages
     if (Want '06') {
         $shots = @(@('Dark', 'en'), @('MidnightOled', 'en'), @('SlateSteel', 'en'), @('AmberConsole', 'en'), @('NordFrost', 'en'), @('WarmCream', 'en'),
-            @('Dark', 'tr'), @('Dark', 'de'), @('Dark', 'es'), @('Dark', 'hi'), @('Dark', 'id'), @('Dark', 'pt'), @('Dark', 'ru'))
+            @('Dark', 'tr'), @('Dark', 'de'), @('Dark', 'es'), @('Dark', 'hi'), @('Dark', 'id'), @('Dark', 'pt-BR'), @('Dark', 'ru'))
         $n = 0
         foreach ($s in $shots) {
             Start-NL -theme $s[0] -lang $s[1]; Park; Start-Sleep -Milliseconds 1200

@@ -8,12 +8,12 @@ using Xunit;
 namespace NitroLite.Tests;
 
 /// <summary>
-/// The typeface picker: thirteen faces, every one of them able to draw all nine UI languages.
+/// The typeface picker: thirteen faces, every one of them able to draw all ten UI languages.
 /// </summary>
 /// <remarks>
 /// The risk this guards is not cosmetic. A face that carries only Latin leaves a Hindi or a Chinese user with empty
 /// boxes, and a face that is not installed leaves the window in whatever the platform falls back to. Both are checked
-/// here rather than by opening the app in nine languages.
+/// here rather than by opening the app in ten languages.
 /// </remarks>
 public class UiFontCatalogTests
 {

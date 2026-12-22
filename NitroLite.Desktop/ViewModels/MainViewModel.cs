@@ -3578,7 +3578,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The live reading beside the swatch: which sensor is driving the keyboard and what it reads, so the colour has a
     /// number next to it.
     /// </summary>
-    /// <remarks>"CPU" and "°C" are the same in all nine languages, so only the "nothing selected" line needs
+    /// <remarks>"CPU" and "°C" are the same in all ten languages, so only the "nothing selected" line needs
     /// translating.</remarks>
     public string ReactiveLightingNow => !HasReactiveSensors
         ? Labels.ReactiveNoSensor
