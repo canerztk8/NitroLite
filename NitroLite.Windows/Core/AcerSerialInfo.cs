@@ -5,8 +5,8 @@ namespace NitroLite.Core;
 
 /// <summary>
 /// Reads the device serial number from <c>Win32_BIOS</c> and derives the Acer SNID using the same
-/// conversion as Acer's SerialNumberDetectionTool. Cached after the first lookup and deliberately
-/// excluded from logs and exported reports for privacy.
+/// conversion as Acer's SerialNumberDetectionTool. Deliberately excluded from logs and exported
+/// reports for privacy.
 /// </summary>
 public static class AcerSerialInfo
 {
@@ -14,13 +14,11 @@ public static class AcerSerialInfo
     private const int MinAcerSerialLength = 20;
     private const int MaxAcerSerialLength = 22;
 
-    private static readonly Lazy<(string Serial, string Snid)> Cached = new(ReadCore);
-
-    public static string SerialNumber => Cached.Value.Serial;
-
-    public static string Snid => Cached.Value.Snid;
-
-    private static (string Serial, string Snid) ReadCore()
+    /// <summary>
+    /// Asks WMI. Never call it on the UI thread: a broken repository can hold the query for tens of seconds. Throws
+    /// when WMI fails, so that the caller does not remember a failure as "no serial".
+    /// </summary>
+    public static (string Serial, string Snid) Read()
     {
         var serial = ReadBiosSerial();
         if (string.IsNullOrWhiteSpace(serial))
@@ -32,25 +30,18 @@ public static class AcerSerialInfo
 
     private static string ReadBiosSerial()
     {
-        try
+        using var searcher = new ManagementObjectSearcher("SELECT SerialNumber FROM Win32_BIOS");
+        using var results = searcher.Get();
+        foreach (ManagementBaseObject obj in results)
         {
-            using var searcher = new ManagementObjectSearcher("SELECT SerialNumber FROM Win32_BIOS");
-            using var results = searcher.Get();
-            foreach (ManagementBaseObject obj in results)
+            using (obj)
             {
-                using (obj)
-                {
-                    var raw = obj[BiosSerialProperty]?.ToString()?.Trim();
-                    if (IsPlaceholderSerial(raw))
-                        continue;
+                var raw = obj[BiosSerialProperty]?.ToString()?.Trim();
+                if (IsPlaceholderSerial(raw))
+                    continue;
 
-                    return raw!;
-                }
+                return raw!;
             }
-        }
-        catch
-        {
-            // Never throw from an informational lookup.
         }
 
         return "";

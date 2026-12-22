@@ -359,8 +359,8 @@ public static class AcerWmiProbe
     /// <para>
     /// This is how the probe answers "is the battery charge limit interface present" without hardcoding a class
     /// name: WMID_GUID5 (<c>79772EC5-04B1-4BFD-843C-61E7F77B6CC9</c>) is registered under whatever name the firmware
-    /// chose — <c>BatteryControl</c> on newer models, an Acer-prefixed name on older ones, and absent altogether on an
-    /// AN16-41. Narrowing the query to Acer-prefixed classes plus <c>BatteryControl</c> keeps it cheap;
+    /// chose — <c>BatteryControl</c> on newer models (an AN16-41 among them), an Acer-prefixed name on older ones, and
+    /// absent altogether on some. Narrowing the query to Acer-prefixed classes plus <c>BatteryControl</c> keeps it cheap;
     /// <c>root\WMI</c> carries thousands of classes and a full walk takes seconds.
     /// </para>
     /// <para>Read-only, never throws. An empty result means "could not ask", not "nothing is there".</para>

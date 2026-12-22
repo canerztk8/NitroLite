@@ -207,7 +207,7 @@ public class Issue15ProfileFanGateTests
         Assert.Contains(FanMode.Max, hardware.FanWrites());
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 4000)
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (DateTime.UtcNow < deadline)

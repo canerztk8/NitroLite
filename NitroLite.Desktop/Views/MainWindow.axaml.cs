@@ -79,6 +79,9 @@ public partial class MainWindow : Window
     /// <summary>The in-game overlay, created with the window and shown only while the setting is on.</summary>
     private OsdOverlayWindow? _osd;
 
+    /// <summary>False once the overlay went down with the session or the application, so a late tick does not rebuild it.</summary>
+    private bool _osdMayReturn = true;
+
     /// <summary>
     /// Guards the one-shot setup in the <see cref="Window.Opened"/> handler.
     /// </summary>
@@ -201,6 +204,7 @@ public partial class MainWindow : Window
         {
             _osd?.Close();
             _osd = null;
+            _osdMayReturn = false;
         });
 
         return teardown;
@@ -658,7 +662,9 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnSignatureClick(object? sender, RoutedEventArgs e)
     {
-        const string url = "https://github.com/canersevinc/NitroLite";
+        // The one address the update check and the star button use. A literal here named an account that does not exist,
+        // which anyone could have registered.
+        var url = SupportLinks.Repository;
 
         try
         {
@@ -742,6 +748,22 @@ public partial class MainWindow : Window
     /// <summary>Shows, hides or moves the overlay to match the view model.</summary>
     private void OnOsdChanged(object? sender, EventArgs e) => ApplyOsd();
 
+    /// <summary>
+    /// Remembers why the overlay is closing. Anything can close it from outside (a close message sent to every window of
+    /// the process), and only a session or application shutdown is a reason not to build it again.
+    /// </summary>
+    private void OnOverlayClosing(object? sender, WindowClosingEventArgs e) =>
+        _osdMayReturn = WindowCloseGate.OverlayMayReturn(e.CloseReason);
+
+    /// <summary>
+    /// Lets go of a closed overlay. A closed window cannot be shown again: keeping it made every later tick throw
+    /// "Cannot re-show a closed window", and the overlay stayed away until the setting was switched off and on.
+    /// </summary>
+    private void OnOverlayClosed(object? sender, EventArgs e)
+    {
+        if (ReferenceEquals(sender, _osd)) _osd = null;
+    }
+
     /// <summary>Shows, hides or moves the overlay to match the view model.</summary>
     /// <remarks>
     /// The window is built on the first request and closed when the overlay is switched off again. It used to be built
@@ -755,9 +777,11 @@ public partial class MainWindow : Window
 
         if (_viewModel.OsdEnabled)
         {
-            if (_osd == null)
+            if (_osd == null && _osdMayReturn)
             {
                 _osd = new OsdOverlayWindow { DataContext = _viewModel };
+                _osd.Closing += OnOverlayClosing;
+                _osd.Closed += OnOverlayClosed;
 
                 // The overlay counts the displays it is about to be placed on, and a window that has never been opened
                 // has no platform window to count them with: creating it and calling Apply left it invisible, with
@@ -768,12 +792,13 @@ public partial class MainWindow : Window
                 _osd.Hide();
             }
 
-            _osd.Apply(_viewModel);
+            _osd?.Apply(_viewModel);
         }
-        else if (_osd != null)
+        else
         {
-            _osd.Close();
+            _osd?.Close();
             _osd = null;
+            _osdMayReturn = true;
         }
 
         UpdateTelemetryPollingRate();

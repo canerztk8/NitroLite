@@ -107,7 +107,8 @@ public class NativeProfileLogTests
         Assert.EndsWith("result: mode read-back matched.", applied);
         Assert.DoesNotContain("NOT", applied);
         Assert.EndsWith("NOT applied.", NativeProfileLog.AgentDetail(OperatingMode.Eco, true, OperatingMode.Default));
-        Assert.Contains("read-back no answer", NativeProfileLog.AgentDetail(OperatingMode.Eco, false, null));
+        Assert.Contains("read-back skipped", NativeProfileLog.AgentDetail(OperatingMode.Eco, false, null));
+        Assert.Contains("read-back no answer", NativeProfileLog.AgentDetail(OperatingMode.Eco, true, null));
     }
 
     [Fact]

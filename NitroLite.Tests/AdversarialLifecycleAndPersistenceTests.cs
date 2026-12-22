@@ -513,11 +513,9 @@ public class AdversarialLifecycleAndPersistenceTests
 
         Assert.Equal(2, pulseTimes.Count);
 
-        // Pulse 1 should fire after ~250ms (allowing +/- 150ms tolerance for OS scheduler jitter)
-        Assert.InRange(pulseTimes[0], 180, 500);
-
-        // Pulse 2 should fire after 250 + 1500 = ~1750ms
-        Assert.InRange(pulseTimes[1], 1500, 2200);
+        // Only the lower bounds are a promise: a loaded CI runner has resumed the first delay 420 ms late.
+        Assert.True(pulseTimes[0] >= 180, $"Pulse 1 fired after {pulseTimes[0]} ms");
+        Assert.True(pulseTimes[1] >= 1500, $"Pulse 2 fired after {pulseTimes[1]} ms");
 
         Assert.True(pulseTimes[1] > pulseTimes[0] + 1200, "Pulse 2 must occur significantly after Pulse 1 to override late EC resets.");
     }

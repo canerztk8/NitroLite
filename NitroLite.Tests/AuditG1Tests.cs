@@ -659,7 +659,7 @@ public class AuditG1Tests
         return vm;
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 3000)
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (DateTime.UtcNow < deadline)

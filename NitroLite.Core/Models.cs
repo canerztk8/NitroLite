@@ -1118,6 +1118,12 @@ public class GameSessionRecoveryState
     /// asked to restore.
     /// </summary>
     public bool SavedViaWindowsPowerMode { get; set; }
+
+    /// <summary>
+    /// True once the user picked a Windows mode while <see cref="SavedMode"/> was still owed to a silent Acer service.
+    /// The mode stays owed, but the next launches no longer announce it.
+    /// </summary>
+    public bool WaitsQuietly { get; set; }
     public CpuBoostMode? SavedAcBoost { get; set; }
     public CpuBoostMode? SavedDcBoost { get; set; }
     public FanMode SavedFan { get; set; } = FanMode.Auto;

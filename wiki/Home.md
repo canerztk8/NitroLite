@@ -52,5 +52,5 @@ NitroLite is a small, open-source replacement for NitroSense on Acer Nitro and P
 - **[Trust and code signing](https://github.com/canerztk8/NitroLite/wiki/Trust-and-Code-Signing)**: what an unsigned
   program means and what you can verify without trusting the author.
 - **[How many people use it](https://github.com/canerztk8/NitroLite/wiki/Usage-Statistics)**: download numbers; there is
-  no telemetry.
+  no usage tracking.
 - **[License](https://github.com/canerztk8/NitroLite/wiki/License)**: MIT, the bundled typefaces and WinMemoryCleaner.

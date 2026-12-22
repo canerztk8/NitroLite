@@ -43,4 +43,12 @@ internal static class WindowCloseGate
         if (allowClose || sessionEnding) return WindowCloseAction.Close;
         return trayAvailable ? WindowCloseAction.HideToTray : WindowCloseAction.MinimizeToDock;
     }
+
+    /// <summary>
+    /// Whether the overlay may be built again after it closed. Yes, unless it went down with the session or the
+    /// application: a tick that is still running then must not put a new window up in the middle of the exit.
+    /// </summary>
+    public static bool OverlayMayReturn(Avalonia.Controls.WindowCloseReason reason) =>
+        reason is not (Avalonia.Controls.WindowCloseReason.ApplicationShutdown
+            or Avalonia.Controls.WindowCloseReason.OSShutdown);
 }

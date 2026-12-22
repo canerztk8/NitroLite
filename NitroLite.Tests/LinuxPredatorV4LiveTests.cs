@@ -199,14 +199,12 @@ public class LinuxPredatorV4LiveTests
     }
 
     [Fact]
-    public void ReleaseNotes_PutThePackagesFirst_AndNameTheRealFiles()
+    public void ReleaseNotes_StayConciseWithChangesAndChecksum()
     {
         var workflow = File.ReadAllText(RepoFile(".github", "workflows", "release.yml"));
-        var deb = workflow.IndexOf("amd64.deb", StringComparison.Ordinal);
-        var tar = workflow.IndexOf("-linux-x64.tar.gz${tick}", StringComparison.Ordinal);
-        Assert.True(deb > 0 && tar > deb);
-        Assert.Contains("x86_64.rpm", workflow);
-        Assert.Contains("sudo apt install ./NitroLite-", workflow);
+        Assert.Contains("## What changed", workflow);
+        Assert.Contains("**SHA-256 (", workflow);
+        Assert.DoesNotContain("## Install", workflow);
     }
 
     // ---------------------------------------------------------------- hwmon: acpitz as the system temperature

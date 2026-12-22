@@ -8,7 +8,32 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
-## [Unreleased]
+## [1.4.18] - 2026-12-22
+
+### Fixed
+
+- **Windows: temperatures and fan speeds no longer freeze for 2 to 4 seconds about every 30 seconds** on laptops where
+  the Acer service is missing or, from Acer Agent 1.2.111 on, no longer answers other programs. NitroLite kept waiting
+  for the service before it read the sensors another way. Once the service has said no, it is now asked again in the
+  background, and fan, mode and battery changes made through direct control no longer wait for it either.
+- **Windows: the 80% charge limit works again while the Acer service is running.** Since 1.2.9 the switch wrote nothing on
+  a laptop with NitroSense's service installed and moved back to its old position. It now writes through Acer Care Center
+  and checks the result; when Care Center does not answer, a direct control that is already running is used instead.
+  The switch is also there, without an administrator prompt, when only the Acer service is silent and Care Center works.
+- **Windows: the `BatteryControl` charge limit added in 1.4.17 is checked more strictly.** A firmware that says it has no
+  health mode is no longer offered the switch, a write the firmware reports as refused is judged by what it reads back,
+  a write that cannot be read back is shown as unverified instead of failed, and the raw answer is logged when it cannot
+  be used.
+- **Windows: Settings no longer waits for the serial number.** It was read on the window's own thread, so a hanging WMI
+  service could freeze the window. An SNID label is now also removed from hardware snapshots.
+- A click on a Windows mode card that is dropped because the Acer service has just come back now says so.
+- Picking a Windows mode while the Acer service is silent no longer cancels the Acer mode that an interrupted game session
+  still has to restore. The wait is logged once instead of every 30 seconds.
+- **The in-game overlay comes back after something else closed it.** NitroLite kept the closed window and wrote an error
+  to the log on every update until the overlay was switched off and on again (seen in the report of issue #25).
+- **The signature link in the header opens the project page.** It pointed to a GitHub account that does not exist.
+- The wiki said NitroLite sends nothing at all. The wiki and the README now say the same: no usage tracking, and a small
+  report (which also carries the time) when the firmware ignores a write while the update check is on.
 
 ## [1.4.17] - 2026-12-21
 

@@ -39,25 +39,8 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// <summary>The class that carries CoolBoost and the backlight timeout. Absent on most models.</summary>
     private const string ApgeClass = "APGeAction";
 
-    /// <summary>WMID_GUID5, the battery charge limit interface. Not registered on an AN16-41.</summary>
+    /// <summary>WMID_GUID5, the battery charge limit interface; an AN16-41 registers it as <c>BatteryControl</c>.</summary>
     public const string BatteryGuid = "79772EC5-04B1-4BFD-843C-61E7F77B6CC9";
-
-    /// <summary>
-    /// Method names the battery interface has shipped under. The class is identified by GUID, but WMI methods are
-    /// addressed by name, so the executor tries the documented names and reports not-supported when none is there —
-    /// the same outcome the caller sees on a machine with no class at all.
-    /// <para>
-    /// <c>GetBatteryHealthControlStatus</c> / <c>SetBatteryHealthControl</c> come first because newer Acer firmware
-    /// exposes <c>WMID_GUID5</c> as the <c>BatteryControl</c> class with named parameters (<c>uBatteryNo</c>,
-    /// <c>uFunctionMask</c>/<c>uFunctionQuery</c>, <c>uFunctionStatus</c>); older firmware exposes
-    /// <c>GetBatteryHealthControl</c> / <c>SetBatteryHealthControl</c> with a single four-byte buffer or scalar.
-    /// </para>
-    /// </summary>
-    private static readonly string[] BatteryGetMethods =
-        { "GetBatteryHealthControlStatus", "GetBatteryHealthControl", "GetBatteryHealth", "GetBatteryCare", "GetBatteryChargeMode" };
-
-    private static readonly string[] BatterySetMethods =
-        { "SetBatteryHealthControl", "SetBatteryHealth", "SetBatteryCare", "SetBatteryChargeMode" };
 
     /// <summary>
     /// The pause between two zone writes, in milliseconds. The EC applies a mask asynchronously and a call that
@@ -113,6 +96,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         {
             var gaming = EnsureGaming();
             var battery = EnsureBattery();
+            var batteryReading = battery != null ? ControlFor(battery).Read() : default;
             var registry = AcerRegistrySnapshot.Read();
 
             var methods = new JsonArray();
@@ -160,7 +144,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             var apge = EnsureApge();
             var timeout = apge != null ? GetBacklightTimeout() : null;
 
-            return WmiOperationResult.Success(new JsonObject
+            var data = new JsonObject
             {
                 ["gamingClass"] = gaming != null,
                 ["batteryClass"] = battery != null,
@@ -181,7 +165,6 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                 // its own line for the hardware report.
                 ["muxSwitch"] = registry.DgpuModeCapability is > 0,
                 ["wmiMuxSwitch"] = wmiMux,
-                ["batteryLimit"] = battery != null,
                 ["keyboardLighting"] = keyboardLighting,
                 ["coolBoost"] = apge != null,
                 // The class being registered is not the same as the selector answering. On the reference AN16-41
@@ -198,7 +181,9 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                 ["supportedModeMask"] = supportedModeMask.HasValue ? supportedModeMask.Value : null,
                 ["dgpuModeCapability"] = registry.DgpuModeCapability,
                 ["keyboardArea"] = registry.KeyboardArea
-            });
+            };
+            batteryReading.AddCapability(data, registered: battery != null);
+            return WmiOperationResult.Success(data);
         }
     }
 
@@ -247,49 +232,47 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     {
         lock (_gate)
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+            var gaming = ReadGamingState();
+            return WithBattery(gaming, ReadBatteryState());
+        }
+    }
 
-            try
+    private WmiOperationResult ReadGamingState()
+    {
+        var gaming = EnsureGaming();
+        if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+
+        try
+        {
+            var data = new JsonObject();
+
+            // One try/catch per getter, and a method the class does not have is never called: the AN515-53 has no
+            // GetGamingMiscSetting, and that one missing method used to take the fan state down with it.
+            var outcome = GamingStateReader.Read(
+                data,
+                GamingMethods(gaming),
+                (method, input) => InvokeGetter(gaming, method, input),
+                IsWedged);
+
+            // A provider that stopped answering must be looked up again even when other getters still worked.
+            if (outcome.WedgedError != null && !outcome.AllFailed) Failed(outcome.WedgedError);
+
+            // The old behaviour is kept for the case where nothing could be read at all.
+            if (outcome.AllFailed)
             {
-                var data = new JsonObject();
-
-                // One try/catch per getter, and a method the class does not have is never called: the AN515-53 has no
-                // GetGamingMiscSetting, and that one missing method used to take the fan state down with it.
-                var outcome = GamingStateReader.Read(
-                    data,
-                    GamingMethods(gaming),
-                    (method, input) => InvokeGetter(gaming, method, input),
-                    IsWedged);
-
-                // A provider that stopped answering must be looked up again even when other getters still worked.
-                if (outcome.WedgedError != null && !outcome.AllFailed) Failed(outcome.WedgedError);
-
-                // The old behaviour is kept for the case where nothing could be read at all.
-                if (outcome.AllFailed)
-                {
-                    return outcome.LastError != null
-                        ? Failed(outcome.LastError)
-                        : WmiOperationResult.WmiFailed("the gaming class has no readable getter");
-                }
-
-                var registry = AcerRegistrySnapshot.Read();
-                data["dgpuModeCapability"] = registry.DgpuModeCapability;
-
-                var battery = EnsureBattery();
-                data["batteryLimitSupported"] = battery != null;
-                if (battery != null)
-                {
-                    var limit = ReadBatteryLimit(battery);
-                    if (limit.HasValue) data["batteryLimit"] = limit.Value.ToString();
-                }
-
-                return WmiOperationResult.Success(data);
+                return outcome.LastError != null
+                    ? Failed(outcome.LastError)
+                    : WmiOperationResult.WmiFailed("the gaming class has no readable getter");
             }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
+
+            var registry = AcerRegistrySnapshot.Read();
+            data["dgpuModeCapability"] = registry.DgpuModeCapability;
+
+            return WmiOperationResult.Success(data);
+        }
+        catch (Exception ex)
+        {
+            return Failed(ex);
         }
     }
 
@@ -470,66 +453,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
             try
             {
-                var method = FindMethod(battery, BatterySetMethods);
-                if (method == null)
-                    return WmiOperationResult.NotSupported("WMID_GUID5 exposes no known charge-limit setter");
-
-                using var inParams = battery.GetMethodParameters(method);
-                bool isHealthControl = HasProperty(inParams, "uBatteryNo") &&
-                                       HasProperty(inParams, "uFunctionMask") &&
-                                       HasProperty(inParams, "uFunctionStatus");
-                if (isHealthControl)
-                {
-                    var statusFlag = AcerWmiProtocol.EncodeBatteryHealthStatus(mode);
-                    if (!statusFlag.HasValue)
-                        return WmiOperationResult.NotSupported(
-                            $"BatteryControl.SetBatteryHealthControl does not support {mode}");
-
-                    inParams["uBatteryNo"] = AcerWmiProtocol.BatteryHealthBatteryNo;
-                    inParams["uFunctionMask"] = AcerWmiProtocol.BatteryHealthFunctionHealthMode;
-                    inParams["uFunctionStatus"] = statusFlag.Value;
-                    if (HasProperty(inParams, "uReservedIn"))
-                        inParams["uReservedIn"] = new byte[AcerWmiProtocol.BatteryHealthSetReservedLength];
-                }
-                else
-                {
-                    SetBatteryInput(inParams, (byte)mode);
-                }
-
-                using var outParams = battery.InvokeMethod(method, inParams, null);
-
-                BatteryChargeMode? readBack;
-                if (isHealthControl)
-                {
-                    if (outParams == null)
-                        return WmiOperationResult.StatusError(
-                            "BatteryControl.SetBatteryHealthControl returned no output");
-
-                    if (TryGetProperty(outParams, "uReturn", out var retObj) &&
-                        !AcerWmiProtocol.IsBatteryHealthReturnOk(retObj))
-                    {
-                        return WmiOperationResult.StatusError(
-                            $"BatteryControl.SetBatteryHealthControl returned uReturn={AcerWmiProtocol.FormatBatteryHealthReturn(retObj)}");
-                    }
-
-                    // SetBatteryHealthControl returns only uReturn/uReservedOut, not the resulting mode, so ask the
-                    // controller directly rather than echoing the requested value back as read-back.
-                    readBack = ReadBatteryLimit(battery);
-                }
-                else
-                {
-                    // No status check here: legacy WMID_GUID5 answers the mode it now holds, not a status code, so the
-                    // low byte of a scalar answer and byte 0 of a buffer answer are the mode itself. Reading that as a
-                    // status made every write of "Full" look like a failure.
-                    readBack = ReadBatteryAnswer(outParams);
-                }
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["method"] = method,
-                    ["batteryLimit"] = mode.ToString(),
-                    ["readBack"] = readBack?.ToString()
-                });
+                return ControlFor(battery).Write(mode);
             }
             catch (Exception ex)
             {
@@ -1064,8 +988,9 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     }
 
     /// <summary>
-    /// The battery instance, found by GUID rather than by class name: the firmware picks the name, and on an AN16-41
-    /// there is no such class at all. The lookup runs once; a miss is remembered so every later call is free.
+    /// The battery instance, found by GUID rather than by class name: the firmware picks the name (on an AN16-41 it is
+    /// <c>BatteryControl</c>), and some machines have no such class. The lookup runs once; a miss is remembered so
+    /// every later call is free.
     /// </summary>
     private ManagementObject? EnsureBattery()
     {
@@ -1309,125 +1234,60 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         GamingStateReader.AppendFanSpeed(data, prefix, InvokeGetter(gaming, "GetGamingFanSpeed", fanId));
     }
 
-    private static BatteryChargeMode? ReadBatteryLimit(ManagementObject battery)
+    /// <summary>Binds the battery logic to one firmware object; everything decided about it is in that class.</summary>
+    private static BatteryChargeControl ControlFor(ManagementObject battery) => new(
+        MethodNames(battery),
+        method =>
+        {
+            using var parameters = battery.GetMethodParameters(method);
+            return parameters?.Properties.Cast<PropertyData>()
+                .Select(p => new BatteryParameter(p.Name, p.IsArray)).ToList();
+        },
+        (method, input) =>
+        {
+            using var inParams = battery.GetMethodParameters(method);
+            if (inParams != null && input != null)
+            {
+                foreach (var (name, value) in input) inParams[name] = value;
+            }
+
+            using var outParams = battery.InvokeMethod(method, inParams, null);
+            return outParams?.Properties.Cast<PropertyData>()
+                .Select(p => KeyValuePair.Create(p.Name, (object?)p.Value)).ToList();
+        });
+
+    /// <summary>
+    /// The battery part of the device state. Read apart from the gaming class: a machine whose gaming class is missing
+    /// or answers nothing still has its charge limit.
+    /// </summary>
+    private JsonObject ReadBatteryState()
     {
+        var data = new JsonObject();
         try
         {
-            var method = FindMethod(battery, BatteryGetMethods);
-            if (method == null) return null;
+            var battery = EnsureBattery();
+            data["batteryLimitSupported"] = battery != null;
+            if (battery == null) return data;
 
-            using var inParams = battery.GetMethodParameters(method);
-            if (HasProperty(inParams, "uBatteryNo") && HasProperty(inParams, "uFunctionQuery"))
-            {
-                inParams["uBatteryNo"] = AcerWmiProtocol.BatteryHealthBatteryNo;
-                inParams["uFunctionQuery"] = AcerWmiProtocol.BatteryHealthFunctionHealthMode;
-                if (HasProperty(inParams, "uReserved"))
-                    inParams["uReserved"] = new byte[AcerWmiProtocol.BatteryHealthGetReservedLength];
-
-                using var healthOut = battery.InvokeMethod(method, inParams, null);
-                if (healthOut == null) return null;
-
-                object? uReturn = TryGetProperty(healthOut, "uReturn", out var retVal) ? retVal : (uint)0;
-                TryGetProperty(healthOut, "uFunctionStatus", out var statusVal);
-                return AcerWmiProtocol.DecodeBatteryHealthControlStatus(uReturn, statusVal);
-            }
-
-            SetBatteryInput(inParams, 0);
-            using var outParams = battery.InvokeMethod(method, inParams, null);
-            return ReadBatteryAnswer(outParams);
+            ControlFor(battery).Read().AddState(data);
         }
-        catch
+        catch (Exception ex)
         {
-            return null;
-        }
-    }
-
-    private static bool HasProperty(ManagementBaseObject? parameters, string name)
-    {
-        if (parameters == null) return false;
-        foreach (PropertyData property in parameters.Properties)
-        {
-            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
-                return true;
+            AppLog.Warn("The battery state could not be read", Describe(ex));
         }
 
-        return false;
-    }
-
-    private static bool TryGetProperty(ManagementBaseObject? parameters, string name, out object? value)
-    {
-        if (parameters != null)
-        {
-            foreach (PropertyData property in parameters.Properties)
-            {
-                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = property.Value;
-                    return true;
-                }
-            }
-        }
-
-        value = null;
-        return false;
+        return data;
     }
 
     /// <summary>
-    /// Fills the charge-limit input. <c>WMID_GUID5</c>'s documented interface is a four-byte buffer — the Linux
-    /// <c>acer-wmi-battery</c> driver sends <c>{mode, 0, 0, 0}</c> — while some firmware exposes the same method with a
-    /// scalar parameter. The two are told apart by the parameter's type rather than by the method name, because the
-    /// name has shipped under both shapes.
+    /// The device state with the battery part added. A gaming read that failed stays a failure, so the fan, mode and
+    /// MUX callers hear what they always did; the battery fields ride along for the one caller that reads them.
     /// </summary>
-    private static void SetBatteryInput(ManagementBaseObject? parameters, byte mode)
+    internal static WmiOperationResult WithBattery(WmiOperationResult gaming, JsonObject battery)
     {
-        if (parameters == null) return;
-        foreach (PropertyData property in parameters.Properties)
-        {
-            if (property.IsArray)
-            {
-                parameters[property.Name] = AcerWmiProtocol.EncodeBatteryLimit(mode);
-                return;
-            }
-
-            parameters[property.Name] = (ulong)mode;
-            return;
-        }
-    }
-
-    /// <summary>
-    /// Reads the charge mode out of a <c>WMID_GUID5</c> answer. The buffer form carries the mode in byte 0; the scalar
-    /// form carries it in the low byte. Neither carries a status code, so this deliberately does not decode one.
-    /// </summary>
-    private static BatteryChargeMode? ReadBatteryAnswer(ManagementBaseObject? parameters)
-    {
-        if (parameters == null) return null;
-
-        foreach (PropertyData property in parameters.Properties)
-        {
-            if (property.IsArray)
-            {
-                return property.Value is byte[] bytes ? AcerWmiProtocol.DecodeBatteryLimit(bytes) : null;
-            }
-
-            try
-            {
-                var raw = Convert.ToUInt64(property.Value, CultureInfo.InvariantCulture);
-                var scalar = (BatteryChargeMode)(byte)(raw & 0xFF);
-                return Enum.IsDefined(scalar) ? scalar : null;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        return null;
-    }
-
-    private static string? FindMethod(ManagementObject instance, IEnumerable<string> candidates)
-    {
-        var available = MethodNames(instance);
-        return candidates.FirstOrDefault(available.Contains);
+        var data = gaming.Data ?? new JsonObject();
+        foreach (var (key, value) in battery) data[key] = value?.DeepClone();
+        return gaming with { Data = data };
     }
 
     /// <summary>

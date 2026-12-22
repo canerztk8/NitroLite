@@ -29,7 +29,7 @@ internal static class Phase3Fakes
     /// it would otherwise assert against the state from before the work started. Polling the effect is honest about
     /// that: it fails with a timeout rather than passing on a race.
     /// </remarks>
-    internal static async Task WaitUntilAsync(Func<bool> condition, int timeoutMilliseconds = 3000)
+    internal static async Task WaitUntilAsync(Func<bool> condition, int timeoutMilliseconds = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds);
         while (!condition())
@@ -386,7 +386,7 @@ internal static class Phase3Fakes
     }
 
     /// <summary>A backend that answers one fixed capability set and accepts every write.</summary>
-    internal sealed class StubHardware : IHardwareController, ILightingElevationControl
+    internal class StubHardware : IHardwareController, ILightingElevationControl
     {
         public string BackendName => "Test";
 
@@ -490,11 +490,13 @@ internal static class Phase3Fakes
         /// </remarks>
         public LockedList<(FanMode Mode, int CpuPercent, int GpuPercent)> FanWrites { get; } = new();
 
+        public bool FanWriteSucceeds { get; set; } = true;
+
         public Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
         {
             Writes.Add("fan:" + mode);
             FanWrites.Add((mode, cpuPercent, gpuPercent));
-            return Task.FromResult(true);
+            return Task.FromResult(FanWriteSucceeds);
         }
 
         public Task<LightingConfig?> GetLightingConfigAsync() => Task.FromResult<LightingConfig?>(null);

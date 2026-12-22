@@ -21,8 +21,7 @@ public sealed record SchemaProbeResult
 
     /// <summary>
     /// True when the Acer Care Center agent is installed and running. The 80 % charge limit is not always a WMI
-    /// interface — an AN16-41 has no <c>WMID_GUID5</c> class and the agent owns the limit instead — so the battery
-    /// answer has to consider both.
+    /// interface — on some machines only the agent holds the limit — so the battery answer has to consider both.
     /// </summary>
     public bool CareCenterAvailable { get; init; }
 
@@ -175,7 +174,7 @@ public sealed record CapabilitySnapshot
 /// </summary>
 public static class CapabilityProbe
 {
-    /// <summary>WMID_GUID5, the battery charge limit interface. Not registered on an AN16-41.</summary>
+    /// <summary>WMID_GUID5, the battery charge limit interface; an AN16-41 registers it as <c>BatteryControl</c>.</summary>
     public const string BatteryChargeLimitGuid = "79772EC5-04B1-4BFD-843C-61E7F77B6CC9";
 
     /// <summary>

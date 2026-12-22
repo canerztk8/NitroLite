@@ -255,6 +255,10 @@ public sealed class ShellLabels
     public string DeleteProfileConfirm(string name) => Loc.T($"'{name}' profili silinsin mi? Bu işlem geri alınamaz.");
     public string GameSessionRecovered => Loc.T("Yarım kalan oyun oturumu geri alındı; önceki mod ve fan ayarları geri yüklendi.");
 
+    /// <summary>Shown when a click on a Windows mode card met an Acer service that is back: nothing was written.</summary>
+    public string ModeCardsChangedPickAgain =>
+        Loc.T("Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.");
+
     /// <summary>
     /// Shown when part of a crashed game session could not be put back. The record is kept, so the message says the
     /// next launch tries again rather than claiming the machine is restored.

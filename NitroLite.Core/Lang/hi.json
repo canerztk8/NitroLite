@@ -945,5 +945,6 @@
   "Daha az güç harcar; pil daha uzun gider.": "कम बिजली खर्च होती है; बैटरी अधिक चलती है।",
   "Windows'un önerdiği denge.": "Windows द्वारा सुझाया गया संतुलन।",
   "Daha çok güç kullanır; daha hızlı çalışır.": "अधिक बिजली लगती है; तेज़ चलता है।",
-  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Windows पावर मोड नहीं बदला। यदि सक्रिय पावर प्लान संतुलित नहीं है, तो Windows यह सेटिंग अस्वीकार कर सकता है (सेटिंग › सिस्टम › पावर)।"
+  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Windows पावर मोड नहीं बदला। यदि सक्रिय पावर प्लान संतुलित नहीं है, तो Windows यह सेटिंग अस्वीकार कर सकता है (सेटिंग › सिस्टम › पावर)।",
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Acer सेवा फिर से जवाब दे रही है; मोड कार्ड बदल गए हैं और आपका चयन लागू नहीं हुआ। मोड फिर से चुनें।"
 }

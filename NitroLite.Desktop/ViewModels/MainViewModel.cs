@@ -6991,6 +6991,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // attempts cannot be kept across launches without changing its type. What bounds it instead: every launch
         // tries it once (as the code before the round-1 change did), the session retries it, and every mode, fan or
         // boost the user sets strikes that part off (ForgetKeptRecoveryPart), so it can never replay over a newer choice.
+        // One exception: a Windows mode picked while the Acer service is silent leaves an owed Acer mode in the record
+        // (it is not a newer choice of that mode) and only stops the announcements (WaitsQuietly).
 
         // Both paths write under the gate, like every other write, so a click that is mid-write is never overwritten by
         // the record's old mode. A retry steps aside when one is in flight: the record is tried again later anyway.
@@ -7044,6 +7046,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _gameRecoveryPending;
 
     private bool _gameRecoveryBusy;
+
+    /// <summary>How many times this session logged that a kept record waits for the silent Acer service: at most once.</summary>
+    internal int SilentRecoveryNotes { get; private set; }
+
+    /// <summary>How many times this session announced a record that was only partly rolled back.</summary>
+    internal int RecoveryIncompleteNotes { get; private set; }
 
     /// <summary>
     /// True once the capabilities have actually been read from the backend this session. Until then every flag is the
@@ -7162,13 +7170,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await RescanIfSilentRouteStaleAsync().ConfigureAwait(true);
         }
 
-        if (recovery.RestoreMode && _capabilities.AgentSilentFallback && !recovery.SavedViaWindowsPowerMode)
+        bool modeWaits = recovery.RestoreMode && _capabilities.AgentSilentFallback && !recovery.SavedViaWindowsPowerMode;
+
+        // With no backend at all the fan waits for the same silent service. Trying it would only log a second warning.
+        bool fanWaits = modeWaits && recovery.RestoreFan && _hardware is { IsAvailable: false };
+        if (modeWaits)
         {
             // The mode the game left was an Acer mode, and the only route there is the Windows slider. Writing it there
             // would answer "done", strike the record off and leave the Acer mode unrestored for good. The record stays
             // (RestoreMode keeps its flag) and the tick retries it once a scan finds the service or the helper.
-            AppLog.Warn("The interrupted game session could not be rolled back",
-                "operating mode: it is an Acer mode and the Acer service is not answering; kept for the next attempt");
+            // Said once: the retry comes every 30 ticks and the answer is the same until the service is back.
+            if (SilentRecoveryNotes == 0)
+            {
+                SilentRecoveryNotes++;
+                AppLog.Warn("The interrupted game session could not be rolled back",
+                    $"operating mode{(fanWaits ? " and fan mode" : "")}: the mode is an Acer mode and the Acer service is not answering; kept for the next attempt");
+            }
         }
         else if (recovery.RestoreMode)
         {
@@ -7182,7 +7199,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // A pre-game Custom gets the user's slider speed back, which the settings file still holds: written without the
         // percentages it got the backend's default speed.
-        if (recovery.RestoreFan)
+        if (recovery.RestoreFan && !fanWaits)
         {
             var savedFan = recovery.SavedFan;
             if (await TryRecoverHardwareAsync("fan mode", FanControlAvailable && !FanWritesBlocked,
@@ -7229,8 +7246,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // The record stays active with only what is still owed, so a later attempt does not replay a write that
             // already landed. It is tried again in this session once the backend answers, and at the next launch.
             _gameRecoveryPending = true;
-            if (!retry)
+            bool onlyTheServiceIsMissing = modeWaits && recovery.RestoreFan == fanWaits &&
+                                           recovery.SavedAcBoost == null && recovery.SavedDcBoost == null;
+            if (!retry && !(onlyTheServiceIsMissing && recovery.WaitsQuietly))
             {
+                RecoveryIncompleteNotes++;
                 Status = Labels.GameSessionRecoveryIncomplete;
                 AppLog.Warn("The interrupted game session was only partly rolled back",
                     $"{logLine} · still owed: mode={recovery.RestoreMode} fan={recovery.RestoreFan} " +
@@ -7647,21 +7667,63 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>False when the probe could not read the BIOS version, so the row is dropped instead of left blank.</summary>
     public bool HasDeviceBios => !string.IsNullOrWhiteSpace(DeviceBios);
 
-    public string DeviceSerialNumber =>
+    /// <summary>Reads the serial number and the SNID; null where there is nothing to read. Replaced by tests.</summary>
+    internal Func<(string Serial, string Snid)>? DeviceSerialReader { get; init; } =
 #if WINDOWS
-        AcerSerialInfo.SerialNumber;
+        AcerSerialInfo.Read;
 #else
-        "";
+        null;
 #endif
+
+    private (string Serial, string Snid)? _deviceSerial;
+    private bool _deviceSerialLoading;
+
+    /// <summary>
+    /// What has been read so far, empty until then. The first question starts the read on the pool: these getters run
+    /// on the UI thread, and a WMI service that hangs would freeze the window with them.
+    /// </summary>
+    private (string Serial, string Snid) DeviceSerial
+    {
+        get
+        {
+            if (_deviceSerial is { } known) return known;
+            _ = LoadDeviceSerialAsync();
+            return ("", "");
+        }
+    }
+
+    private async Task LoadDeviceSerialAsync()
+    {
+        if (_deviceSerialLoading || _disposed || DeviceSerialReader is not { } read) return;
+
+        _deviceSerialLoading = true;
+        try
+        {
+            var answer = await Task.Run(read).ConfigureAwait(true);
+            if (_disposed) return;
+
+            _deviceSerial = answer;
+            Raise(nameof(DeviceSerialNumber));
+            Raise(nameof(HasDeviceSerialNumber));
+            Raise(nameof(DeviceSnid));
+            Raise(nameof(HasDeviceSnid));
+        }
+        catch (Exception ex)
+        {
+            // Not remembered: the next look at the page asks again. Only the kind of error is logged.
+            AppLog.Warn("The device card's identifiers could not be read", ex.GetType().Name);
+        }
+        finally
+        {
+            _deviceSerialLoading = false;
+        }
+    }
+
+    public string DeviceSerialNumber => DeviceSerial.Serial;
 
     public bool HasDeviceSerialNumber => !string.IsNullOrWhiteSpace(DeviceSerialNumber);
 
-    public string DeviceSnid =>
-#if WINDOWS
-        _platform is { Identity.IsAcer: false } ? "" : AcerSerialInfo.Snid;
-#else
-        "";
-#endif
+    public string DeviceSnid => _platform is { Identity.IsAcer: false } ? "" : DeviceSerial.Snid;
 
     public bool HasDeviceSnid => !string.IsNullOrWhiteSpace(DeviceSnid);
 
@@ -9676,7 +9738,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task ApplyModeAsync(OperatingMode? mode, bool remember = true)
+    internal async Task ApplyModeAsync(OperatingMode? mode, bool remember = true)
     {
         if (_hardware == null || mode is not OperatingMode target) return;
 
@@ -9687,6 +9749,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (remember && await RescanIfSilentRouteStaleAsync().ConfigureAwait(true))
         {
             await ShowObservedModeAsync().ConfigureAwait(true);
+            Status = Labels.ModeCardsChangedPickAgain;
             return;
         }
 
@@ -9733,8 +9796,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // it, so the next launch restored the mode from before the click.
         if (applied && remember) SaveSettings();
 
-        // A mode the user set wins over a kept crash record's old one.
-        if (applied) ForgetKeptRecoveryPart(mode: true);
+        // A mode the user set wins over a kept crash record's old one. A Windows position does not replace an owed Acer
+        // mode: the firmware still holds the one the dead game left, and it is put back once the service answers.
+        bool acerModeStillOwed = _capabilities.AgentSilentFallback &&
+                                 _settings.GameSessionRecovery is { SavedViaWindowsPowerMode: false };
+        if (applied && !acerModeStillOwed) ForgetKeptRecoveryPart(mode: true);
+        else if (applied && remember && _gameRecoveryPending &&
+                 _settings.GameSessionRecovery is { RestoreMode: true, WaitsQuietly: false } waiting)
+        {
+            // Only the user's own pick, and only for a record kept from an earlier run: a running game's record is not
+            // pending, and a crash of that game must still be announced.
+            waiting.WaitsQuietly = true;
+            SaveSettings();
+        }
         if (applied && _capabilities.OperatingModeFromLastWrite) _knownMode = target;
 
         if (!applied) await ShowObservedModeAsync().ConfigureAwait(true);

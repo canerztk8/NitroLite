@@ -3,10 +3,10 @@ namespace NitroLite.Core.Hardware;
 /// <summary>
 /// Whether the Acer Care Center agent is on this machine and running.
 /// <para>
-/// The 80 % charge limit is not always a WMI interface. An AN16-41 registers no <c>WMID_GUID5</c> class at all: the
-/// limit is owned by <c>AcerCCAgentSvis</c>, which NitroSense and NitroLite both reach over
-/// <c>wss://localhost:4343</c>. A probe that only looked for the WMI class reported a working feature as missing, so
-/// the walkthrough told the user their laptop could not do the one thing the battery page was already doing.
+/// The 80 % charge limit is not only a WMI interface. <c>AcerCCAgentSvis</c> holds it too, and NitroSense and NitroLite
+/// both reach it over <c>wss://localhost:4343</c>. A probe that only looked for an <c>Acer*</c> WMI class missed the
+/// <c>BatteryControl</c> class of an AN16-41 and reported a working feature as missing, so the walkthrough told the user
+/// their laptop could not do the one thing the battery page was already doing.
 /// </para>
 /// <para>
 /// The check is the service state rather than a socket connect: it is a single service-manager query, it cannot block

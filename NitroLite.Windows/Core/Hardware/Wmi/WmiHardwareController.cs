@@ -25,7 +25,7 @@ namespace NitroLite.Core.Hardware.Wmi;
 /// stay on the Acer service path.
 /// </para>
 /// </summary>
-public sealed class WmiHardwareController : IHardwareController
+public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWriter
 {
     /// <summary>The four zone colours that mean "off".</summary>
     private static readonly string[] AllZonesOff = { "#000000", "#000000", "#000000", "#000000" };
@@ -235,6 +235,7 @@ public sealed class WmiHardwareController : IHardwareController
         }
 
         NoteBacklightTimeoutProbe(data);
+        NoteBatteryLimitDetail(data);
 
         return new HardwareCapabilities
         {
@@ -289,6 +290,21 @@ public sealed class WmiHardwareController : IHardwareController
         {
             return null;
         }
+    }
+
+    private string? _batteryLimitDetail;
+
+    /// <summary>
+    /// Logs the raw charge-limit answer the worker could not use (a non-zero uReturn, or no health mode in
+    /// uFunctionList), once per distinct answer.
+    /// </summary>
+    private void NoteBatteryLimitDetail(JsonObject? data)
+    {
+        if (data?["batteryLimitDetail"] is not JsonValue node || !node.TryGetValue<string>(out var detail)) return;
+        if (string.IsNullOrWhiteSpace(detail) || detail == _batteryLimitDetail) return;
+
+        _batteryLimitDetail = detail;
+        AppLog.Info("The battery charge limit did not answer in a usable form", detail);
     }
 
     /// <summary>The raw <c>0x0A</c> answer, or null when the worker did not read one.</summary>
@@ -1155,11 +1171,11 @@ public sealed class WmiHardwareController : IHardwareController
 
     /// <summary>
     /// True when the probe already established that this machine has no WMID_GUID5. Asking the worker anyway would
-    /// cost a round trip to learn what is already known, and on an AN16-41 the answer is always "not registered".
+    /// cost a round trip to learn what is already known.
     /// <para>
     /// Deliberately reads <see cref="CapabilitySnapshot.WmiBatteryChargeLimitPresent"/> rather than the combined
-    /// battery capability: on an AN16-41 the limit is supported through Acer Care Center, so the capability is a yes
-    /// while the class this backend writes through does not exist. A null answer means nobody asked, which must not
+    /// battery capability: the limit can be supported through Acer Care Center, so the capability is a yes while the
+    /// class this backend writes through does not exist. A null answer means nobody asked, which must not
     /// stop a write on a machine that does have the class.
     /// </para>
     /// </summary>
@@ -1169,23 +1185,31 @@ public sealed class WmiHardwareController : IHardwareController
     {
         if (BatteryLimitKnownUnsupported) return null;
 
-        var state = await ReadDeviceStateAsync().ConfigureAwait(false);
-        return ParseEnum<BatteryChargeMode>(state, "batteryLimit");
+        // Read from the answer even when it is a refusal: the battery does not depend on the gaming class, and the
+        // worker attaches it to a failed device-state read.
+        var response = await SendAsync(WmiWorkerCommand.ReadDeviceState).ConfigureAwait(false);
+        NoteBatteryLimitDetail(response?.Data);
+        return ParseEnum<BatteryChargeMode>(response?.Data, "batteryLimit");
     }
 
-    public async Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode)
-    {
-        if (BatteryLimitKnownUnsupported) return false;
+    public async Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode) =>
+        (await ApplyBatteryChargeModeAsync(mode).ConfigureAwait(false)).Applied;
 
-        var result = await ApplyAsync(
+    /// <inheritdoc />
+    public async Task<ReadBackResult> ApplyBatteryChargeModeAsync(BatteryChargeMode mode)
+    {
+        if (BatteryLimitKnownUnsupported)
+            return ReadBackResult.Unsupported(ReadBackPolicy.BatteryLimit, "WMID_GUID5 is not registered on this machine");
+
+        return await ApplyAsync(
             ReadBackPolicy.BatteryLimit,
             write: () => WriteOrThrowAsync(WmiWorkerCommand.SetBatteryLimit,
                 new JsonObject { ["mode"] = (int)mode }),
             readBack: GetBatteryChargeModeAsync,
             matches: observed => observed == mode,
-            requested: mode.ToString()).ConfigureAwait(false);
-
-        return result.Applied;
+            requested: mode.ToString(),
+            // uReturn is the firmware's status, which acer-wmi-battery does not even look at: the value decides.
+            readBackAfterRefusal: true).ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------- plumbing

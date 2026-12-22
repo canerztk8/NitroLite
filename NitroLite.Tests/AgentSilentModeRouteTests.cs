@@ -523,10 +523,13 @@ public class AgentSilentModeRouteTests
         public void Dispose() => Vm.Dispose();
     }
 
-    private static async Task<Session> SilentSessionAsync(AppSettings? settings = null)
+    private static async Task<Session> SilentSessionAsync(AppSettings? settings = null, bool agentAvailable = true,
+        bool fanWriteSucceeds = true)
     {
         settings ??= new AppSettings();
         var agent = SilentAgent();
+        agent.IsAvailable = agentAvailable;
+        agent.FanWriteSucceeds = fanWriteSucceeds; // no helper is started at launch, so the agent gets the write
         var power = new FakePowerMode();
         var hybrid = Hybrid(agent, Helper(connected: false), power);
         var vm = new MainViewModel(settings, hybrid, new FakeSnapshot(),
@@ -588,6 +591,129 @@ public class AgentSilentModeRouteTests
         Assert.False(vm.ShowWindowsPowerModeNote);
         Assert.Empty(session.Power.Writes);
         Assert.DoesNotContain(session.Agent.Writes, w => w.StartsWith("mode:", StringComparison.Ordinal));
+        Assert.Equal(vm.Labels.ModeCardsChangedPickAgain, vm.Status); // the click did nothing, and the page says so
+    }
+
+    [Fact]
+    public async Task AWindowsCardClick_WhileTheServiceIsSilent_KeepsTheOwedAcerMode()
+    {
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState { IsActive = true, RestoreFan = false, SavedMode = OperatingMode.Quiet }
+        };
+        using var session = await SilentSessionAsync(settings);
+
+        await session.Vm.ApplyModeFromTrayAsync(OperatingMode.Extreme);
+
+        // The slider moved, but the firmware still holds the mode the dead game left: that part is still owed.
+        Assert.Equal(new[] { WindowsPowerSlider.BestPerformance }, session.Power.Writes);
+        Assert.NotNull(settings.GameSessionRecovery);
+        Assert.True(settings.GameSessionRecovery!.RestoreMode);
+
+        // It was announced when this session began; after the user's own pick the next launch waits without a word.
+        Assert.True(settings.GameSessionRecovery.WaitsQuietly);
+        using var next = await SilentSessionAsync(settings);
+        Assert.Equal(0, next.Vm.RecoveryIncompleteNotes);
+        Assert.True(settings.GameSessionRecovery!.RestoreMode);
+    }
+
+    /// <summary>A real record owes the fan too, and with no backend at all the fan waits for the same service.</summary>
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    public async Task ARecordWaitingForTheSilentService_IsAnnouncedUntilTheUserPicksAMode(
+        bool fanOwed, bool agentAvailable, bool picked)
+    {
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState
+            {
+                IsActive = true, RestoreFan = fanOwed, SavedMode = OperatingMode.Quiet, WaitsQuietly = picked
+            }
+        };
+        using var session = await SilentSessionAsync(settings, agentAvailable);
+
+        Assert.Equal(picked ? 0 : 1, session.Vm.RecoveryIncompleteNotes);
+        Assert.True(settings.GameSessionRecovery!.RestoreMode);
+        Assert.Equal(fanOwed, settings.GameSessionRecovery.RestoreFan);
+    }
+
+    [Fact]
+    public async Task AFanTheMachineRefused_IsStillAnnounced_AfterTheUserPickedAMode()
+    {
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState
+            {
+                IsActive = true, RestoreMode = false, RestoreFan = true, SavedFan = FanMode.Max, WaitsQuietly = true
+            }
+        };
+        using var session = await SilentSessionAsync(settings, agentAvailable: false);
+
+        Assert.Equal(1, session.Vm.RecoveryIncompleteNotes);
+    }
+
+    /// <summary>The mode may wait quietly, but the fan was tried and refused, and that is not the service's silence.</summary>
+    [Fact]
+    public async Task AFanRefusedWhileTheModeWaits_IsStillAnnounced_AfterTheUserPickedAMode()
+    {
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState
+            {
+                IsActive = true, RestoreFan = true, SavedMode = OperatingMode.Quiet, SavedFan = FanMode.Max, WaitsQuietly = true
+            }
+        };
+        using var session = await SilentSessionAsync(settings, fanWriteSucceeds: false);
+
+        Assert.True(settings.GameSessionRecovery!.RestoreMode);
+        Assert.True(settings.GameSessionRecovery.RestoreFan);
+        Assert.Equal(1, session.Vm.RecoveryIncompleteNotes);
+    }
+
+    [Fact]
+    public async Task OnlyTheUsersOwnPick_SilencesAKeptRecord()
+    {
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState { IsActive = true, RestoreFan = false, SavedMode = OperatingMode.Quiet }
+        };
+        using var session = await SilentSessionAsync(settings);
+
+        await session.Vm.ApplyModeAsync(OperatingMode.Quiet, remember: false); // the stopped-fan protection
+        Assert.NotEmpty(session.Power.Writes);
+        Assert.False(settings.GameSessionRecovery!.WaitsQuietly);
+    }
+
+    [Fact]
+    public async Task ARunningGamesRecord_IsNotSilencedByAModePick()
+    {
+        var settings = new AppSettings();
+        using var session = await SilentSessionAsync(settings);
+        settings.GameSessionRecovery = new GameSessionRecoveryState { IsActive = true, RestoreMode = true, RestoreFan = true };
+
+        await session.Vm.ApplyModeAsync(OperatingMode.Extreme);
+
+        Assert.NotEmpty(session.Power.Writes);
+        Assert.False(settings.GameSessionRecovery.WaitsQuietly);
+    }
+
+    [Fact]
+    public async Task ARecordTheSilentServiceKeepsWaiting_IsLoggedOnce_NotAtEveryRetry()
+    {
+        var settings = new AppSettings
+        {
+            GameSessionRecovery = new GameSessionRecoveryState { IsActive = true, RestoreFan = false, SavedMode = OperatingMode.Quiet }
+        };
+        using var session = await SilentSessionAsync(settings);
+        Assert.Equal(1, session.Vm.SilentRecoveryNotes);
+
+        for (int i = 0; i < 95; i++) await session.Vm.RefreshTelemetryAsync(); // three retries
+
+        Assert.True(settings.GameSessionRecovery!.RestoreMode);
+        Assert.Equal(1, session.Vm.SilentRecoveryNotes);
     }
 
     [Fact]

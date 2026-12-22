@@ -46,7 +46,13 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     private readonly object _wmiCreationGate = new();
     private volatile IHardwareController? _wmi;
     private bool _wmiCreated;
-    private bool _disposed;
+    private volatile bool _disposed;
+
+    // The last completed answer of the service check (null before the first) and the check running for callers that
+    // do not wait. Telemetry, the fan loop and the window all read these.
+    private readonly object _healthGate = new();
+    private bool? _lastServiceAnswer;
+    private Task<bool>? _serviceCheck;
 
     /// <summary>
     /// <paramref name="wmiFactory"/> returns the direct-WMI backend, or null when this build or this session must not
@@ -159,6 +165,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     public Func<bool> IsElevated { get; set; } = MemoryCleanerService.IsRunningAsAdministrator;
 
+    /// <summary>Whether the Care Center service runs: one service-manager query, no connection. Replaced by the tests.</summary>
+    internal Func<bool> CareCenterRunning { get; init; } = () => CareCenterProbe.Read().Available;
+
     /// <summary>
     /// True when a hardware call may start the elevated helper (and so raise a UAC prompt), per <see cref="IElevationControl"/>. The view model clears it
     /// while the window starts up, so the start-up reads, recoveries and restores never prompt on their own; it is set
@@ -215,7 +224,14 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     private Task<IHardwareController> ResolveForReadAsync() => ResolveAsync(AllowElevation && StartHelperForReads);
 
-    private async Task<IHardwareController> ResolveAsync(bool mayStart)
+    /// <summary>
+    /// The read choice for a capability scan, which always hears the service's real answer: it decides the mode route
+    /// until the next scan, and the user's "rescan" exists to find a service that has come back.
+    /// </summary>
+    private Task<IHardwareController> ResolveForScanAsync() =>
+        ResolveAsync(AllowElevation && StartHelperForReads, waitForService: true);
+
+    private async Task<IHardwareController> ResolveAsync(bool mayStart, bool waitForService = false)
     {
         if (!_useDirectWmi())
         {
@@ -223,7 +239,11 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return _agent;
         }
 
-        if (await _serviceHealthy().ConfigureAwait(false))
+        // Not waiting is only safe when the helper is already there to take the call.
+        var healthy = !waitForService && _wmi is { IsAvailable: true }
+            ? await ServiceHealthyWithoutStallingAsync().ConfigureAwait(false)
+            : await AskServiceAsync().ConfigureAwait(false);
+        if (healthy)
         {
             SetActive(false);
             return _agent;
@@ -238,6 +258,77 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         SetActive(true);
         return wmi;
+    }
+
+    /// <summary>The awaited service check. Every decision about the mode route uses this: a stale answer would misplace writes.</summary>
+    private async Task<bool> AskServiceAsync()
+    {
+        var healthy = await _serviceHealthy().ConfigureAwait(false);
+        RememberServiceAnswer(healthy);
+        return healthy;
+    }
+
+    private void RememberServiceAnswer(bool healthy)
+    {
+        lock (_healthGate) _lastServiceAnswer = healthy;
+    }
+
+    private bool ServiceLastSaidNo
+    {
+        get { lock (_healthGate) return _lastServiceAnswer == false; }
+    }
+
+    /// <summary>
+    /// The service check for calls that have another way to be served. An absent or silent service takes 2-4 s to say
+    /// no again, so once it has said no, an answer that is not there at once counts as no while the check carries on.
+    /// After a yes (or before any answer) the caller waits: a busy service must not be moved to WMI.
+    /// </summary>
+    private Task<bool> ServiceHealthyWithoutStallingAsync()
+    {
+        if (!ServiceLastSaidNo) return AskServiceAsync();
+
+        var check = CheckServiceInBackground();
+        return check.IsCompleted ? check : Task.FromResult(false);
+    }
+
+    /// <summary>Starts a service check, or returns the one still running: at most one at a time. Never faults.</summary>
+    private Task<bool> CheckServiceInBackground()
+    {
+        TaskCompletionSource<bool> answer;
+        lock (_healthGate)
+        {
+            if (_serviceCheck is { IsCompleted: false }) return _serviceCheck;
+            answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _serviceCheck = answer.Task;
+        }
+
+        // Outside the gate: a check that answers at once completes the task before it is returned.
+        _ = RunServiceCheckAsync(answer);
+        return answer.Task;
+    }
+
+    private async Task RunServiceCheckAsync(TaskCompletionSource<bool> answer)
+    {
+        var healthy = false;
+        try
+        {
+            if (!_disposed) healthy = await AskServiceAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            RememberServiceAnswer(false);
+            AppLog.Warn("The Acer service check failed", ex.Message);
+        }
+        finally
+        {
+            answer.TrySetResult(healthy);
+        }
+    }
+
+    /// <summary>The newest background check, so a test can wait for it.</summary>
+    internal Task PendingServiceCheck
+    {
+        get { lock (_healthGate) return _serviceCheck ?? Task.CompletedTask; }
     }
 
     /// <summary>
@@ -282,7 +373,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (!_useDirectWmi()) return false;
         if (!IsElevated()) return false;
         if (!await PreferModeAndTelemetryWmiAsync().ConfigureAwait(false) &&
-            await _serviceHealthy().ConfigureAwait(false)) return false;
+            await AskServiceAsync().ConfigureAwait(false)) return false;
 
         bool started = await StartDirectWmiAsync().ConfigureAwait(false);
         if (started) AppLog.Info("Direct WMI was enabled at startup", "The process is already elevated; UAC was not asked.");
@@ -329,7 +420,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     {
         // The profile decides whether fans are shown, so the first scan waits for it (once, like the writes do).
         await WaitForModelProfileOnceAsync().ConfigureAwait(false);
-        var backend = await ResolveForReadAsync().ConfigureAwait(false);
+        var backend = await ResolveForScanAsync().ConfigureAwait(false);
         var capabilities = await backend.GetCapabilitiesAsync().ConfigureAwait(false);
 
         // The service refuses the mode capability on these models; the connected helper answers it. Fan, charge-limit
@@ -409,9 +500,17 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             }
         }
 
-        if (capabilities.BatteryChargeLimit || !_activeIsWmi) return capabilities;
+        if (capabilities.BatteryChargeLimit) return capabilities;
 
-        var mode = await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false);
+        // The other provider. Care Center is a service of its own: it is asked behind direct WMI, and also when the Acer
+        // service is silent, because that scan ends before it reaches Care Center. A connected helper stands in for a
+        // silent Care Center; the scan never creates or starts one. Without the Care Center service the connection could only
+        // time out, so a silent machine is not kept waiting for it.
+        BatteryChargeMode? mode = null;
+        if (backend != _agent || (!capabilities.ServiceAvailable && CareCenterRunning()))
+            mode = await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false);
+        if (mode == null && backend == _agent && ConnectedBatteryWmi is { } helper)
+            mode = await helper.GetBatteryChargeModeAsync().ConfigureAwait(false);
         return mode.HasValue ? capabilities with { BatteryChargeLimit = true } : capabilities;
     }
 
@@ -462,8 +561,25 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     private async Task<MonitorData?> GetTelemetryCoreAsync()
     {
         var direct = ConnectedModeAndTelemetryWmi;
-        var primary = direct ?? (_wmi is { IsAvailable: true } && !await _serviceHealthy().ConfigureAwait(false) ? _wmi : _agent);
-        var data = await ReadMonitorDataAsync(primary, fallbackToAgent: direct != null).ConfigureAwait(false);
+        MonitorData? data = null;
+        if (direct != null)
+        {
+            data = await ReadMonitorDataAsync(direct, fallbackToAgent: true).ConfigureAwait(false);
+            // This route never needs the service, but the fan writes do: an old no must not outlive its return.
+            if (ServiceLastSaidNo) _ = CheckServiceInBackground();
+        }
+        else if (_wmi is { IsAvailable: true } wmi)
+        {
+            var primary = await ServiceHealthyWithoutStallingAsync().ConfigureAwait(false) ? _agent : wmi;
+            data = await ReadMonitorDataAsync(primary, fallbackToAgent: false).ConfigureAwait(false);
+        }
+        else if (!AgentSampleWouldStall())
+        {
+            data = await ReadMonitorDataAsync(_agent, fallbackToAgent: false).ConfigureAwait(false);
+            // Nothing else may ask on this route: an empty sample is when to learn that the service has gone.
+            if (data == null) _ = CheckServiceInBackground();
+        }
+
         RememberTelemetry(data);
         if (data != null || _legacyTelemetry == null) return data;
         var now = Environment.TickCount64;
@@ -473,6 +589,12 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (legacy != null) Interlocked.Exchange(ref _nextLegacyPoll, 0);
         return legacy;
     }
+
+    /// <summary>
+    /// True when the service said no last time and has not answered the new check yet: asking it for a sample would
+    /// wait out the same connect (issue 24, a launch without administrator rights).
+    /// </summary>
+    private bool AgentSampleWouldStall() => ServiceLastSaidNo && !CheckServiceInBackground().IsCompleted;
 
     private async Task<MonitorData?> ReadMonitorDataAsync(IHardwareController backend, bool fallbackToAgent)
     {
@@ -1483,16 +1605,16 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     /// <inheritdoc />
     public async Task<bool> SilentModeRouteIsStaleAsync() =>
-        _modeRoute == ScanRoute.AgentSilent && await _serviceHealthy().ConfigureAwait(false);
+        _modeRoute == ScanRoute.AgentSilent && await AskServiceAsync().ConfigureAwait(false);
 
     /// <summary>How long a scan waits before it asks a silent service once more; the client's first backoff is one second.</summary>
     public TimeSpan SilentRecheckDelay { get; init; } = TimeSpan.FromMilliseconds(1200);
 
     private async Task<bool> ServiceAnswersAfterOneRetryAsync()
     {
-        if (await _serviceHealthy().ConfigureAwait(false)) return true;
+        if (await AskServiceAsync().ConfigureAwait(false)) return true;
         if (SilentRecheckDelay > TimeSpan.Zero) await Task.Delay(SilentRecheckDelay).ConfigureAwait(false);
-        return await _serviceHealthy().ConfigureAwait(false);
+        return await AskServiceAsync().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1522,7 +1644,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // A one-shot command can precede the first scan. A running helper, or a command that is allowed to start one
         // (an elevated process, or the CLI/MCP invocation that is itself the request), keeps the Acer route; only a
         // command that would have to raise a prompt on its own stays on Windows. The helper is never launched for it.
-        if (await _serviceHealthy().ConfigureAwait(false)) return false;
+        if (await AskServiceAsync().ConfigureAwait(false)) return false;
         if (_wmi is { IsAvailable: true }) return false;
         return !(AllowElevation && (IsElevated() || StartHelperForReads));
     }
@@ -1631,7 +1753,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 .ConfigureAwait(false);
         }
 
-        bool serviceHealthy = await _serviceHealthy().ConfigureAwait(false);
+        bool serviceHealthy = await AskServiceAsync().ConfigureAwait(false);
 
         if (serviceHealthy && !wantsZones)
         {
@@ -1927,7 +2049,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// AN16-61 report shows a machine whose limit is provided and controlled by Acer Care Center, so the WMI answer is
     /// "not registered" and the dashboard hid a battery card that NitroSense was happily driving. Care Center is a
     /// separate loopback service from AASSvc, so it answers here even with the Acer service silent — asking it before
-    /// reporting "no limit" is what makes the capability line and the card agree with the hardware.
+    /// reporting "no limit" is what makes the capability line and the card agree with the hardware. The other way round
+    /// too: with the Acer service healthy and Care Center silent, an already connected helper answers.
     /// </remarks>
     public Task<BatteryChargeMode?> GetBatteryChargeModeAsync() =>
         History.TraceAsync(() => GetBatteryChargeModeCoreAsync());
@@ -1936,9 +2059,33 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     {
         var backend = await ResolveForReadAsync().ConfigureAwait(false);
         var mode = await backend.GetBatteryChargeModeAsync().ConfigureAwait(false);
-        if (mode.HasValue || !_activeIsWmi) return mode;
+        if (mode.HasValue) return mode;
+        if (backend != _agent) return await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false);
 
-        return await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false);
+        // Care Center did not answer. A helper that is already connected can read the limit; none is started for it.
+        return ConnectedBatteryWmi is { } helper
+            ? await helper.GetBatteryChargeModeAsync().ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>The connected direct-WMI helper for the charge limit, or null. Never creates or starts one.</summary>
+    private IHardwareController? ConnectedBatteryWmi =>
+        _useDirectWmi() && _wmi is { IsAvailable: true } wmi &&
+        wmi is not IBatteryLimitWriter { BatteryLimitKnownUnsupported: true }
+            ? wmi
+            : null;
+
+    /// <summary>
+    /// One direct-WMI write. Applied means read back; Unverified means the firmware took it and nothing could be read.
+    /// </summary>
+    private static async Task<(bool Applied, bool Unverified)> WriteBatteryOverWmiAsync(
+        IHardwareController wmi, BatteryChargeMode mode)
+    {
+        if (wmi is not IBatteryLimitWriter writer)
+            return (await wmi.SetBatteryChargeModeAsync(mode).ConfigureAwait(false), false);
+
+        var result = await writer.ApplyBatteryChargeModeAsync(mode).ConfigureAwait(false);
+        return (result.Applied, result.Unverifiable);
     }
 
     public Task<bool> SetBatteryChargeModeAsync(BatteryChargeMode mode) =>
@@ -1946,22 +2093,89 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     private async Task<bool> SetBatteryChargeModeCoreAsync(BatteryChargeMode mode)
     {
-        var backend = await ResolveAsync().ConfigureAwait(false);
+        // Without a running helper a Care Center that answers takes the write, even while the Acer service is silent:
+        // resolving the backend would start the helper, and that is an administrator prompt nobody needs.
+        bool? careCenterAnswers = _wmi is { IsAvailable: true }
+            ? null
+            : (await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false)).HasValue;
+        var backend = careCenterAnswers == true ? _agent : await ResolveAsync().ConfigureAwait(false);
 
-        // The direct-WMI backend already reads the limit back through ReadBackPolicy, so a true answer from it is a
-        // confirmed answer and needs no second look.
-        if (_activeIsWmi && await backend.SetBatteryChargeModeAsync(mode).ConfigureAwait(false))
+        if (backend == _agent)
+        {
+            // Asked once before the write: every call to a Care Center that hangs costs its whole time limit, and the
+            // caller holds the write gate meanwhile.
+            careCenterAnswers ??= (await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false)).HasValue;
+
+            if (careCenterAnswers == true || ConnectedBatteryWmi == null)
+            {
+                if (await _agent.SetBatteryChargeModeAsync(mode).ConfigureAwait(false))
+                    return await ConfirmServiceBatteryAsync(mode).ConfigureAwait(false);
+
+                if (careCenterAnswers != true) return false;
+
+                // Care Center reads the value back the moment it accepts a write, and may still report the old one then.
+                await Task.Delay(ReadBackPolicy.SettleDelay).ConfigureAwait(false);
+                if (await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false) is { } settled)
+                    return JudgeBattery(mode, settled, "Acer Care Center did not confirm the write and reports another limit");
+            }
+
+            // WMI is written only when Care Center cannot answer at all and a helper is already there.
+            if (ConnectedBatteryWmi is not { } helper) return false;
+
+            var (helperApplied, helperUnverified) = await WriteBatteryOverWmiAsync(helper, mode).ConfigureAwait(false);
+            if (helperApplied) SessionVerification.Shared.Confirm(ReadBackPolicy.BatteryLimit);
+            return helperApplied || helperUnverified;
+        }
+
+        // The direct-WMI backend already reads the limit back through ReadBackPolicy, so an applied answer from it is
+        // a confirmed answer and needs no second look.
+        var (applied, unverified) = await WriteBatteryOverWmiAsync(backend, mode).ConfigureAwait(false);
+        if (applied)
         {
             SessionVerification.Shared.Confirm(ReadBackPolicy.BatteryLimit);
             return true;
         }
 
-        // Only the direct-WMI path has a second provider to ask. On the service path the answer already came from
-        // Care Center, and asking it again would just repeat the same refusal.
-        if (!_activeIsWmi) return false;
-        if (!await _agent.SetBatteryChargeModeAsync(mode).ConfigureAwait(false)) return false;
+        // Care Center was asked before the write and did not answer; two more calls would only wait for it again.
+        if (careCenterAnswers == false) return unverified;
 
-        return await ConfirmServiceBatteryAsync(mode).ConfigureAwait(false);
+        bool accepted = await _agent.SetBatteryChargeModeAsync(mode).ConfigureAwait(false);
+        await Task.Delay(ReadBackPolicy.SettleDelay).ConfigureAwait(false);
+
+        // Where the firmware can be read, its value has the last word over Care Center's. BatteryControl cannot express
+        // Adaptive, so it cannot judge that one.
+        if (mode != BatteryChargeMode.Adaptive &&
+            await backend.GetBatteryChargeModeAsync().ConfigureAwait(false) is { } firmware)
+            return JudgeBattery(mode, firmware, "the firmware still reports another limit after the write");
+
+        if (accepted) return await ConfirmServiceBatteryAsync(mode).ConfigureAwait(false);
+
+        // Care Center did not take it, but its answer still counts. Without one, a write the firmware took and nobody
+        // can read stays unverified, as the policy's note already says.
+        return await _agent.GetBatteryChargeModeAsync().ConfigureAwait(false) is { } reported
+            ? JudgeBattery(mode, reported, "Acer Care Center reports another limit after the write")
+            : unverified;
+    }
+
+    /// <summary>Confirms or records a mismatch for a charge limit that could be read.</summary>
+    private static bool JudgeBattery(BatteryChargeMode requested, BatteryChargeMode observed, string mismatch)
+    {
+        if (observed == requested)
+        {
+            SessionVerification.Shared.Confirm(ReadBackPolicy.BatteryLimit);
+            return true;
+        }
+
+        SessionVerification.Shared.Mark(new VerificationNote
+        {
+            Control = ReadBackPolicy.BatteryLimit,
+            Verdict = ControlVerdict.Mismatch,
+            Requested = requested.ToString(),
+            Observed = observed.ToString(),
+            Detail = mismatch
+        });
+
+        return false;
     }
 
     /// <summary>
@@ -2001,22 +2215,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             return true;
         }
 
-        if (actual == mode)
-        {
-            SessionVerification.Shared.Confirm(ReadBackPolicy.BatteryLimit);
-            return true;
-        }
-
-        SessionVerification.Shared.Mark(new VerificationNote
-        {
-            Control = ReadBackPolicy.BatteryLimit,
-            Verdict = ControlVerdict.Mismatch,
-            Requested = mode.ToString(),
-            Observed = actual.ToString(),
-            Detail = "Acer Care Center accepted the write and still reports the previous limit"
-        });
-
-        return false;
+        return JudgeBattery(mode, actual, "Acer Care Center accepted the write and still reports the previous limit");
     }
 
     public void Dispose()

@@ -489,14 +489,15 @@ public class CleanupA2Tests
         var rescan = new FakeRescan(() => { });
         var key = new StopStartKey();
         var setup = new FakeSetup { EnableResult = new PlatformSetupResult(ok, "x", live) };
-        using var vm = new MainViewModel(new AppSettings { NitroKeyEnabled = true }, hardware, null, TempSettingsPath(),
-            rescan: rescan, nitroKey: key, platformSetup: setup);
+        // The published profile table is not fetched: a download that finished in the middle of the test rescanned too,
+        // and the count came out one too high on CI.
+        using var vm = new MainViewModel(new AppSettings { NitroKeyEnabled = true, AutoUpdateCheck = false }, hardware, null,
+            TempSettingsPath(), rescan: rescan, nitroKey: key, platformSetup: setup);
         await vm.InitializeAsync();
         await Task.Delay(500); // let start-up finish its own rescans first
         var before = rescan.Resets;
 
-        vm.EnablePredatorV4Command.Execute(null);
-        await Task.Delay(500);
+        await vm.EnablePredatorV4Command.ExecuteAsync(null);
 
         Assert.Equal(live ? new[] { "stop", "start" } : Array.Empty<string>(), key.Calls);
         Assert.Equal(expectRescan ? 1 : 0, rescan.Resets - before);

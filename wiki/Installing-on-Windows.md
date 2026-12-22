@@ -41,7 +41,8 @@ and refuses a file that does not match. The digest proves the file matches the r
 - **Acer's software is optional.** If `AcerAgentService` (part of NitroSense) is installed, NitroLite uses it and never
   asks for administrator rights. Without it NitroLite talks to the firmware directly and asks once per session; see
   **[Without Acer's software](https://github.com/canerztk8/NitroLite/wiki/Without-Acer-Software)**. Acer Care Center is
-  only needed for the 80 % charge limit on firmware without `WMID_GUID5`.
+  only needed for the 80 % charge limit on firmware without `WMID_GUID5`, or while NitroLite's direct control is not
+  running.
 - **Tested on** an Acer Nitro 16 AN16-41. Other Nitro and Predator models work as far as their firmware allows; see
   **[Compatibility](https://github.com/canerztk8/NitroLite/wiki/Compatibility)**.
 

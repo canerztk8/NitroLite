@@ -17,6 +17,7 @@ public class LifecycleRecoveryTests
             SavedAcBoost = CpuBoostMode.Efficient,
             SavedFan = FanMode.Custom,
             SavedMouseProfile = 3,
+            WaitsQuietly = true,
             Timestamp = DateTime.UtcNow
         };
 
@@ -29,6 +30,8 @@ public class LifecycleRecoveryTests
         Assert.Equal(CpuBoostMode.Efficient, restored.SavedAcBoost);
         Assert.Equal(FanMode.Custom, restored.SavedFan);
         Assert.Equal(3, restored.SavedMouseProfile);
+        Assert.True(restored.WaitsQuietly);
+        Assert.False(JsonSerializer.Deserialize<GameSessionRecoveryState>("{}")!.WaitsQuietly); // an older record
         Assert.Equal(original.Timestamp.ToString("s"), restored.Timestamp.ToString("s"));
     }
 

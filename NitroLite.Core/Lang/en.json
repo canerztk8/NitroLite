@@ -945,5 +945,6 @@
   "Daha az güç harcar; pil daha uzun gider.": "Uses less power; the battery lasts longer.",
   "Windows'un önerdiği denge.": "Windows' recommended balance.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Uses more power; runs faster.",
-  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "The Windows power mode did not change. If the active power plan is not Balanced, Windows may refuse this setting (Settings › System › Power)."
+  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "The Windows power mode did not change. If the active power plan is not Balanced, Windows may refuse this setting (Settings › System › Power).",
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "The Acer service is answering again; the mode cards changed and your choice was not applied. Pick the mode again."
 }

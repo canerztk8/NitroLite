@@ -76,7 +76,7 @@ public class LinuxHelperLeaveFansTests
                 Assert.Equal("1", root.Peek(Pwm1Enable)?.Trim());
 
                 window.Dispose(); // the window crashed: its fan goes back to the firmware
-                await Phase3Fakes.WaitUntilAsync(() => root.Peek(Pwm1Enable)?.Trim() == "2", 5000);
+                await Phase3Fakes.WaitUntilAsync(() => root.Peek(Pwm1Enable)?.Trim() == "2", 20000);
                 Assert.Equal("2", root.Peek(Pwm1Enable)?.Trim());
             }
             finally
@@ -142,7 +142,7 @@ public class LinuxHelperLeaveFansTests
                 using (var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
                 {
                     socket.Connect(new UnixDomainSocketEndPoint(socketPath));
-                    socket.ReceiveTimeout = 5000;
+                    socket.ReceiveTimeout = 20000;
                     socket.Send(Encoding.UTF8.GetBytes(
                         $"{{\"op\":\"write\",\"path\":\"{Pwm1Enable}\",\"value\":\"1\",\"leaveFans\":{leave}}}\n"));
                     var buffer = new byte[256];
@@ -150,7 +150,7 @@ public class LinuxHelperLeaveFansTests
                     Assert.Contains("\"ok\":true", Encoding.UTF8.GetString(buffer, 0, read));
                 }
 
-                await Phase3Fakes.WaitUntilAsync(() => root.Peek(Pwm1Enable)?.Trim() == "2", 5000);
+                await Phase3Fakes.WaitUntilAsync(() => root.Peek(Pwm1Enable)?.Trim() == "2", 20000);
                 Assert.Equal("2", root.Peek(Pwm1Enable)?.Trim());
             }
             finally

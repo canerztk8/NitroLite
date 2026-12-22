@@ -945,5 +945,6 @@
   "Daha az güç harcar; pil daha uzun gider.": "Потребляет меньше энергии; батарея держится дольше.",
   "Windows'un önerdiği denge.": "Баланс, рекомендованный Windows.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Потребляет больше энергии; работает быстрее.",
-  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Режим питания Windows не изменился. Если активная схема электропитания не «Сбалансированная», Windows может отклонить эту настройку (Параметры › Система › Питание)."
+  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Режим питания Windows не изменился. Если активная схема электропитания не «Сбалансированная», Windows может отклонить эту настройку (Параметры › Система › Питание).",
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Служба Acer снова отвечает; карточки режимов изменились, и ваш выбор не применён. Выберите режим ещё раз."
 }

@@ -140,9 +140,9 @@ NitroLite will not take it for you.
 - **No usage tracking.** NitroLite contacts GitHub to check for updates, and you can turn that off. While the update
   check is on, a laptop whose firmware ignores a write (a fan or mode setting, the keyboard colour) also sends one small
   diagnostic report for each control that failed, to `https://nitro-telemetry.canerozturk.workers.dev/report`. It
-  contains the model, the board, the BIOS version, the control and transport that failed, and the names of the WMI
-  methods the board offers. Nothing is sent while the update check is off, and every report that is sent is a line in
-  the log.
+  contains the model, the board, the BIOS version, the control and transport that failed, the names of the WMI methods
+  the board offers and the time. Nothing is sent while the update check is off, and every report the server answers is
+  a line in the log.
 
 → **[Trust and code signing](https://github.com/canerztk8/NitroLite/wiki/Trust-and-Code-Signing)**
 

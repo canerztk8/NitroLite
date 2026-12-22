@@ -96,7 +96,7 @@ digest check; see **[Trust and code signing](https://github.com/canerztk8/NitroL
 ## Resources
 
 About a 21 MB download, roughly 70 MB of RAM in the tray and about 0.2 % of one core at idle. No Electron, no background
-service, no kernel driver and no telemetry.
+service, no kernel driver and no usage tracking.
 
 ---
 

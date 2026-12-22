@@ -20,7 +20,8 @@ namespace NitroLite.Tests;
 /// </remarks>
 public class CleanupA3LightingTests
 {
-    private const int Settle = 3000;
+    // Ten seconds, as in CleanupA1Tests: a loaded CI runner has missed three. Only a real failure waits that long.
+    private const int Settle = 10000;
 
     // ---------------------------------------------------------------- L1. WAVE up/down
 

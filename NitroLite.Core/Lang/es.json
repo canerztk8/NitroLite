@@ -945,5 +945,6 @@
   "Daha az güç harcar; pil daha uzun gider.": "Consume menos energía; la batería dura más.",
   "Windows'un önerdiği denge.": "El equilibrio que recomienda Windows.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Consume más energía; funciona más rápido.",
-  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "El modo de energía de Windows no cambió. Si el plan de energía activo no es Equilibrado, Windows puede rechazar este ajuste (Configuración › Sistema › Inicio/apagado y batería)."
+  "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "El modo de energía de Windows no cambió. Si el plan de energía activo no es Equilibrado, Windows puede rechazar este ajuste (Configuración › Sistema › Inicio/apagado y batería).",
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "El servicio de Acer vuelve a responder; las tarjetas de modo han cambiado y su elección no se aplicó. Elija el modo de nuevo."
 }

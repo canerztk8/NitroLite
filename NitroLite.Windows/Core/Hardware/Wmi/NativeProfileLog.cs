@@ -92,7 +92,7 @@ internal static class NativeProfileLog
 
     internal static string AgentDetail(OperatingMode target, bool setOk, OperatingMode? readBack) =>
         $"target {target}; route Acer agent service; set {(setOk ? "accepted" : "refused")}; " +
-        $"read-back {(readBack?.ToString() ?? "no answer")}; result: " +
+        $"read-back {(readBack?.ToString() ?? (setOk ? "no answer" : "skipped"))}; result: " +
         (setOk && readBack == target ? "mode read-back matched." : "NOT applied.");
 
     /// <summary>

@@ -309,6 +309,41 @@ public class SettingsPageReworkTests
         Assert.Equal($"https://github.com/sponsors/{UpdateService.Owner}", SupportLinks.Sponsors);
     }
 
+    /// <summary>
+    /// The signature in the header opened a repository under an account that does not exist, which anyone could have
+    /// registered. Every address of this project in the shipped sources names the account the update check trusts.
+    /// </summary>
+    [Fact]
+    public void EveryProjectAddressInTheSources_NamesTheAccountTheUpdateCheckTrusts()
+    {
+        var own = new System.Text.RegularExpressions.Regex(
+            $@"github(?:usercontent)?\.com/([A-Za-z0-9-]+)/{UpdateService.Repository}\b");
+        var seen = 0;
+
+        foreach (var project in new[] { "Core", "Desktop", "Linux", "Windows" })
+        {
+            var root = Path.Combine(RepoRoot(), "NitroLite." + project);
+            foreach (var file in Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories))
+            {
+                if (Path.GetExtension(file) is not (".cs" or ".axaml" or ".json")) continue;
+                var relative = Path.GetRelativePath(root, file);
+                if (relative.StartsWith("obj", StringComparison.Ordinal) ||
+                    relative.StartsWith("bin", StringComparison.Ordinal)) continue;
+
+                foreach (System.Text.RegularExpressions.Match match in own.Matches(File.ReadAllText(file)))
+                {
+                    seen++;
+                    Assert.True(match.Groups[1].Value == UpdateService.Owner, $"{file}: {match.Value}");
+                }
+            }
+        }
+
+        Assert.True(seen > 0, "no project address was found; the pattern no longer matches anything");
+
+        var window = File.ReadAllText(Path.Combine(RepoRoot(), "NitroLite.Desktop", "Views", "MainWindow.axaml.cs"));
+        Assert.Contains("var url = SupportLinks.Repository;", window, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheSupportButtons_OpenTheirAddresses()
     {

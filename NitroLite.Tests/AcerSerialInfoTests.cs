@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using NitroLite.Core;
+using NitroLite.Desktop.ViewModels;
 using Xunit;
 
 namespace NitroLite.Tests;
@@ -86,6 +90,83 @@ public class AcerSerialInfoTests
     {
         Assert.Equal(expectedPlaceholder, AcerSerialInfo.IsPlaceholderSerial(raw));
     }
+
+    private static MainViewModel Page(Func<(string Serial, string Snid)> reader) =>
+        new(new AppSettings { AutoUpdateCheck = false }, null, null,
+            Path.Combine(Path.GetTempPath(), "nitrolite-serial-" + Guid.NewGuid().ToString("N") + ".json"))
+        { DeviceSerialReader = reader };
+
+    [Fact]
+    public async Task ASerialReadThatHangs_DoesNotHoldThePage_AndShowsUpWhenItAnswers()
+    {
+        using var gate = new ManualResetEventSlim();
+        using var vm = Page(() => { gate.Wait(TimeSpan.FromSeconds(30)); return ("SERIAL", "SNID"); });
+        var raised = new System.Collections.Concurrent.ConcurrentBag<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        Assert.Equal("", vm.DeviceSerialNumber); // returns while the read is still waiting
+        Assert.False(vm.HasDeviceSnid);
+
+        gate.Set();
+        await Phase3Fakes.WaitUntilAsync(() => raised.Contains(nameof(vm.HasDeviceSnid)));
+
+        Assert.Equal("SERIAL", vm.DeviceSerialNumber);
+        Assert.Equal("SNID", vm.DeviceSnid);
+        Assert.Contains(nameof(vm.DeviceSerialNumber), raised);
+        Assert.Contains(nameof(vm.HasDeviceSerialNumber), raised);
+        Assert.Contains(nameof(vm.DeviceSnid), raised);
+    }
+
+    [Fact]
+    public async Task ASerialReadThatFails_IsNotRemembered_AndIsAskedAgain()
+    {
+        int calls = 0;
+        using var vm = Page(() => Interlocked.Increment(ref calls) == 1
+            ? throw new InvalidOperationException("the repository is busy")
+            : ("SERIAL", "SNID"));
+
+        await Phase3Fakes.WaitUntilAsync(() => vm.DeviceSerialNumber == "SERIAL");
+
+        Assert.Equal(2, calls);
+    }
+
+    /// <summary>
+    /// The serial stays on the page and the clipboard. A report test cannot see a leak under another label, because it
+    /// feeds made-up SMBIOS rows, so the rule is held here: one consumer, and it never hands the value to a log.
+    /// </summary>
+    [Fact]
+    public void OnlyTheSettingsPage_ReadsTheSerial_AndItIsNeverLogged()
+    {
+        var root = RepoRoot();
+        var consumers = new List<string>();
+        foreach (var project in new[] { "Core", "Desktop", "Linux", "Windows" })
+        {
+            var dir = Path.Combine(root, "NitroLite." + project);
+            foreach (var file in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(dir, file);
+                if (relative.StartsWith("obj", StringComparison.Ordinal) || relative.StartsWith("bin", StringComparison.Ordinal)) continue;
+
+                var source = File.ReadAllText(file);
+                if (source.Contains("AcerSerialInfo", StringComparison.Ordinal)) consumers.Add(Path.GetFileName(file));
+                foreach (var line in source.Split('\n'))
+                {
+                    if (!line.Contains("AppLog.", StringComparison.Ordinal)) continue;
+                    Assert.DoesNotContain("DeviceSerial", line, StringComparison.Ordinal);
+                    Assert.DoesNotContain("DeviceSnid", line, StringComparison.Ordinal);
+                }
+            }
+        }
+
+        consumers.Sort(StringComparer.Ordinal);
+        Assert.Equal(new[] { "AcerSerialInfo.cs", "MainViewModel.cs" }, consumers);
+    }
+
+    [Theory]
+    [InlineData("SNID=12345678901")]
+    [InlineData("snid: 12345678901")]
+    public void ASnidLabel_IsRedactedInSnapshots(string text) =>
+        Assert.DoesNotContain("12345678901", NitroLite.Core.Hardware.Snapshot.SnapshotRedaction.Scrub(text), StringComparison.Ordinal);
 
     [Fact]
     public void SettingsView_BindsLocalizedSerialAndSnidRows()

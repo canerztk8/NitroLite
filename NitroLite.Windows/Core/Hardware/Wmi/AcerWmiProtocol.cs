@@ -663,7 +663,7 @@ public static class AcerWmiProtocol
         return null;
     }
 
-    private static bool TryConvertUnsigned(object? raw, out ulong value)
+    internal static bool TryConvertUnsigned(object? raw, out ulong value)
     {
         switch (raw)
         {
@@ -698,9 +698,9 @@ public static class AcerWmiProtocol
     }
 
     /// <summary>
-    /// The four-byte buffer <c>SetBatteryHealthControl</c> takes on <c>WMID_GUID5</c>: the mode in byte 0 and three
-    /// reserved bytes. This is the shape the Linux <c>acer-wmi-battery</c> driver sends and the one the firmware
-    /// documents; the scalar form some builds expose is handled separately by the executor.
+    /// The four-byte buffer of the legacy, single-input setter: the mode in byte 0 and three reserved bytes.
+    /// <c>BatteryControl</c>, and the Linux <c>acer-wmi-battery</c> driver with it, use named parameters instead
+    /// (battery 1, function mask, status, five reserved bytes).
     /// </summary>
     public static byte[] EncodeBatteryLimit(byte mode) => new byte[] { mode, 0, 0, 0 };
 

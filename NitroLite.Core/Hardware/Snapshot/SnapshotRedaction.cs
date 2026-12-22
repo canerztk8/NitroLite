@@ -30,9 +30,9 @@ public static partial class SnapshotRedaction
     [GeneratedRegex(@"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b")]
     private static partial Regex Uuid();
 
-    /// <summary><c>SerialNumber=XYZ</c>, <c>UUID: …</c>, <c>UserName = …</c>: a label that names an identifier.</summary>
+    /// <summary><c>SerialNumber=XYZ</c>, <c>SNID: …</c>, <c>UUID: …</c>, <c>UserName = …</c>: a label that names an identifier.</summary>
     [GeneratedRegex(
-        @"(?<label>\b(?:serial(?:\s*number|\s*no\.?)?|uuid|machine\s*id|user\s*name|username)\s*[=:]\s*)[^\s,;]+",
+        @"(?<label>\b(?:serial(?:\s*number|\s*no\.?)?|snid|uuid|machine\s*id|user\s*name|username)\s*[=:]\s*)[^\s,;]+",
         RegexOptions.IgnoreCase)]
     private static partial Regex NamedValue();
 

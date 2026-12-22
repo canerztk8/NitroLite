@@ -10,10 +10,10 @@ using Xunit;
 namespace NitroLite.Tests;
 
 /// <summary>
-/// Pins the battery charge limit answer on a machine that has no <c>WMID_GUID5</c> class.
+/// Pins the battery charge limit answer when the schema read finds no <c>WMID_GUID5</c> class.
 /// <para>
-/// An AN16-41 registers no battery WMI interface at all: the 80 % limit is owned by the Acer Care Center agent, which
-/// answers over <c>wss://localhost:4343</c>. The probe used to look only for the WMI class, so the first-run
+/// The 80 % limit is also held by the Acer Care Center agent, which answers over <c>wss://localhost:4343</c>. The probe
+/// used to look only for an <c>Acer*</c> WMI class (an AN16-41 registers it as <c>BatteryControl</c>), so the first-run
 /// walkthrough told the user their laptop could not do the one thing the battery page was already doing. These tests
 /// hold both halves of the fix: the capability is a yes when either interface is there, and the WMI backend still
 /// refuses to write through a class that does not exist.
@@ -293,16 +293,9 @@ public class BatteryChargeLimitProbeTests
     {
         // The pair the Linux acer-wmi-battery driver documents for WMID_GUID5 has to be in the candidate list, or a
         // machine that exposes only that pair reports "no known setter" and the limit stays read-only.
-        var source = typeof(AcerWmiExecutor);
-        var fields = source.GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
-            .Where(f => f.Name is "BatteryGetMethods" or "BatterySetMethods")
-            .Select(f => (string[])f.GetValue(null)!)
-            .ToList();
-
-        Assert.Equal(2, fields.Count);
-        Assert.Contains("GetBatteryHealthControlStatus", fields[0]);
-        Assert.Contains("GetBatteryHealthControl", fields[0]);
-        Assert.Contains("SetBatteryHealthControl", fields[1]);
+        Assert.Contains("GetBatteryHealthControlStatus", BatteryChargeControl.GetMethods);
+        Assert.Contains("GetBatteryHealthControl", BatteryChargeControl.GetMethods);
+        Assert.Contains("SetBatteryHealthControl", BatteryChargeControl.SetMethods);
     }
 
     // ---------------------------------------------------------------- BatteryControl named-parameter protocol
