@@ -117,11 +117,9 @@ jobs:
         run: |
           $version = '${{ steps.version.outputs.version }}'
           $hash = '${{ steps.package.outputs.sha256 }}'
-          # Backticks are escape characters inside a double-quoted here-string, so the
-          # markdown fences are built from a variable instead of being written literally.
+          # Backticks are escape characters inside a double-quoted here-string, so inline
+          # code ticks are built from a variable instead of being written literally.
           ${tick} = [char]96
-          $fence = "${tick}${tick}${tick}"
-          $fencePs = $fence + 'powershell'
 
           # A curated CHANGELOG.md section wins over the raw commit log: the log is a list of
           # commit subjects, which is not what a user wants to read. The log stays as the
@@ -161,78 +159,13 @@ jobs:
           }
 
           $notes = @"
-          NitroLite v${version}: a lightweight, open-source replacement for NitroSense on Acer Nitro laptops.
-
-          Built by GitHub Actions from the ${tick}$env:TAG${tick} tag on a clean windows-latest runner. The log of
-          that build is linked at the bottom of this page, so the binary can be traced back to the source it came
-          from.
-
-          ## Install
-
-          1. Download ${tick}NitroLite-v$version-win-x64.zip${tick} below.
-          2. Extract it to a permanent folder, for example ${tick}C:\Users\<you>\Programs\NitroLite${tick}. Do not
-             leave it in Downloads: the autostart entry remembers where the exe lives.
-          3. Run ${tick}NitroLite\NitroLite.exe${tick}. No installer, no .NET install needed.
-
-          Or with Scoop:
-
-          $fencePs
-          scoop install https://raw.githubusercontent.com/canerztk8/NitroLite/main/packaging/scoop/nitrolite.json
-          $fence
-
-          ## Linux (experimental)
-
-          Use the package for your distribution. There is no install step: the helper service that lets the app
-          change hardware settings without a password prompt comes with it.
-
-          - Ubuntu, Debian, Linux Mint, Pop!_OS: ${tick}NitroLite-v$version-amd64.deb${tick}. Double-click it, or run
-
-          $fence
-          sudo apt install ./NitroLite-v$version-amd64.deb
-          $fence
-
-          - Fedora, openSUSE: ${tick}NitroLite-v$version-x86_64.rpm${tick}.
-
-          $fence
-          sudo dnf install ./NitroLite-v$version-x86_64.rpm
-          $fence
-
-          The kernel needs the in-kernel ${tick}acer-wmi${tick} module, and ${tick}Linuwu-Sense${tick} for the keyboard
-          lighting and the extra switches.
-
-          Only for distributions that cannot use either package: ${tick}NitroLite-v$version-linux-x64.tar.gz${tick} is
-          built on ubuntu-latest from the same tag. Extract it and run ${tick}./install.sh${tick}. Do not install it on a
-          machine that already has the package: the two copies would shadow each other.
-
-          $fence
-          tar -xzf NitroLite-v$version-linux-x64.tar.gz
-          cd NitroLite-linux-x64
-          ./install.sh
-          $fence
-
-          ## Verify the download
-
-          $fencePs
-          Get-FileHash .\NitroLite-v$version-win-x64.zip -Algorithm SHA256
-          $fence
-
-          The digest must be:
-
-          $fence
-          $hash
-          $fence
-
-          The same value is attached as ${tick}NitroLite-v$version-win-x64.zip.sha256${tick}.
-
-          ## SmartScreen
-
-          NitroLite is not code-signed, so Windows shows "Windows protected your PC" the first time you run it. That
-          warning is about the missing publisher signature, not about anything found in the file. Choose
-          **More info -> Run anyway**, or install through Scoop, which does not set the Mark of the Web.
-
           ## What changed
 
           $changes
+
+          ---
+
+          **SHA-256 (${tick}NitroLite-v$version-win-x64.zip${tick}):** ${tick}$hash${tick} *(checksums for every asset are attached as ${tick}.sha256${tick} files below)*
           "@
 
           # Written without a BOM: gh would otherwise carry it into the release body.

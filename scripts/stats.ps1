@@ -9,7 +9,7 @@
     - Repository traffic for the last 14 days (views, unique visitors, clones). GitHub only returns this to the
       repository owner, so it is visible to you and nobody else.
 
-    NitroLite itself contains no counter and sends nothing anywhere. This script only reads GitHub.
+    NitroLite itself does no usage tracking and contains no counter. This script only reads GitHub.
 
     Requires the GitHub CLI (https://cli.github.com) and a one-time `gh auth login` as the repository owner.
 
@@ -124,4 +124,4 @@ catch {
 
 Write-Host ''
 Write-Host 'Downloads count every asset fetch, including the same person downloading twice.' -ForegroundColor DarkGray
-Write-Host 'NitroLite sends no telemetry, so there is no number for "people who ran it".' -ForegroundColor DarkGray
+Write-Host 'NitroLite does no usage tracking, so there is no number for "people who ran it".' -ForegroundColor DarkGray
