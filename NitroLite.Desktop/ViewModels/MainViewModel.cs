@@ -11304,8 +11304,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <para>
     /// Skipped whenever the answer could fight something: a game session or a write in flight (school mode holds the
     /// write gate for its whole transition), a selection that moved while the read was out, a machine without mode
-    /// control. It also never runs on a direct-WMI setup whose elevated helper is not up yet, because resolving the
-    /// backend there may start the helper — a UAC prompt raised by a timer.
+    /// control. It also never runs on a direct-WMI setup whose elevated helper is not up yet while the Acer service is
+    /// silent: a second safeguard against a timer that starts the helper. When the service answered the last scan, a
+    /// helper that is not running is normal and the read goes to the service.
     /// </para>
     /// </remarks>
     private async Task RefreshObservedModeAsync()
@@ -11314,7 +11315,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (hardware == null || _disposed || !_hardwareReady || _modeReadBusy) return;
         if (!ModeControlAvailable || (!ShowWindowsPowerModeNote && !hardware.IsAvailable)) return;
         if (GameActive || _gameProfiles?.ActiveProfile != null) return;
-        if (!ShowWindowsPowerModeNote && _settings.UseDirectWmiBackend && _directWmi is { IsAvailable: false }) return;
+        if (!ShowWindowsPowerModeNote && _settings.UseDirectWmiBackend && _directWmi is { IsAvailable: false }
+            && !_capabilities.ServiceAvailable) return;
         if (_writeGate.CurrentCount == 0) return;
 
         var before = SelectedMode;
