@@ -220,6 +220,46 @@ public class StartupModeRestoreTests
         Assert.Equal(0, ModeWrites(hardware));
     }
 
+    [Fact]
+    public async Task HealthyService_WithTheHelperNotConnected_ShowsAModeChangedOutsideTheApp()
+    {
+        // 1.4.18 on an AN16-41: the mode key moved Turbo to Performance, the direct-control setting was on and the
+        // service answered, so the helper was never needed - and the card stayed on Turbo for good.
+        var (hardware, vm) = await StartAsync(
+            new AppSettings { UseDirectWmiBackend = true },
+            firmwareMode: OperatingMode.Turbo,
+            directWmi: new FakeDirectWmi { IsAvailable = false });
+        using var _ = vm;
+        using var __ = hardware;
+        Assert.Equal(OperatingMode.Turbo, vm.SelectedMode?.Mode);
+
+        hardware.ReportedMode = OperatingMode.Extreme;
+        await vm.OnSystemResumedAsync();
+
+        Assert.Equal(OperatingMode.Extreme, vm.SelectedMode?.Mode);
+        Assert.Equal(0, ModeWrites(hardware));
+    }
+
+    [Fact]
+    public async Task NoService_AndTheHelperNotConnected_DoesNotReadTheModeFromATimer()
+    {
+        // Reading here could start the elevated helper: a UAC prompt nobody asked for.
+        var (hardware, vm) = await StartAsync(
+            new AppSettings { UseDirectWmiBackend = true },
+            firmwareMode: OperatingMode.Turbo,
+            serviceAvailable: false,
+            directWmi: new FakeDirectWmi { IsAvailable = false });
+        using var _ = vm;
+        using var __ = hardware;
+        var shown = vm.SelectedMode?.Mode;
+
+        hardware.ReportedMode = OperatingMode.Extreme;
+        await vm.OnSystemResumedAsync();
+
+        Assert.NotEqual(OperatingMode.Extreme, shown);
+        Assert.Equal(shown, vm.SelectedMode?.Mode);
+    }
+
     /// <summary>Forwards everything to the stub and runs a hook each time the operating mode is read.</summary>
     public class ReadHookProxy : System.Reflection.DispatchProxy
     {

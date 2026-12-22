@@ -8,7 +8,7 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
-## [Unreleased]
+## [1.4.19] - 2026-12-22
 
 ### Fixed
 
@@ -18,6 +18,10 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
   Monitoring page and the automatic rescan after start-up no longer make the window wait either.
 - When the window does stop answering for several seconds, the log now says so while it is happening and names the hardware
   commands that had not finished.
+- **Windows: a mode changed outside NitroLite shows up in the window again.** With direct control allowed in Settings but
+  not running, because the Acer service answers, the window never read the mode back. After the mode key or NitroSense
+  changed it, the old mode card stayed marked as active.
+- The heading of the temperature-reactive lighting card is now translated in the Turkish interface.
 
 ## [1.4.18] - 2026-12-22
 

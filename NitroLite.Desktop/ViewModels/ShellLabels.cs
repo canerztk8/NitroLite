@@ -671,7 +671,7 @@ public sealed class ShellLabels
     public string BacklightTimeoutHint => Loc.T("30 saniye boşta kaldığında aydınlatmayı kapat");
 
     /// <summary>The temp-reactive keyboard card: the title, and the one line that explains what it does.</summary>
-    public string ReactiveLighting => Loc.T("Temp-Reactive Lighting");
+    public string ReactiveLighting => Loc.T("Isı-tepkili aydınlatma");
     public string ReactiveLightingHint => Loc.T("Klavye rengi seçtiğiniz sensörün sıcaklığına göre değişir: hazır rampalardan birini seçin, sabit bir renk için tek renk seçeneğini kullanın ya da Özel'de her sıcaklığa kendi renginizi verin.");
     /// <summary>The heading over the two sensor rows.</summary>
     public string ReactiveSensorsTitle => Loc.T("Hangi sensör boyuyor");
