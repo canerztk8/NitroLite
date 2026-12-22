@@ -8,6 +8,25 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [1.4.20] - 2026-12-22
+
+### Added
+
+- **Portuguese now comes in two versions: Português (Brasil) and Português (Portugal).** The single Portuguese translation
+  mixed both. 205 texts of the Brazilian version are corrected, and the European version is new. If you already use
+  Portuguese, NitroLite picks the version that matches your Windows display language; you can change it in
+  **Settings → Language**. The European text was drafted with AI help and has not been reviewed by someone from Portugal
+  yet, so corrections are welcome. After going back to 1.4.19 or older, choose the language again, because those versions
+  do not know the two new ones and open in Turkish. Thanks to @pmarcus93 for the report and the translations (#27).
+
+### Fixed
+
+- **Windows: the keyboard backlight timeout is recognised on laptops that report the brightness together with it**, such as
+  the Nitro AN515-58. It was shown as unknown (`?`). The brightness is written back unchanged when the timeout is switched.
+  Not yet confirmed on a real AN515-58. Thanks to @vanes430 for the report and the reference fix (#26).
+- The charge limit in the charging light label is written the right way round (`80%`, not `%80`) in English, Spanish,
+  Portuguese, Hindi and Indonesian, and no longer carries two percent signs in Russian.
+
 ## [1.4.19] - 2026-12-22
 
 ### Fixed
