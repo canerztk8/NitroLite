@@ -8,6 +8,18 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [1.4.21] - 2026-12-24
+
+### Fixed
+
+- **Windows, Nitro 16 AN16-61 (BIOS 1.53): the operating mode is now also written to the laptop's embedded controller**, the
+  way NitroSense's own service does it. NitroLite changed the keyboard colour and told the Acer service, but the graphics
+  power limit stayed at 85 W until the mode key was pressed. NitroLite reads the mode back afterwards, and the log and the
+  system report say what the controller answered. Turbo and Performance are not written this way on battery. Not yet
+  confirmed on a real AN16-61. Thanks to @di0x78-bit for the measurements (#3).
+- A fan that was turning and then stops shows `0 RPM` instead of `-- RPM`. The dash is kept for a fan that nothing measured
+  (#3).
+
 ## [1.4.20] - 2026-12-22
 
 ### Added
