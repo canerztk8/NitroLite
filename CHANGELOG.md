@@ -8,6 +8,23 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [1.4.22] - 2026-12-24
+
+### Added
+
+- The log now records the moment something goes wrong, so one system report is enough to look into it. When a temperature,
+  fan or telemetry reading that worked is lost, or a command is refused or reads back as something else, a "Fault record"
+  holds the values before and after, the commands of the last minute, the firmware's raw answers, and the same answers 5, 30
+  and 120 seconds later. It only reads, and the number of records per session is limited.
+- On laptops whose mode goes through the keyboard controller (AN16-61), the log also shows the raw fan and temperature
+  answers after each step of a mode change. Why both fans read 0 there after a switch to Turbo is still open; this is
+  meant to help find it (#3).
+
+### Fixed
+
+- A fan speed of 0 is shown as `-- RPM` again. 1.4.21 showed `0 RPM`, which claims the fan has stopped; on the AN16-61 the
+  firmware answers 0 for both fans after a switch to Turbo, and that is not proof of a stopped fan (#3).
+
 ## [1.4.21] - 2026-12-24
 
 ### Fixed
