@@ -923,6 +923,10 @@ public sealed class AppHost : IDisposable
             // The operating-mode report also goes to every vendor collection that declares it, which is where Acer's
             // own lighting service puts it and where the mode lives on boards whose colour controller only flashes.
             ExtraModeWriters = NitroLite.Windows.Core.Hardware.Lighting.HidLightingDevices.FindModeWriters,
+            // The mode itself, written to the embedded controller the way NitroSense's service does it. Reached only
+            // behind OperatingModeViaKeyboardController below: the one model and BIOS it was read and reported on.
+            EcModeWriter = NitroLite.Windows.Core.Hardware.Lighting.AcerEcModeChannel.Apply,
+            KnownOnCharger = WindowsPowerStatus.IsKnownOnCharger,
             // Only a profile that lists the firmware's mode setter as unsupported switches modes through Windows; every
             // other model keeps writing its mode to the laptop's firmware. Read once, on first use.
             WindowsPowerMode = new NitroLite.Windows.Core.Hardware.WindowsPowerModeService(),

@@ -540,6 +540,39 @@ public static class HidLightingDevices
         return new AcerOperatingModeWriter(handle, description, info.ModeReportLength, InvalidateModeWriters);
     }
 
+    /// <summary>
+    /// Opens the embedded controller's feature channel for <see cref="AcerEcModeChannel"/>, or returns null with the
+    /// reason. Not cached: a mode change is rare, and a handle from before a sleep would answer nothing. The keyboard's
+    /// colour controller and the 0xA4 carriers never come through here, and this interface never comes through them.
+    /// </summary>
+    internal static SafeFileHandle? OpenEcModeChannel(out string? error)
+    {
+        lock (Gate)
+        {
+            foreach (var (path, info) in Interfaces())
+            {
+                if (!AcerEcModeProtocol.IsChannel(
+                        info.VendorId, info.ProductId, info.UsagePage, info.Usage, info.FeatureReportLength))
+                    continue;
+
+                SafeFileHandle handle = CreateFile(
+                    path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+                if (!handle.IsInvalid)
+                {
+                    error = null;
+                    return handle;
+                }
+
+                error = $"the controller's channel could not be opened (win32 {Marshal.GetLastWin32Error()})";
+                handle.Dispose();
+                return null;
+            }
+
+            error = "this machine has no Acer controller channel";
+            return null;
+        }
+    }
+
     /// <summary>One HID interface as the walk found it. Immutable: nothing about it is guessed or filled in later.</summary>
     private readonly record struct HidInterfaceInfo(
         int VendorId, int ProductId, int UsagePage, int Usage, int FeatureReportLength, int ModeReportLength);

@@ -48,6 +48,18 @@ public static class WindowsPowerStatus
         }
     }
 
+    /// <summary>
+    /// True only when Windows reports the charger as connected (1). A failed query and "unknown" (255) are false, for a
+    /// write that must not happen on battery.
+    /// </summary>
+    public static bool IsKnownOnCharger()
+    {
+        try { return GetSystemPowerStatus(out var status) && IsCharger(status.ACLineStatus); }
+        catch { return false; }
+    }
+
+    internal static bool IsCharger(byte acLineStatus) => acLineStatus == 1;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct SystemPowerStatus
     {

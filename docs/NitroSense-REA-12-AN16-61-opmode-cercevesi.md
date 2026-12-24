@@ -80,3 +80,19 @@ tanımlayıcısında feature rapor `0xA4` varsa o koleksiyona da gönder; yük, 
 sıfırla doldurulur (Acer'ın 64 baytlık davranışı). Renk çerçeveleri yalnız belgelenmiş ENE denetleyicisine gider.
 Doğrulama: AN16-61'de Turbo seç → `nvidia-smi -q -d POWER` **115 W** görmeli; log'da `OPMODE frame carriers` satırı
 hangi koleksiyonların aldığını söyler.
+
+## Düzeltme (2026-12-24): modu EC'ye yazan çerçeve bulundu
+
+Önceki sonuç ("EC HID'e mod yazan yazılım yolu yok", REA-9/REA-10) **yanlıştı**: o taramada `AcerQAAgent.exe` yoktu.
+NitroSense 5.2.84, EC-HID'li makinelerde modu `AcerQAAgentSvis` servisine veriyor; servis de EC'ye yazıyor
+(`i3d::AcerHID2025::SetTargetSystemUsageMode`, `0x1402fe130`). OPMODE (`0xA4`) çerçevesi yalnızca tuş ışığı.
+
+- Cihaz: `1025:174B`, sayfa `FF05`, kullanım `0001`, feature rapor `0xA0`, kimlik dahil 65 bayt, kalanı sıfır.
+- Mod yaz: `A0 00 A0 01 00 01 0m`. Mod sor: `A0 00 A0 01 00 02 00`.
+- Geçerli yanıt: `[1..2] = 00 E0`, `[3..4] = 01 00`; sorguda mod `[5]`.
+- `m`: 0 Normal, 2 Sessiz, 3 Performans, 4 Turbo, 5 Eco (`0x1403bc700` ve ikilideki gömülü ad tablosu).
+- Modun ardından gelen `ApplyNVOverclocking` (`0x140372910`) yalnız NVAPI saat artışı; güç sınırı değil. NitroLite yapmıyor.
+- NitroSense'in yerel WebSocket'i kimlik doğrulamalı; NitroLite onu kullanmaz, komutu donanıma kendisi yazar.
+
+Uygulama: `AcerEcModeProtocol`, `AcerEcModeChannel`, `HybridHardwareController.EcModeWriter`; yalnız AN16-61 + BIOS 1.53.
+**Gerçek AN16-61'de henüz denenmedi.** Beklenen: log'da `EC mode set`, `nvidia-smi -q -d POWER` 115 W.

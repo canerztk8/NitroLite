@@ -307,6 +307,44 @@ public class AuditG1Tests
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Custom && w.Cpu < 42));
     }
 
+    // ---------------------------------------------------------------- a fan that was turning and now stands still (issue 3)
+
+    [Fact]
+    public async Task AMeasuredFanThatStops_ShowsZero_AndAFanNobodyMeasuredShowsADash()
+    {
+        static MonitorData Fans(int cpu, int gpu, bool measured, bool? gpuMeasured = null) => new()
+        {
+            CpuTemperature = 40, GpuTemperature = 38, CpuFanSpeed = cpu, GpuFanSpeed = gpu,
+            IsFanRpmMeasured = measured, IsGpuFanRpmMeasured = gpuMeasured, IsTemperatureMeasured = true
+        };
+
+        // A zero before the tachometer was ever seen to work says nothing.
+        var hardware = new RecordingHardware { Sample = Fans(0, 0, true) };
+        using var vm = await ReadyAsync(hardware);
+        await vm.RefreshTelemetryAsync();
+        Assert.Equal("-- RPM", vm.CpuFanRpmText);
+
+        hardware.Sample = Fans(1712, 1933, true);
+        await vm.RefreshTelemetryAsync();
+        Assert.Equal("1712 RPM", vm.CpuFanRpmText);
+
+        var raised = new List<string?>();
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        hardware.Sample = Fans(0, 0, true);
+        await vm.RefreshTelemetryAsync();
+        Assert.Equal("0 RPM", vm.CpuFanRpmText);
+        Assert.Equal("0 RPM", vm.GpuFanRpmText);
+        Assert.Contains(nameof(vm.CpuFanRpmText), raised);
+
+        // Same number, reading lost: the text has to follow although the RPM property did not change.
+        raised.Clear();
+        hardware.Sample = Fans(0, 0, true, gpuMeasured: false);
+        await vm.RefreshTelemetryAsync();
+        Assert.Equal("0 RPM", vm.CpuFanRpmText);
+        Assert.Equal("-- RPM", vm.GpuFanRpmText);
+        Assert.Contains(nameof(vm.GpuFanRpmText), raised);
+    }
+
     // ---------------------------------------------------------------- second audit: Custom picked again, unconfirmed floor
 
     [Fact]

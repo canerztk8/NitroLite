@@ -59,6 +59,13 @@ public static class TelemetryFormatter
     }
 
     /// <summary>
+    /// The same, for a caller that knows whether the fan really stands still. A cool laptop stops its fans, and a dash
+    /// there reads as a broken sensor (issue 3). <paramref name="knownStopped"/> has to come from a tachometer.
+    /// </summary>
+    public static string FormatFanRpm(int rpm, bool knownStopped) =>
+        rpm == 0 && knownStopped ? "0 RPM" : FormatFanRpm(rpm);
+
+    /// <summary>
     /// Formats a load percentage, or the placeholder when the sensor reported nothing.
     /// </summary>
     /// <remarks>

@@ -2380,8 +2380,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string CpuTemperatureText => TelemetryFormatter.FormatCpuTemperature(CpuTemperature);
     public string GpuTemperatureText => TelemetryFormatter.FormatGpuTemperature(GpuTemperature);
     public string SysTemperatureText => TelemetryFormatter.FormatTemperature(SysTemperature);
-    public string CpuFanRpmText => TelemetryFormatter.FormatFanRpm(CpuFanRpm);
-    public string GpuFanRpmText => TelemetryFormatter.FormatFanRpm(GpuFanRpm);
+    // The fans are the exception with a condition: a tachometer that showed this fan turning earlier in the session and
+    // now says 0 has measured a fan standing still.
+    public string CpuFanRpmText => TelemetryFormatter.FormatFanRpm(CpuFanRpm, _cpuFanStopped);
+    public string GpuFanRpmText => TelemetryFormatter.FormatFanRpm(GpuFanRpm, _gpuFanStopped);
+
+    private bool _cpuFanSeenTurning;
+    private bool _gpuFanSeenTurning;
+    private bool _cpuFanStopped;
+    private bool _gpuFanStopped;
+
+    private void NoteFanReadings(MonitorData data)
+    {
+        // Null means the backend does not report the fans separately, and then the sample's own flag stands for both.
+        if (Note(data.IsCpuFanRpmMeasured ?? data.IsFanRpmMeasured, data.CpuFanSpeed, ref _cpuFanSeenTurning, ref _cpuFanStopped))
+        {
+            Raise(nameof(CpuFanRpmText));
+            Raise(nameof(SystemFanText));
+        }
+
+        if (Note(data.IsGpuFanRpmMeasured ?? data.IsFanRpmMeasured, data.GpuFanSpeed, ref _gpuFanSeenTurning, ref _gpuFanStopped))
+            Raise(nameof(GpuFanRpmText));
+
+        static bool Note(bool measured, int rpm, ref bool seenTurning, ref bool stopped)
+        {
+            if (measured && rpm > 0) seenTurning = true;
+            var now = measured && rpm == 0 && seenTurning;
+            if (now == stopped) return false;
+            stopped = now;
+            return true;
+        }
+    }
 
     /// <summary>
     /// True when the RPM numbers are tachometer readings. False means they were derived from a fan percentage and the
@@ -8500,6 +8529,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             CpuFanRpm = data.CpuFanSpeed;
             GpuFanRpm = data.GpuFanSpeed;
             FanRpmMeasured = data.IsFanRpmMeasured;
+            NoteFanReadings(data);
 
             // CurvePreview is raised by the temperature setters, which are the only thing it depends on. Raising it
             // again here would format the same sentence a second time on every tick for no visible change.

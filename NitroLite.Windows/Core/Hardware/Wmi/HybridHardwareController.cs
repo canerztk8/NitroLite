@@ -782,6 +782,46 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </remarks>
     public Func<IReadOnlyList<IHidOperatingModeWriter>>? ExtraModeWriters { get; set; }
 
+    /// <summary>
+    /// Writes the mode to the embedded controller itself and reads it back; it may block, so it runs on the pool. Null in
+    /// every test that does not set it, and only ever called for a model whose mode goes through the keyboard controller.
+    /// </summary>
+    /// <remarks>
+    /// The OPMODE frame is the light on the key. On the AN16-61 the power limits follow this write, which is what
+    /// NitroSense's own service does (<see cref="AcerEcModeProtocol"/>).
+    /// </remarks>
+    public Func<OperatingMode, AcerEcModeResult>? EcModeWriter { get; set; }
+
+    /// <summary>
+    /// True only when Windows says the charger is connected. Unlike <see cref="OnBattery"/>, whose source takes an unknown
+    /// power source for the charger, anything uncertain is false here.
+    /// </summary>
+    public Func<bool>? KnownOnCharger { get; set; }
+
+    private volatile string? _lastEcMode;
+
+    /// <summary>One write to the embedded controller, logged. Never throws.</summary>
+    private async Task<AcerEcModeResult> WriteEcModeAsync(OperatingMode mode)
+    {
+        if (EcModeWriter is not { } writer) return default;
+
+        AcerEcModeResult result;
+        try
+        {
+            // Turbo and Performance are charger modes. The window clamps them already; a one-shot command or a profile may
+            // not, and this write goes below every other check the laptop has.
+            result = mode is OperatingMode.Turbo or OperatingMode.Extreme && KnownOnCharger?.Invoke() != true
+                ? new(false, false, null, null, "nothing written: not known to be on the charger")
+                : await Task.Run(() => writer(mode)).ConfigureAwait(false);
+        }
+        catch (Exception ex) { result = new(false, true, null, null, $"{ex.GetType().Name}: {ex.Message}"); }
+
+        _lastEcMode = $"{mode} {(result.Confirmed ? "confirmed" : "not confirmed")}: {result.Detail}";
+        if (result.Confirmed) AppLog.Info("EC mode set", _lastEcMode);
+        else AppLog.Warn("EC mode not confirmed", _lastEcMode);
+        return result;
+    }
+
     /// <summary>The writable controller that also carries the mode frame, or null.</summary>
     private IHidOperatingModeWriter? FindModeWriter()
     {
@@ -1062,7 +1102,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         // service answers the same on every Turbo write, so it would only hold the gate again for the same non-answer.
         if (skipReason == null && EchoSkipReason(key) is { } echoReason) skipReason = echoReason;
         bool discover = skipReason == null && turboClass;
-        if (skipReason != null && turboClass) NoteDiscoveryNotRun(mode, skipReason);
+        // With a controller write in the chain the note waits for its answer: a confirmed mode needs no discovery.
+        if (skipReason != null && turboClass && EcModeWriter == null) NoteDiscoveryNotRun(mode, skipReason);
         if (discover)
         {
             (before, skipped) = await ReadDiscoveryBaselineAsync().ConfigureAwait(false);
@@ -1123,6 +1164,25 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         Volatile.Write(ref _lastKeyboardMode, (int)mode);
 
+        // The embedded controller is written last, after the light and the Acer pipe, so its answer describes the state the
+        // laptop is left in. When it reports the mode there is nothing to discover: the routes below only look for
+        // another way to reach the same state, and one of them changes the Windows power mode to do it.
+        bool ecConfirmed = false;
+        if (EcModeWriter != null)
+        {
+            await SendPipeAsync(mode).ConfigureAwait(false);
+            var ec = await WriteEcModeAsync(mode).ConfigureAwait(false);
+            ecConfirmed = ec.Confirmed;
+            // A write that went out without a confirmation may still raise the limit a moment later. A discovery would
+            // credit the pipe or the Windows power mode with it and save that for good, so none runs then either.
+            if (ec.Written)
+            {
+                if (discover) NoteLog("Mode route discovery not run", $"{mode}: the mode was written to the embedded controller");
+                discover = false;
+            }
+            else if (skipReason != null && turboClass) NoteDiscoveryNotRun(mode, skipReason);
+        }
+
         try
         {
             if (discover)
@@ -1132,7 +1192,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 return true;
             }
 
-            await SendPipeAsync(mode).ConfigureAwait(false);
+            if (EcModeWriter == null) await SendPipeAsync(mode).ConfigureAwait(false);
             if (route == ModeRoute.FramePipeWindows) WriteWindowsOverlay(mode);
         }
         catch (Exception ex)
@@ -1142,7 +1202,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
         // The frame is out; the power-limit line is written later on the pool and the caller never waits for NVML.
         var proven = route is ModeRoute.FramePipe or ModeRoute.FramePipeWindows;
-        PendingPowerLimitReport = Task.Run(() => ReportPowerLimitAsync(mode, proven));
+        PendingPowerLimitReport = Task.Run(() => ReportPowerLimitAsync(mode, proven, ecConfirmed));
         return true;
     }
 
@@ -1181,6 +1241,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             lines.Add(viaKeyboardController
                 ? "Mode path: keyboard controller (OPMODE frame)"
                 : "Mode path: not the keyboard controller (Acer native / WMI / agent)");
+
+            lines.Add($"EC mode write: {(!viaKeyboardController ? "not used on this model" : _lastEcMode ?? (EcModeWriter == null ? "not available" : "not tried this session"))}");
 
             var key = SafeRouteKey();
             lines.Add($"Route key: {key ?? "none (model or BIOS version not read)"}");
@@ -1461,7 +1523,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return $"; GPU usage {Volatile.Read(ref _telemetryGpuUsage).ToString("0", System.Globalization.CultureInfo.InvariantCulture)}% (last telemetry)";
     }
 
-    private async Task ReportPowerLimitAsync(OperatingMode mode, bool routeProven)
+    private async Task ReportPowerLimitAsync(OperatingMode mode, bool routeProven, bool ecConfirmed)
     {
         try
         {
@@ -1485,7 +1547,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 }
             }
 
-            AppLog.Info("OPMODE frame sent", routeProven
+            AppLog.Info("OPMODE frame sent", ecConfirmed
+                ? $"mode {mode}, GPU power limit after: {after} (the embedded controller reports this mode)"
+                : routeProven
                 ? $"mode {mode}, GPU power limit after: {after} (route proven on this model)"
                 : $"mode {mode}, GPU power limit after: {after} (sent, not confirmed by the firmware)");
         }

@@ -1,5 +1,8 @@
 # REA-10: AN16-61'de (NitroSense 5.2.84) işletim modu EC HID üzerinden nasıl ayarlanıyor?
 
+> **Düzeltme (2026-12-24):** Bu belgedeki "EC HID'e mod yazan çerçeve yok" sonucu geçersiz; çerçeve `AcerQAAgent.exe` içinde
+> bulundu. Bkz. REA-12, "Düzeltme" bölümü.
+
 **Tarih:** 2026-12-01 · **Kapsam:** Acer'ın resmi AN16-61 (kullanıcı bilgisi: N25Q6, AMD Ryzen AI 7 350, BIOS 1.53) Windows 11 paketleri — NitroSense 5.2.84 ve içindeki servis bileşenleri
 **Yöntem:** yalnız statik okuma + Ghidra 12.2 headless decompile + `app.asar` statik çıkarma. Bu çalışma boyunca **hiçbir** Acer servisine, named pipe'a, TCP portuna (46933), WMI metoduna ya da HID cihazına bağlanılmadı, yazılmadı, komut gönderilmedi. Hiçbir yükleyici çalıştırılmadı, hiçbir servis/sürücü kurulmadı, proje kodu değiştirilmedi.
 **Girdi dosyaları:** `%TEMP%\rea-an1661\` (indirme + çıkarma + decompile); proje deposuna yalnız bu rapor eklendi.

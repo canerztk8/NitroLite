@@ -1,5 +1,8 @@
 # REA-9: İşletim modu Acer servislerinde nasıl uygulanıyor (statik analiz)
 
+> **Düzeltme (2026-12-24):** Bu belgedeki "EC HID'e mod yazan çerçeve yok" sonucu geçersiz; çerçeve `AcerQAAgent.exe` içinde
+> bulundu. Bkz. REA-12, "Düzeltme" bölümü.
+
 Tarih: 2026-12-01. Yöntem: yalnız diskteki dosyalar okundu. Servis, pipe, WMI ve HID'e hiçbir çağrı yapılmadı.
 Araç: Ghidra 12.2 headless (`C:\tools\ghidra_12.2_PUBLIC`). REA MCP'nin Ghidra sağlayıcısı bu oturumda ayarlı değildi (`GHIDRA_INSTALL_DIR` yoktu), bu yüzden Ghidra doğrudan, ayrı bir ayar klasörüyle çalıştırıldı.
 Çıktılar: `scratchpad/re/out/AcerHardwareService.exe.c`, `AcerAgentService.exe.c`, `*.strings.txt` (tam decompile ve string→xref listesi).
