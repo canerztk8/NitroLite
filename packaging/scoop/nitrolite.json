@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
-  "version": "1.4.20",
+  "version": "1.4.21",
   "description": "Lightweight open-source replacement for NitroSense on Acer Nitro laptops",
   "homepage": "https://github.com/canerztk8/NitroLite",
   "license": "MIT",
@@ -11,8 +11,8 @@
   ],
   "architecture": {
     "64bit": {
-      "url": "https://github.com/canerztk8/NitroLite/releases/download/v1.4.20/NitroLite-v1.4.20-win-x64.zip",
-      "hash": "b5847b0f0913ab0543c4027d9505b4200a8fc4a8a7f823d99d52765dba12a0b0"
+      "url": "https://github.com/canerztk8/NitroLite/releases/download/v1.4.21/NitroLite-v1.4.21-win-x64.zip",
+      "hash": "aefb852371839afe13f7396cdb6934b40266c5e4e560555afb62cc708e9d2dec"
     }
   },
   "extract_dir": "NitroLite",
