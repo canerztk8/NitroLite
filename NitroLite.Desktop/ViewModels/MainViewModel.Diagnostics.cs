@@ -11,6 +11,25 @@ public sealed partial class MainViewModel
     private DateTime? _batteryReadUtc;
     private DateTime? _storageReadUtc;
 
+    /// <summary>Puts the moment a reading or a command goes wrong into the log, so one report is enough to see it.</summary>
+    private readonly FaultRecorder _faults;
+    internal FaultRecorder Faults => _faults;
+
+    private FaultRecorder CreateFaultRecorder(IHardwareController? hardware)
+    {
+        var history = (hardware as IHardwareHistory)?.History;
+        Func<Task<string?>>? readRaw = null;
+        if (hardware is IRawFirmwareReader raw) readRaw = raw.ReadRawFirmwareAsync;
+        Func<DateTime, string?>? recentCommands = null;
+        if (history != null) recentCommands = utc => history.DescribeWritesBefore(utc, FaultRecorder.CommandWindow);
+        var recorder = new FaultRecorder(readRaw, recentCommands,
+            () => $"on the charger = {OnAcPower?.ToString() ?? "unknown"}, NitroSense open = {_nitroSenseAppProbe()}, " +
+                  $"mode last sent or read by NitroLite = {_knownMode?.ToString() ?? "unknown"}, fan mode selected in the window = {_selectedFanMode?.Mode.ToString() ?? "unknown"}, game active = {GameActive}",
+            coolingCommand: history == null ? null : utc => history.HasCoolingWriteBefore(utc, FaultRecorder.CommandWindow));
+        if (history != null) history.Fault = recorder.CommandFault;
+        return recorder;
+    }
+
     private string SessionDetails()
     {
         var sb = new StringBuilder();
@@ -74,6 +93,7 @@ public sealed partial class MainViewModel
             }
         }
         else sb.AppendLine("No storage sample");
+        sb.AppendLine("[Fault records]").AppendLine(_faults.Describe());
         if (_hardware is IHardwareHistory trace)
             sb.AppendLine("[Hardware commands]").AppendLine(trace.History.Describe());
         return SnapshotRedaction.Scrub(sb.ToString());

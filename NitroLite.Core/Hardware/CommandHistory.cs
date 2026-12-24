@@ -29,6 +29,27 @@ public sealed class CommandHistory
     /// <summary>A test can pass its own <see cref="Stopwatch"/>-tick clock to cross the log throttle without waiting.</summary>
     internal CommandHistory(Func<long>? clock) => _clock = clock ?? Stopwatch.GetTimestamp;
 
+    /// <summary>
+    /// Told, outside the lock, about a write that was refused or failed, and about an accepted one whose next read-back
+    /// is another value: the kind (the same text every time) and the details.
+    /// </summary>
+    public Action<string, string>? Fault { get; set; }
+
+    /// <summary>
+    /// Whether this backend reads back the same words it was given. Off by default: the Linux platform profile answers
+    /// Turbo for a correctly written Performance, and a fixed 100 % reads as the maximum mode.
+    /// </summary>
+    public bool ComparesReadBack { get; init; }
+
+    /// <summary>
+    /// The settings whose read-back is comparable with what was written. The colours are not (a controller reports its own
+    /// scale), and the GPU mode is not (it changes with the next restart).
+    /// </summary>
+    private static readonly HashSet<string> ComparableFields = new(StringComparer.Ordinal)
+    {
+        "OperatingModeAsync", "FanModeAsync", "BacklightTimeoutAsync", "CoolBoostAsync", "BatteryChargeModeAsync"
+    };
+
     private sealed class Totals
     {
         public long Count, Failed;
@@ -55,16 +76,18 @@ public sealed class CommandHistory
         entries.Enqueue(entry);
     }
 
+    private static string FieldOf(string name) => name switch
+    {
+        "SetCommandModeAsync" => "OperatingModeAsync",
+        "TurnOffLightingAsync" or "SetLightingAsync" => "LightingConfigAsync",
+        _ when name.Length > 3 => name[3..],
+        _ => name
+    };
+
     public async Task<T> TraceAsync<T>(Func<Task<T>> action, string request = "", [CallerMemberName] string name = "")
     {
         bool write = name.StartsWith("Set", StringComparison.Ordinal) || name.StartsWith("TurnOff", StringComparison.Ordinal);
-        string field = name switch
-        {
-            "SetCommandModeAsync" => "OperatingModeAsync",
-            "TurnOffLightingAsync" or "SetLightingAsync" => "LightingConfigAsync",
-            _ when name.Length > 3 => name[3..],
-            _ => name
-        };
+        string field = FieldOf(name);
         var start = _clock();
         Entry entry;
         lock (_gate)
@@ -167,13 +190,14 @@ public sealed class CommandHistory
         var end = _clock();
         bool log;
         bool recovered = false;
+        string? mismatch;
         lock (_gate)
         {
             entry.Elapsed = Stopwatch.GetElapsedTime(start, end).TotalMilliseconds;
             entry.Completed = end;
             entry.Outcome = outcome;
             Count(entry, failed);
-            Observe(entry, start, field, write, outcome, failed, sample);
+            mismatch = Observe(entry, start, field, write, outcome, failed, sample);
             var totals = _totals[entry.Name];
             if (write)
             {
@@ -203,19 +227,41 @@ public sealed class CommandHistory
             else if (recovered) AppLog.Info("Hardware command answering again", detail);
             else AppLog.Info("Hardware command completed", detail);
         }
+
+        try
+        {
+            if (write && failed)
+                Fault?.Invoke($"{entry.Name} {outcome}", $"#{entry.Id} {entry.Name} {entry.Request} => {outcome}");
+            if (mismatch != null) Fault?.Invoke($"{field} reads back differently", mismatch);
+        }
+        catch (Exception ex) { AppLog.Warn("A command fault could not be recorded", ex.Message); }
     }
 
-    private void Observe(Entry entry, long start, string field, bool write, string outcome, bool failed, bool sample)
+    /// <summary>What the newest accepted write asked for, when <paramref name="read"/> is something else; otherwise null.</summary>
+    private string? Mismatch(Entry written, string field, Entry read)
     {
+        if (!ComparesReadBack || written.Outcome != "accepted" || !ComparableFields.Contains(field)) return null;
 
+        // A newer write of the same setting, finished or not, may be what the read saw.
+        if (_writes.Any(w => w.Id > written.Id && FieldOf(w.Name) == field)) return null;
+        var first = written.Request.Split(' ')[0];
+        var asked = first[(first.IndexOf('=') + 1)..];
+        return asked.Length == 0 || asked == read.Outcome ? null
+            : $"#{written.Id} {written.Name} {written.Request} was accepted, #{read.Id} {read.Name} then read {read.Outcome}";
+    }
+
+    /// <summary>Returns the mismatch this read revealed, if any.</summary>
+    private string? Observe(Entry entry, long start, string field, bool write, string outcome, bool failed, bool sample)
+    {
+        string? mismatch = null;
         if (write)
         {
             if (!_pending.TryGetValue(field, out var waiting)) _pending.Add(field, waiting = new());
             if (waiting.Count >= 32) waiting.RemoveAt(0);
             waiting.Add(entry);
-            return;
+            return null;
         }
-        if (failed) return;
+        if (failed) return null;
         var observed = FormattableString.Invariant($"{DateTime.UtcNow:O} {outcome}");
         if (sample)
         {
@@ -228,15 +274,44 @@ public sealed class CommandHistory
             _observed[field] = observed;
             if (_pending.TryGetValue(field, out var waiting))
             {
-                for (int i = waiting.Count - 1; i >= 0; i--)
+                int newest = waiting.Count - 1;
+                for (int i = newest; i >= 0; i--)
                 {
                     if (waiting[i].Completed > start) continue;
+                    // Only the newest write is judged: an older one was replaced before anything read it.
+                    if (i == newest) mismatch = Mismatch(waiting[i], field, entry);
                     waiting[i].After = observed;
                     waiting.RemoveAt(i);
                 }
             }
         }
+        return mismatch;
     }
+
+    /// <summary>
+    /// The writes given in the <paramref name="window"/> before <paramref name="utc"/>, oldest first, with their distance
+    /// to it; null when there was none.
+    /// </summary>
+    public string? DescribeWritesBefore(DateTime utc, TimeSpan window)
+    {
+        lock (_gate)
+        {
+            var lines = _writes.Where(e => IsWithin(e, utc, window))
+                .Select(e => FormattableString.Invariant($"#{e.Id} {e.Name} {e.Request} => {e.Outcome}, started {(utc - e.Started).TotalSeconds:F1} s before, took {e.Elapsed / 1000:F1} s"))
+                .ToList();
+            return lines.Count == 0 ? null : string.Join("; ", lines);
+        }
+    }
+
+    /// <summary>Whether one of those writes was for the operating mode, the fans or CoolBoost.</summary>
+    public bool HasCoolingWriteBefore(DateTime utc, TimeSpan window)
+    {
+        lock (_gate)
+            return _writes.Any(e => IsWithin(e, utc, window) && FieldOf(e.Name) is "OperatingModeAsync" or "FanModeAsync" or "CoolBoostAsync");
+    }
+
+    private static bool IsWithin(Entry e, DateTime utc, TimeSpan window) => e.Started <= utc &&
+        (e.Outcome == "pending" || utc - e.Started.AddMilliseconds(e.Elapsed) <= window);
 
     public string Describe()
     {

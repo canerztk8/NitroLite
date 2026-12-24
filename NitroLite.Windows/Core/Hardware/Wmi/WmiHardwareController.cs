@@ -532,6 +532,63 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     public static int DeriveRpm(int percent, int ceilingRpm) =>
         ceilingRpm <= 0 ? 0 : (int)Math.Round(Math.Clamp(percent, 0, 100) / 100.0 * ceilingRpm);
 
+    /// <summary>
+    /// The firmware's undecoded answers for the log: the five sensors with both fan percentages, and with
+    /// <paramref name="state"/> the mode and fan-behaviour words too. The same two reads the app polls, only from a helper
+    /// that is already connected; null when there is none.
+    /// </summary>
+    internal async Task<string?> ReadRawAsync(bool state)
+    {
+        if (!IsAvailable) return null;
+        var layout = Snapshot?.Sensors ?? SensorLayout.Default;
+        if (!layout.Verified && Volatile.Read(ref _discoveredSensors) is { } discovered) layout = discovered;
+
+        // No "tachometerConfirmed": the percentages are wanted here as a second witness beside the tachometer.
+        var telemetry = await SendIfConnectedAsync(WmiWorkerCommand.ReadTelemetry, new JsonObject
+        {
+            ["cpuTempSensor"] = layout.CpuTempSensor,
+            ["cpuFanRpmSensor"] = layout.CpuFanRpmSensor,
+            ["sys1TempSensor"] = layout.Sys1TempSensor,
+            ["gpuFanRpmSensor"] = layout.GpuFanRpmSensor,
+            ["gpuTempSensor"] = layout.GpuTempSensor
+        }).ConfigureAwait(false);
+        var parts = new List<string> { DescribeRaw(telemetry?.Ok == true ? telemetry.Data as JsonObject : null, "sensors") };
+
+        if (state && IsAvailable)
+        {
+            var answer = await SendIfConnectedAsync(WmiWorkerCommand.ReadDeviceState).ConfigureAwait(false);
+            parts.Add(DescribeRaw(answer?.Ok == true ? answer.Data as JsonObject : null, "state"));
+        }
+
+        return string.Join("; ", parts);
+    }
+
+    /// <summary>Raw words only, by fixed names: nothing else the worker answers may reach a public log this way.</summary>
+    internal static string DescribeRaw(JsonObject? data, string what)
+    {
+        if (data == null) return $"{what}: no answer";
+        var words = new List<string>();
+        if (data["sensors"] is JsonObject sensors)
+        {
+            foreach (var key in new[] { SensorDiscovery.CpuTemp, SensorDiscovery.GpuTemp, SensorDiscovery.Sys1Temp, SensorDiscovery.CpuFanRpm, SensorDiscovery.GpuFanRpm })
+            {
+                words.Add(sensors[key] is JsonObject node
+                    ? $"{key}={Word(node, "raw")} (status {ReadInt(node, "status")?.ToString(CultureInfo.InvariantCulture) ?? "none"}, value {ReadInt(node, "value")?.ToString(CultureInfo.InvariantCulture) ?? "none"})"
+                    : $"{key}=no answer");
+            }
+        }
+
+        foreach (var (key, label) in new[] { ("operatingModeRaw", "mode"), ("fanBehaviorRaw", "fanBehavior"), ("cpuFanRaw", "cpuFanPercent"), ("gpuFanRaw", "gpuFanPercent") })
+            if (data[key] != null) words.Add($"{label}={Word(data, key)}");
+        return $"{what}: {(words.Count == 0 ? "empty" : string.Join(", ", words))}";
+
+        static string Word(JsonObject node, string key)
+        {
+            try { return node[key] is { } value ? "0x" + ulong.Parse(value.ToJsonString(), CultureInfo.InvariantCulture).ToString("X", CultureInfo.InvariantCulture) : "none"; }
+            catch (Exception) { return "unreadable"; }
+        }
+    }
+
     // ---------------------------------------------------------------- operating mode
 
     public async Task<OperatingMode?> GetOperatingModeAsync()
@@ -1308,7 +1365,14 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     /// Sends one command, connecting first if needed. A transport failure drops the client so the next request
     /// reconnects instead of talking to a dead pipe for the rest of the session.
     /// </summary>
-    private async Task<WmiWorkerResponse?> SendAsync(WmiWorkerCommand command, JsonObject? args = null)
+    private Task<WmiWorkerResponse?> SendAsync(WmiWorkerCommand command, JsonObject? args = null) =>
+        SendCoreAsync(command, args, connect: true);
+
+    /// <summary>For a reading nobody asked for: null without a connected helper, and never a new one.</summary>
+    internal Task<WmiWorkerResponse?> SendIfConnectedAsync(WmiWorkerCommand command, JsonObject? args = null) =>
+        SendCoreAsync(command, args, connect: false);
+
+    private async Task<WmiWorkerResponse?> SendCoreAsync(WmiWorkerCommand command, JsonObject? args, bool connect)
     {
         var utc = DateTime.UtcNow;
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1330,7 +1394,8 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         // the old fixed speed back over that choice.
         TrackFanCommand(command, args, accepted: false);
 
-        if (!await EnsureConnectedAsync().ConfigureAwait(false)) return Skipped("worker_unavailable");
+        // A reading for the log never starts a helper, not even when this one goes away right now.
+        if (connect && !await EnsureConnectedAsync().ConfigureAwait(false)) return Skipped("worker_unavailable");
 
         var client = _client;
         if (client == null) return Skipped("worker_disconnected");

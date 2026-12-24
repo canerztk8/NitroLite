@@ -38,6 +38,25 @@ public sealed class SensorHistory
     private int _wakeSamples;
     private bool _recovered;
 
+    // The rows around a lost reading. The window above holds the last few minutes, and a report is usually written later.
+    private const int KeptBefore = 6, KeptAfter = 10, KeptLimit = 160;
+    private readonly Queue<string> _kept = new();
+    private int _keepNext;
+
+    /// <summary>Keeps the newest rows and the next few for the report, however long the session goes on.</summary>
+    public void KeepAroundNow()
+    {
+        if (_keepNext == 0)
+            foreach (var row in _rows.TakeLast(KeptBefore)) Keep(row);
+        _keepNext = KeptAfter;
+    }
+
+    private void Keep(string row)
+    {
+        if (_kept.Count == KeptLimit) _kept.Dequeue();
+        _kept.Enqueue(row);
+    }
+
     private void WakeLine(string line)
     {
         if (_wakeLog.Count == 96) _wakeLog.Dequeue();
@@ -133,6 +152,11 @@ public sealed class SensorHistory
         if (check != SensorTrustRefusal.None) _lastFailure = row;
         if (_rows.Count == Limit) _rows.Dequeue();
         _rows.Enqueue(row);
+        if (_keepNext > 0)
+        {
+            _keepNext--;
+            Keep(row);
+        }
         if (_resumeUtc is { } wake && utc >= wake)
         {
             bool recovered = !_recovered && check == SensorTrustRefusal.None && !backendMissing &&
@@ -173,6 +197,12 @@ public sealed class SensorHistory
         sb.AppendLine(Columns);
         foreach (var row in _rows) sb.AppendLine(row);
         sb.AppendLine("~~~");
+        if (_kept.Count > 0)
+        {
+            sb.AppendLine("### Samples around a lost reading").AppendLine("~~~text").AppendLine(Columns);
+            foreach (var row in _kept) sb.AppendLine(row);
+            sb.AppendLine("~~~");
+        }
         if (_lastFailure != null && !_rows.Contains(_lastFailure))
             sb.AppendLine("Last failed check before this window").AppendLine("~~~").AppendLine(_lastFailure).AppendLine("~~~");
         return sb.ToString();

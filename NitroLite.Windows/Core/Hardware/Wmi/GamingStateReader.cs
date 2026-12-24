@@ -97,6 +97,7 @@ internal static class GamingStateReader
         if (behavior.HasValue)
         {
             var (status, cpu, gpu) = AcerWmiProtocol.DecodeFanBehavior(behavior.Value);
+            data["fanBehaviorRaw"] = behavior.Value;
             data["fanBehaviorStatus"] = status;
             data["cpuFanMode"] = cpu.ToString();
             data["gpuFanMode"] = gpu.ToString();
@@ -131,6 +132,7 @@ internal static class GamingStateReader
         if (!answer.HasValue) return;
 
         var status = AcerWmiProtocol.DecodeStatus(answer.Value);
+        data[$"{prefix}FanRaw"] = answer.Value;
         data[$"{prefix}FanStatus"] = status;
         if (status == AcerWmiProtocol.StatusOk)
             data[$"{prefix}FanPercent"] = AcerWmiProtocol.DecodeFanPercent(answer.Value);

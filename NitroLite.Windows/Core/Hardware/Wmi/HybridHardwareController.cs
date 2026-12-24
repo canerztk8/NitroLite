@@ -20,9 +20,9 @@ namespace NitroLite.Core.Hardware.Wmi;
 /// go to WMI, which is the only path that can hold them — see <see cref="SetLightingAsync"/>.
 /// </para>
 /// </summary>
-public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IElevationControl, IHardwareHistory, IModeRouteWatcher
+public sealed class HybridHardwareController : IHardwareController, ILightingElevationControl, IElevationControl, IHardwareHistory, IModeRouteWatcher, IRawFirmwareReader
 {
-    public CommandHistory History { get; } = new();
+    public CommandHistory History { get; } = new() { ComparesReadBack = true };
 
     private readonly IHardwareController _agent;
     private readonly Func<IHardwareController?> _wmiFactory;
@@ -800,6 +800,141 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     private volatile string? _lastEcMode;
 
+    // ------------------------------------------------------------------ readings for the log
+
+    /// <summary>
+    /// What the firmware answers right now, undecoded, plus the same fans through the Acer service when it is connected and
+    /// through the NitroSense 3 pipe when there is one. Reads only; nothing is started.
+    /// </summary>
+    public async Task<string?> ReadRawFirmwareAsync()
+    {
+        var parts = new List<string>();
+        try
+        {
+            if (_wmi is WmiHardwareController { IsAvailable: true } wmi && await wmi.ReadRawAsync(state: true).ConfigureAwait(false) is { } raw)
+                parts.Add("WMI " + raw);
+        }
+        catch (Exception ex) { parts.Add($"WMI failed ({ex.GetType().Name})"); }
+
+        if (_agent.IsAvailable) parts.Add("Acer service " + await FansAsync(_agent.GetMonitorDataAsync).ConfigureAwait(false));
+        if (_legacyTelemetry != null) parts.Add("NitroSense 3 pipe (PSSvc, often not installed) " + await FansAsync(_legacyTelemetry).ConfigureAwait(false));
+        return parts.Count == 0 ? null : string.Join("; ", parts);
+
+        static async Task<string> FansAsync(Func<Task<MonitorData?>> read)
+        {
+            try
+            {
+                return await read().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false) is { } d
+                    ? FormattableString.Invariant($"C={d.CpuTemperature}/{d.GpuTemperature} RPM={d.CpuFanSpeed}/{d.GpuFanSpeed} measured={d.IsFanRpmMeasured}")
+                    : "no answer";
+            }
+            catch (Exception ex) { return $"failed ({ex.GetType().Name})"; }
+        }
+    }
+
+    /// <summary>One sensor reading between two steps of a mode change; replaced by the tests.</summary>
+    internal Func<Task<string?>>? ModeStepReader { get; set; }
+
+    /// <summary>A step reading that takes longer than this ends the readings for that change: the mode comes first.</summary>
+    internal TimeSpan ModeStepReadLimit { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>All step readings of one change together: past this, the rest of the change is not read.</summary>
+    internal TimeSpan ModeStepBudget { get; set; } = TimeSpan.FromMilliseconds(800);
+
+    /// <summary>Changes read in one session before the readings are thinned out to one an hour, so the log keeps its faults.</summary>
+    internal const int ModeStepLogs = 10;
+    private int _modeStepLogs;
+    private long _modeStepLastLog;
+
+    /// <summary>When the sensors are read again after the last step.</summary>
+    internal IReadOnlyList<TimeSpan> ModeStepFollowUps { get; set; } = new[] { TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10) };
+
+    /// <summary>The log entry with the readings of the last mode change, written after the follow-ups.</summary>
+    internal Task PendingModeStepLog { get; private set; } = Task.CompletedTask;
+
+    // Only touched while _modeGate is held; null when this change is not being read.
+    private List<string>? _modeSteps;
+    private long _modeStepsStart;
+    private TimeSpan _modeStepsSpent;
+
+    /// <summary>Starts the readings of one mode change, unless this session has enough of them. Holds _modeGate.</summary>
+    private void StartModeSteps()
+    {
+        _modeStepsStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        _modeStepsSpent = TimeSpan.Zero;
+        _modeSteps = _modeStepLogs < ModeStepLogs || System.Diagnostics.Stopwatch.GetElapsedTime(_modeStepLastLog) >= TimeSpan.FromHours(1)
+            ? new List<string>()
+            : null;
+    }
+
+    private Task<string?> ReadModeStepAsync() => ModeStepReader is { } reader
+        ? reader()
+        : _wmi is WmiHardwareController { IsAvailable: true } wmi ? wmi.ReadRawAsync(state: false) : Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// Reads the sensors after one step of a mode change. The steps go to different controllers, and a reading that stops
+    /// during the change can only be tied to one of them by asking in between (issue 3). Never throws.
+    /// </summary>
+    private async Task MarkModeStepAsync(string step)
+    {
+        if (_modeSteps is not { } steps) return;
+        var at = System.Diagnostics.Stopwatch.GetElapsedTime(_modeStepsStart).TotalMilliseconds;
+        string? reading;
+        if (_modeStepsSpent >= ModeStepBudget)
+        {
+            steps.Add(FormattableString.Invariant($"{step} (+{at:F0} ms): not read (the readings took {_modeStepsSpent.TotalMilliseconds:F0} ms already)"));
+            return;
+        }
+
+        var before = System.Diagnostics.Stopwatch.GetTimestamp();
+        var left = ModeStepBudget - _modeStepsSpent;
+        try { reading = await ReadModeStepAsync().WaitAsync(left < ModeStepReadLimit ? left : ModeStepReadLimit).ConfigureAwait(false); }
+        catch (Exception ex)
+        {
+            steps.Add(FormattableString.Invariant($"{step} (+{at:F0} ms): not read ({ex.GetType().Name}); no further readings"));
+            FinishModeSteps(followUp: false);
+            return;
+        }
+
+        _modeStepsSpent += System.Diagnostics.Stopwatch.GetElapsedTime(before);
+        if (reading == null)
+        {
+            // No helper: there is nothing to read on this route, and a list without readings is not worth a log entry.
+            if (steps.Count == 0) _modeSteps = null;
+            else steps.Add(FormattableString.Invariant($"{step} (+{at:F0} ms): no answer"));
+            return;
+        }
+        steps.Add(FormattableString.Invariant($"{step} (+{at:F0} ms): {reading}"));
+    }
+
+    /// <summary>Ends the readings of this change and writes them down, after the follow-ups when asked for.</summary>
+    private void FinishModeSteps(bool followUp)
+    {
+        if (_modeSteps is not { } steps) return;
+        _modeSteps = null;
+        if (steps.Count == 0) return;
+        _modeStepLogs++;
+        _modeStepLastLog = System.Diagnostics.Stopwatch.GetTimestamp();
+        var start = _modeStepsStart;
+        PendingModeStepLog = Task.Run(async () =>
+        {
+            try
+            {
+                var waited = TimeSpan.Zero;
+                foreach (var at in followUp ? ModeStepFollowUps : Array.Empty<TimeSpan>())
+                {
+                    if (at > waited) await Task.Delay(at - waited).ConfigureAwait(false);
+                    waited = at;
+                    if (_disposed) break;
+                    var reading = await ReadModeStepAsync().ConfigureAwait(false);
+                    steps.Add(FormattableString.Invariant($"later (+{System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms): {reading ?? "no answer"}"));
+                }
+            }
+            catch (Exception ex) { steps.Add($"later: not read ({ex.GetType().Name})"); }
+            NoteLog("Mode change, sensors after each step", string.Join("\n", steps));
+        });
+    }
+
     /// <summary>One write to the embedded controller, logged. Never throws.</summary>
     private async Task<AcerEcModeResult> WriteEcModeAsync(OperatingMode mode)
     {
@@ -1076,10 +1211,13 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         Volatile.Write(ref _modeWriting, 1);
         try
         {
+            StartModeSteps();
+            await MarkModeStepAsync($"{mode}: before").ConfigureAwait(false);
             return await WriteModeAsync(mode, writer).ConfigureAwait(false);
         }
         finally
         {
+            FinishModeSteps(followUp: true);
             Interlocked.Exchange(ref _lastModeWriteTicks, DateTime.UtcNow.Ticks);
             Volatile.Write(ref _modeWriting, 0);
             _modeGate.Release();
@@ -1163,6 +1301,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 string.Join("; ", refused));
 
         Volatile.Write(ref _lastKeyboardMode, (int)mode);
+        await MarkModeStepAsync("after the OPMODE frame").ConfigureAwait(false);
 
         // The embedded controller is written last, after the light and the Acer pipe, so its answer describes the state the
         // laptop is left in. When it reports the mode there is nothing to discover: the routes below only look for
@@ -1170,8 +1309,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         bool ecConfirmed = false;
         if (EcModeWriter != null)
         {
-            await SendPipeAsync(mode).ConfigureAwait(false);
+            await SendPipeStepAsync(mode).ConfigureAwait(false);
             var ec = await WriteEcModeAsync(mode).ConfigureAwait(false);
+            await MarkModeStepAsync(ec.Written ? "after the embedded controller write" : "embedded controller: nothing written").ConfigureAwait(false);
             ecConfirmed = ec.Confirmed;
             // A write that went out without a confirmation may still raise the limit a moment later. A discovery would
             // credit the pipe or the Windows power mode with it and save that for good, so none runs then either.
@@ -1192,8 +1332,14 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 return true;
             }
 
-            if (EcModeWriter == null) await SendPipeAsync(mode).ConfigureAwait(false);
-            if (route == ModeRoute.FramePipeWindows) WriteWindowsOverlay(mode);
+            if (EcModeWriter == null)
+            {
+                await SendPipeStepAsync(mode).ConfigureAwait(false);
+            }
+            if (route == ModeRoute.FramePipeWindows)
+            {
+                await MarkModeStepAsync("Windows power mode: " + WriteWindowsOverlay(mode)).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -1284,8 +1430,12 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return lines;
     }
 
-    private async Task<bool> SendPipeAsync(OperatingMode mode) =>
-        (await SendPipeDetailedAsync(mode).ConfigureAwait(false)).Applied;
+    /// <summary>Sends the pipe request and reads the sensors after it, with the request's own result on the label.</summary>
+    private async Task SendPipeStepAsync(OperatingMode mode)
+    {
+        var applied = (await SendPipeDetailedAsync(mode).ConfigureAwait(false)).Applied;
+        await MarkModeStepAsync($"Acer pipe: {(PipeModeWriter == null ? "not available" : applied ? "applied" : "not applied")}").ConfigureAwait(false);
+    }
 
     private async Task<PipeModeResult> SendPipeDetailedAsync(OperatingMode mode)
     {
@@ -1302,20 +1452,22 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
     }
 
-    /// <summary>Writes the Windows power mode that matches <paramref name="mode"/> for a model whose route needs it.</summary>
-    private void WriteWindowsOverlay(OperatingMode mode)
+    /// <summary>Writes the Windows power mode that matches <paramref name="mode"/> for a model whose route needs it; returns what happened.</summary>
+    private string WriteWindowsOverlay(OperatingMode mode)
     {
-        if (WindowsPowerMode == null) return;
+        if (WindowsPowerMode == null) return "not available";
         var target = WindowsPowerModeMapping.For(mode);
         try
         {
-            if (WindowsPowerMode.Read() == target) return;
-            if (!WindowsPowerMode.Write(target))
-                AppLog.Warn("Windows power mode not changed", $"{mode}: asked for {target} as part of the proven mode route.");
+            if (WindowsPowerMode.Read() == target) return $"already {target}";
+            if (WindowsPowerMode.Write(target)) return $"{target} written";
+            AppLog.Warn("Windows power mode not changed", $"{mode}: asked for {target} as part of the proven mode route.");
+            return $"{target} refused";
         }
         catch (Exception ex)
         {
             AppLog.Warn("Windows power mode not changed", $"{mode}: {ex.Message}");
+            return $"{target} failed";
         }
     }
 
@@ -1377,6 +1529,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         bool echo = prePipeMode is { } was ? was == mode : pipe.AlreadyOnTarget;
         var m1 = await MeasureAsync(before).ConfigureAwait(false);
         AppLog.Info("Mode route step", $"route 1 (OPMODE frame + Acer pipe 0x15, pipe {(pipeOk ? "applied" : "not applied")}): {Watts(before)} -> {Watts(m1.Watts)}{(m1.Reason == null ? "" : $" ({m1.Reason})")}{GpuUsageNote()}");
+        await MarkModeStepAsync($"route 1, Acer pipe: {(pipeOk ? "applied" : "not applied")}").ConfigureAwait(false);
         if (m1.Verdict == Verdict.Inconclusive) { Inconclusive(m1.Reason); return; }
         RememberLimit(m1.Watts);
 
@@ -1423,7 +1576,6 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
             var m2 = await MeasureAsync(before).ConfigureAwait(false);
             AppLog.Info("Mode route step", $"route 2 (route 1 + Windows power mode {target}, was {previous?.ToString() ?? "unreadable"}): {Watts(before)} -> {Watts(m2.Watts)}{(m2.Reason == null ? "" : $" ({m2.Reason})")}{GpuUsageNote()}");
-
             if (m2.Verdict == Verdict.Raised)
             {
                 proven = true;
@@ -1447,6 +1599,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         finally
         {
             if (wrote && !proven) RestoreWindowsPowerMode(previous, target);
+            if (wrote) await MarkModeStepAsync($"route 2, Windows power mode: {target} written{(proven ? "" : ", then asked back")}").ConfigureAwait(false);
         }
     }
 

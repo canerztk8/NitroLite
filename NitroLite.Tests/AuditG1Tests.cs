@@ -307,42 +307,50 @@ public class AuditG1Tests
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Custom && w.Cpu < 42));
     }
 
-    // ---------------------------------------------------------------- a fan that was turning and now stands still (issue 3)
+    // ---------------------------------------------------------------- fans that answer zero after having answered a speed (issue 3)
 
     [Fact]
-    public async Task AMeasuredFanThatStops_ShowsZero_AndAFanNobodyMeasuredShowsADash()
+    public async Task AFanThatAnswersZero_ShowsADash_NeverAStoppedFan()
     {
-        static MonitorData Fans(int cpu, int gpu, bool measured, bool? gpuMeasured = null) => new()
+        // An AN16-61 answers 0 RPM with a good status for both fans after a switch to Turbo. That is no proof of a
+        // standing fan, so the page must not claim one.
+        static MonitorData Fans(int cpu, int gpu) => new()
         {
             CpuTemperature = 40, GpuTemperature = 38, CpuFanSpeed = cpu, GpuFanSpeed = gpu,
-            IsFanRpmMeasured = measured, IsGpuFanRpmMeasured = gpuMeasured, IsTemperatureMeasured = true
+            IsFanRpmMeasured = true, IsTemperatureMeasured = true
         };
 
-        // A zero before the tachometer was ever seen to work says nothing.
-        var hardware = new RecordingHardware { Sample = Fans(0, 0, true) };
+        var hardware = new RecordingHardware { Sample = Fans(1712, 1933) };
         using var vm = await ReadyAsync(hardware);
-        await vm.RefreshTelemetryAsync();
-        Assert.Equal("-- RPM", vm.CpuFanRpmText);
-
-        hardware.Sample = Fans(1712, 1933, true);
         await vm.RefreshTelemetryAsync();
         Assert.Equal("1712 RPM", vm.CpuFanRpmText);
 
-        var raised = new List<string?>();
-        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
-        hardware.Sample = Fans(0, 0, true);
+        hardware.Sample = Fans(0, 0);
         await vm.RefreshTelemetryAsync();
-        Assert.Equal("0 RPM", vm.CpuFanRpmText);
-        Assert.Equal("0 RPM", vm.GpuFanRpmText);
-        Assert.Contains(nameof(vm.CpuFanRpmText), raised);
-
-        // Same number, reading lost: the text has to follow although the RPM property did not change.
-        raised.Clear();
-        hardware.Sample = Fans(0, 0, true, gpuMeasured: false);
-        await vm.RefreshTelemetryAsync();
-        Assert.Equal("0 RPM", vm.CpuFanRpmText);
+        Assert.Equal("-- RPM", vm.CpuFanRpmText);
         Assert.Equal("-- RPM", vm.GpuFanRpmText);
-        Assert.Contains(nameof(vm.GpuFanRpmText), raised);
+        Assert.Contains("lost: CPU fan, GPU fan = 1", vm.Faults.Describe());
+    }
+
+    private sealed class WindowsOnlyMonitor : IHardwareMonitor
+    {
+        public bool IsAvailable => true;
+        public MonitorInfo Info { get; } = new();
+        public void Enrich(MonitorData data) { }
+        public MonitorData CreateFallback() => new() { CpuTemperature = 45 };
+    }
+
+    [Fact]
+    public async Task ABackendThatStopsAnswering_IsNotReadAsFansThatStopped()
+    {
+        var hardware = new RecordingHardware { Sample = Hot(60) };
+        using var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(), monitor: new WindowsOnlyMonitor());
+        await vm.InitializeAsync();
+        await vm.RefreshTelemetryAsync();
+        hardware.Sample = null!;
+        await vm.RefreshTelemetryAsync();
+        Assert.Contains("lost: telemetry = 1", vm.Faults.Describe());
+        Assert.DoesNotContain("fan", vm.Faults.Describe());
     }
 
     // ---------------------------------------------------------------- second audit: Custom picked again, unconfirmed floor

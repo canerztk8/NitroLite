@@ -431,15 +431,4 @@ public sealed class AcerEcModeTests
         await hybrid.SetOperatingModeAsync(OperatingMode.Turbo);
         Assert.Contains(hybrid.DescribeModeRoute(), l => l.StartsWith("EC mode write: Turbo confirmed", StringComparison.Ordinal));
     }
-
-    // ---------------------------------------------------------------- a fan that stands still
-
-    [Theory]
-    [InlineData(0, true, "0 RPM")]
-    [InlineData(0, false, "-- RPM")]
-    [InlineData(-1, true, "-- RPM")]
-    [InlineData(1712, true, "1712 RPM")]
-    [InlineData(1712, false, "1712 RPM")]
-    public void AMeasuredStop_IsANumber_AndAMissingReadingIsNot(int rpm, bool knownStopped, string expected) =>
-        Assert.Equal(expected, TelemetryFormatter.FormatFanRpm(rpm, knownStopped));
 }
