@@ -283,7 +283,7 @@ public class MonitoringPageTests
         // The overlay's three rows are composed from the same numbers.
         Assert.Contains("62 °C", vm.OsdCpuLine);
         Assert.Contains("55 °C", vm.OsdGpuLine);
-        Assert.Contains("2400 RPM", vm.OsdRamLine);
+        Assert.EndsWith("CPU 2400 RPM | GPU 2350 RPM", vm.OsdRamLine);
     }
 
     [Fact]

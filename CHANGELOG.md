@@ -8,6 +8,16 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [Unreleased]
+
+### Changed
+
+- The on-screen display shows the GPU fan speed next to the CPU fan speed. Thanks to @vanes430 for the suggestion (#28).
+
+### Documentation
+
+- The fan fix of 1.4.23 is recorded as tried on a real AN515-58 (BIOS 2.21) by the reporter (#28).
+
 ## [1.4.23] - 2026-12-25
 
 ### Fixed

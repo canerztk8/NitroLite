@@ -5418,7 +5418,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         $"{Labels.Gpu}: {GpuTemperatureText} | {GpuPowerText} | {GpuFrequencyText} | {GpuUsageText} | {VramText}";
 
     public string OsdRamLine =>
-        $"{Labels.SystemMemory}: {RamDetailText} | {Labels.FanRpm}: {CpuFanRpmText}";
+        $"{Labels.SystemMemory}: {RamDetailText} | {Labels.FanRpm}: {Labels.Cpu} {CpuFanRpmText} | {Labels.Gpu} {GpuFanRpmText}";
 
     /// <summary>Raised when the overlay's visibility or position changed, so the window can move or hide it.</summary>
     public event EventHandler? OsdChanged;
