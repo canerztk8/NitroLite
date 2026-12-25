@@ -8,6 +8,23 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [1.4.23] - 2026-12-25
+
+### Fixed
+
+- A custom fan speed and the fan curve now drive the fans on boards where the speed command alone leaves them in Auto
+  or Max (AN515-58): both fans are put on manual control first, and a write is only reported as applied when the
+  firmware also reports them there. If the speed is then refused, the fans are handed back to Auto (#28).
+- The fan setting (a fixed speed, the curve or Max) is written again after the operating mode changes in the app, over
+  MCP, or outside NitroLite when no game profile is active, because the change can put the fans back on Auto (#28).
+- Choosing the Curve applies it at once, the sliders and the curve editor are no longer shown together, and after the
+  fans are handed back the Curve can be picked again (#28).
+- The fan bars are scaled to the model's own top speed. The AN515-58 has its own model record with the measured
+  7700 / 8000 RPM (#28).
+
+Thanks to @vanes430 for the measurements. The reporter measured the firmware behaviour on an AN515-58 by calling WMI
+directly; this version of NitroLite has not yet been tried on a real AN515-58.
+
 ## [1.4.22] - 2026-12-24
 
 ### Added
