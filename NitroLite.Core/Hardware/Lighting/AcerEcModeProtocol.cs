@@ -12,6 +12,13 @@ namespace NitroLite.Core.Hardware.Lighting;
 /// why an AN16-61 changed colour and kept its 85 W limit until the mode key was pressed (issue 3).
 /// </para>
 /// <para>
+/// The number in the frame is not Acer's internal mode number (0 Normal, 2 Quiet, 3 Performance, 4 Turbo, 5 Eco). The
+/// service first looks it up in a table it builds from the modes the board supports, listed as Eco, Quiet, Normal,
+/// Performance, Turbo and numbered from the end, so Turbo is 0 and Eco is 4 (<c>Acer2025HIDChangeMode_Gaming</c>).
+/// 1.4.21 and 1.4.22 sent the internal number: on a real AN16-61 Default raised the GPU limit to 115 W and Turbo
+/// lowered it (issue 3). The numbers below are for a board with all five modes, which the AN16-61 is.
+/// </para>
+/// <para>
 /// Only two commands exist in this class: ask for the mode, and set one of the five modes. The channel also carries fan,
 /// battery and overclock commands, so nothing here takes a command number or free bytes from a caller.
 /// </para>
@@ -50,11 +57,11 @@ public static class AcerEcModeProtocol
     {
         byte? value = mode switch
         {
-            OperatingMode.Default => 0,
-            OperatingMode.Quiet => 2,
-            OperatingMode.Extreme => 3,
-            OperatingMode.Turbo => 4,
-            OperatingMode.Eco => 5,
+            OperatingMode.Turbo => 0,
+            OperatingMode.Extreme => 1,
+            OperatingMode.Default => 2,
+            OperatingMode.Quiet => 3,
+            OperatingMode.Eco => 4,
             _ => null
         };
 
@@ -88,11 +95,11 @@ public static class AcerEcModeProtocol
 
         OperatingMode? known = reply![5] switch
         {
-            0 => OperatingMode.Default,
-            2 => OperatingMode.Quiet,
-            3 => OperatingMode.Extreme,
-            4 => OperatingMode.Turbo,
-            5 => OperatingMode.Eco,
+            0 => OperatingMode.Turbo,
+            1 => OperatingMode.Extreme,
+            2 => OperatingMode.Default,
+            3 => OperatingMode.Quiet,
+            4 => OperatingMode.Eco,
             _ => null
         };
         if (known == null)

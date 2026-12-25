@@ -15,11 +15,11 @@ public sealed class AcerEcModeTests
     // ---------------------------------------------------------------- the frames
 
     [Theory]
-    [InlineData(OperatingMode.Default, 0)]
-    [InlineData(OperatingMode.Quiet, 2)]
-    [InlineData(OperatingMode.Extreme, 3)]
-    [InlineData(OperatingMode.Turbo, 4)]
-    [InlineData(OperatingMode.Eco, 5)]
+    [InlineData(OperatingMode.Turbo, 0)]
+    [InlineData(OperatingMode.Extreme, 1)]
+    [InlineData(OperatingMode.Default, 2)]
+    [InlineData(OperatingMode.Quiet, 3)]
+    [InlineData(OperatingMode.Eco, 4)]
     public void EachMode_BuildsItsExactFrame(OperatingMode mode, byte ecMode)
     {
         Assert.True(AcerEcModeProtocol.TryBuildSetMode(mode, out var report));
@@ -57,15 +57,32 @@ public sealed class AcerEcModeTests
     }
 
     [Theory]
-    [InlineData(0, OperatingMode.Default)]
-    [InlineData(2, OperatingMode.Quiet)]
-    [InlineData(3, OperatingMode.Extreme)]
-    [InlineData(4, OperatingMode.Turbo)]
-    [InlineData(5, OperatingMode.Eco)]
+    [InlineData(0, OperatingMode.Turbo)]
+    [InlineData(1, OperatingMode.Extreme)]
+    [InlineData(2, OperatingMode.Default)]
+    [InlineData(3, OperatingMode.Quiet)]
+    [InlineData(4, OperatingMode.Eco)]
     public void AModeReply_IsRead(byte ecMode, OperatingMode expected)
     {
         Assert.True(AcerEcModeProtocol.TryReadMode(Reply(ecMode), out var mode, out var error), error);
         Assert.Equal(expected, mode);
+    }
+
+    /// <summary>
+    /// What a real AN16-61 answered with 1.4.22 (issue 3, 2026-12-25), where the table still held Acer's internal mode
+    /// numbers. After the Acer pipe had set Default the controller reported 2, and writing 0 is what raised the GPU
+    /// limit to 115 W.
+    /// </summary>
+    [Fact]
+    public void TheNumbers_AreTheOnesARealControllerReported()
+    {
+        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(2), out var afterPipeDefault, out _));
+        Assert.Equal(OperatingMode.Default, afterPipeDefault);
+        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(0), out var atTheRaisedLimit, out _));
+        Assert.Equal(OperatingMode.Turbo, atTheRaisedLimit);
+
+        Assert.True(AcerEcModeProtocol.TryBuildSetMode(OperatingMode.Turbo, out var raisesTheLimit));
+        Assert.Equal(0, raisesTheLimit[6]);
     }
 
     [Fact]
@@ -77,7 +94,7 @@ public sealed class AcerEcModeTests
         Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, statusLow: 1), out _, out _));
         Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, statusHigh: 0xA0), out _, out _));
         Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, command: 0), out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(1), out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(5), out _, out _));
         Assert.False(AcerEcModeProtocol.TryReadMode(Reply(6), out _, out _));
         var otherReport = Reply(4);
         otherReport[0] = 0xA4;
@@ -104,7 +121,8 @@ public sealed class AcerEcModeTests
     /// <summary>An embedded controller that answers like the real one. Each switch breaks one step.</summary>
     private sealed class FakeEc : IAcerEcTransport
     {
-        public byte Mode { get; set; }
+        /// <summary>Starts in Default.</summary>
+        public byte Mode { get; set; } = 2;
         public bool Silent { get; set; }
         public bool RefusesSet { get; set; }
         public bool IgnoresSet { get; set; }

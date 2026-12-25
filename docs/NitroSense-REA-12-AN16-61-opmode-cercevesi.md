@@ -90,9 +90,20 @@ NitroSense 5.2.84, EC-HID'li makinelerde modu `AcerQAAgentSvis` servisine veriyo
 - Cihaz: `1025:174B`, sayfa `FF05`, kullanım `0001`, feature rapor `0xA0`, kimlik dahil 65 bayt, kalanı sıfır.
 - Mod yaz: `A0 00 A0 01 00 01 0m`. Mod sor: `A0 00 A0 01 00 02 00`.
 - Geçerli yanıt: `[1..2] = 00 E0`, `[3..4] = 01 00`; sorguda mod `[5]`.
-- `m`: 0 Normal, 2 Sessiz, 3 Performans, 4 Turbo, 5 Eco (`0x1403bc700` ve ikilideki gömülü ad tablosu).
+- ~~`m`: 0 Normal, 2 Sessiz, 3 Performans, 4 Turbo, 5 Eco~~ **YANLIŞ**, aşağıdaki 2026-12-25 düzeltmesine bak.
 - Modun ardından gelen `ApplyNVOverclocking` (`0x140372910`) yalnız NVAPI saat artışı; güç sınırı değil. NitroLite yapmıyor.
 - NitroSense'in yerel WebSocket'i kimlik doğrulamalı; NitroLite onu kullanmaz, komutu donanıma kendisi yazar.
 
 Uygulama: `AcerEcModeProtocol`, `AcerEcModeChannel`, `HybridHardwareController.EcModeWriter`; yalnız AN16-61 + BIOS 1.53.
-**Gerçek AN16-61'de henüz denenmedi.** Beklenen: log'da `EC mode set`, `nvidia-smi -q -d POWER` 115 W.
+**1.4.22 yanlış numaralarla denendi; düzeltilmiş tablo henüz denenmedi.** Beklenen: log'da `EC mode set`, `nvidia-smi -q -d POWER` 115 W.
+
+## Düzeltme (2026-12-25): çerçevedeki `m`, Acer'ın iç mod numarası değil
+
+- `Acer2025HIDChangeMode_Gaming` (`0x140372f30`) iç numarayı (0 Normal, 2 Sessiz, 3 Performans, 4 Turbo, 5 Eco) önce
+  `this+0x420` tablosunda arıyor (`0x1403bbda0`), EC'ye oradaki değeri yazıyor. Önceki okuma bu adımı atlamıştı.
+- Tablo (`0x1403b99f0`): desteklenen modlar eklenme sırasıyla gezilir, numara `sayı-1`den geriye verilir. Beş modlu
+  kartta sıra (`0x1403bbc10`, yetenek 5) Eco, Sessiz, Normal, Performans, Turbo.
+- **Doğru `m`: 0 Turbo, 1 Performans, 2 Normal, 3 Sessiz, 4 Eco.** Dört modlu kartta da ilk dördü aynıdır.
+- Gerçek AN16-61 ölçümü (issue 3, 1.4.22): EC'de 4 varken pipe Default yazınca EC 2 diyor (iki kez); `m=0` yazınca
+  sınır üç kez 115 W oldu. Pipe Turbo sonrası 0 okunması bununla uyumlu ama kanıt değil (EC'ye 0'ı önce NitroLite
+  yazmıştı). 1, 3 ve 4'ün adı yalnız koddan geliyor; 4 yazınca sınır 78,8-85 W ölçüldü.

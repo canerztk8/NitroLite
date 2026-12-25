@@ -12,6 +12,9 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ### Fixed
 
+- On the AN16-61, 1.4.21 and 1.4.22 sent the wrong mode numbers to the laptop's embedded controller: Default switched it
+  to Turbo (115 W GPU limit) and Turbo to Eco. Every mode now sends the number Acer's own service uses. The numbers
+  match what a real AN16-61 reported; the corrected version has not yet been tried on one (#3).
 - A custom fan speed and the fan curve now drive the fans on boards where the speed command alone leaves them in Auto
   or Max (AN515-58): both fans are put on manual control first, and a write is only reported as applied when the
   firmware also reports them there. If the speed is then refused, the fans are handed back to Auto (#28).
