@@ -50,6 +50,13 @@ public sealed class McpToolSet : IAsyncDisposable
     private FanMode? _lastFan;
     private int? _lastCpuPercent;
     private int? _lastGpuPercent;
+
+    /// <summary>
+    /// The last fan write of this session exactly as it was sent, or null when none is known to be in force: a curve
+    /// took over since. Unlike the three fields above it is never a mix of two calls.
+    /// </summary>
+    private (FanMode Mode, int? CpuPercent, int? GpuPercent)? _fanInForce;
+
     private bool _disposed;
 
     /// <summary>How long a curve's stop waits for a stuck backend call; null keeps the runner's own. For tests.</summary>
@@ -308,9 +315,11 @@ public sealed class McpToolSet : IAsyncDisposable
         if (!state.ModeControl) return McpToolResult.Failure("This machine does not offer operating mode control.");
 
         var outcome = await _hardware.SetModeAsync(mode, cancellationToken).ConfigureAwait(false);
+        string? fanNote = null;
         if (outcome.Ok)
         {
             lock (_state) _lastMode = mode;
+            fanNote = await ReassertFansAsync(state, cancellationToken).ConfigureAwait(false);
         }
 
         var body = new JsonObject
@@ -324,8 +333,51 @@ public sealed class McpToolSet : IAsyncDisposable
                     ? "The mode was sent; this model's firmware cannot be asked to confirm it."
                     : null)
         };
+        if (fanNote != null) body["fanNote"] = fanNote;
 
         return outcome.Ok ? McpToolResult.FromJson(body) : McpToolResult.Failure(body.ToJsonString());
+    }
+
+    /// <summary>
+    /// A mode change can put the fans back on Auto (issue 28), so what this session set is written again. Only when the
+    /// fans were still there before the change (<paramref name="before"/>): someone else may have chosen Auto since, and
+    /// an old fixed speed must never be written over that. The window, when it is open, does this itself. The write is
+    /// the ordinary one, so the thermal floor applies. Returns a note for the client when it was refused.
+    /// </summary>
+    private async Task<string?> ReassertFansAsync(McpState before, CancellationToken cancellationToken)
+    {
+        (FanMode Mode, int? CpuPercent, int? GpuPercent)? inForce;
+        lock (_state)
+        {
+            if (_curve is { IsRunning: true } curve)
+            {
+                curve.ReapplyOnNextStep();
+                return null;
+            }
+
+            inForce = _fanInForce;
+        }
+
+        if (before.WindowOwnsFans || inForce is not { Mode: FanMode.Custom or FanMode.Max } fan || before.Fan != fan.Mode)
+            return null;
+
+        var outcome = await _hardware.SetFanAsync(fan.Mode, fan.CpuPercent, fan.GpuPercent, cancellationToken)
+            .ConfigureAwait(false);
+        return outcome.Ok ? null : $"The fan setting could not be written again after the mode change: {outcome.Detail}";
+    }
+
+    /// <summary>Records a fan write the backend accepted.</summary>
+    private void RememberFan(FanMode mode, int? cpuPercent, int? gpuPercent)
+    {
+        bool custom = mode == FanMode.Custom;
+        lock (_state)
+        {
+            _fanInForce = (mode, custom ? cpuPercent : null, custom ? gpuPercent : null);
+            _lastFan = mode;
+            if (!custom) return;
+            _lastCpuPercent = cpuPercent ?? _lastCpuPercent;
+            _lastGpuPercent = gpuPercent ?? _lastGpuPercent;
+        }
     }
 
     private async Task<McpToolResult> SetFanAsync(JsonObject? arguments, CancellationToken cancellationToken)
@@ -364,18 +416,7 @@ public sealed class McpToolSet : IAsyncDisposable
         var outcome = mode == FanMode.Auto && curveStopped is { WroteAuto: true }
             ? McpWriteOutcome.Success(true, curveStopped.Message)
             : await _hardware.SetFanAsync(mode, cpu, gpu, cancellationToken).ConfigureAwait(false);
-        if (outcome.Ok)
-        {
-            lock (_state)
-            {
-                _lastFan = mode;
-                if (mode == FanMode.Custom)
-                {
-                    _lastCpuPercent = cpu ?? _lastCpuPercent;
-                    _lastGpuPercent = gpu ?? _lastGpuPercent;
-                }
-            }
-        }
+        if (outcome.Ok) RememberFan(mode, cpu, gpu);
 
         var body = new JsonObject
         {
@@ -460,6 +501,7 @@ public sealed class McpToolSet : IAsyncDisposable
         {
             previous = _curve;
             _curve = runner;
+            _fanInForce = null; // the curve owns the fans from here, also after it ends
         }
 
         if (previous != null)
@@ -553,6 +595,7 @@ public sealed class McpToolSet : IAsyncDisposable
         if (fan is { } restoreFan)
         {
             var outcome = await _hardware.SetFanAsync(restoreFan, cpu, gpu, cancellationToken).ConfigureAwait(false);
+            if (outcome.Ok) RememberFan(restoreFan, cpu, gpu);
             allOk &= outcome.Ok;
             results.Add(new JsonObject
             {

@@ -289,7 +289,7 @@ there is no official source to prefer.
 | AN515-55 | Nitro 5 | ✅ | ✅ | ✅ | — | — | S1 (LS#40) | profile, RGB corrected |
 | AN515-56 | Nitro 5 | — | — | — | — | — | none | profile, **test pending** |
 | AN515-57 | Nitro 5 | ✅ (linuwu README) | ✅ | ✅ | ✅ | BIOS V1.14 (S1 author's own) | S1, S2 (#88) | profile, RGB corrected |
-| AN515-58 | Nitro 5 | ✅ | ✅ | ✅ | ✅ (no effect on BIOS V2.19) | BIOS V2.19; BIOS 2.21 (issue 19) | S1, S2 (#57), issue 19 | profile, RGB corrected; sensors confirmed on BIOS 2.21 (issue 19) |
+| AN515-58 | Nitro 5 | ✅ | ✅ | ✅ | ✅ (no effect on BIOS V2.19) | BIOS V2.19; BIOS 2.21 (issues 19, 28) | S1, S2 (#57), issues 19 and 28 | own profile (7700 / 8000 RPM), RGB corrected; sensors confirmed on BIOS 2.21 (issue 19); fixed fan speed needs the Custom behaviour first (issue 28, measured by the reporter over WMI; the NitroLite fix is not yet tried on this model) |
 | AN517-41 | Nitro 5 | — | — | — | — | — | none | profile, **test pending** |
 | AN517-54 | Nitro 5 | ✅ | ✅ | ✅ | ✅ | — | S1 (DLS#5), S2 (#59) | profile, RGB confirmed |
 | ANV15-41 | Nitro V 15 | ❌ | ✅ | ✅ | — | — | S1 | profile, RGB confirmed |

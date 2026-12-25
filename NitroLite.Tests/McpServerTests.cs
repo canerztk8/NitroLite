@@ -201,6 +201,118 @@ public class McpServerTests
         Assert.Equal([OperatingMode.Turbo], hardware.ModeWrites);
     }
 
+    [Theory]
+    [InlineData("custom", FanMode.Custom, false, 1)]  // still on the session's speed: written again
+    [InlineData("max", FanMode.Max, false, 1)]
+    [InlineData("custom", FanMode.Auto, false, 0)]    // someone chose Auto since: never written over
+    [InlineData("custom", null, false, 0)]            // unknown is not permission
+    [InlineData("custom", FanMode.Custom, true, 0)]   // the window does it itself
+    [InlineData("auto", FanMode.Auto, false, 0)]
+    public async Task SetMode_WritesTheSessionsFanSettingAgain_OnlyWhileItIsInForce(
+        string set, FanMode? reported, bool window, int rewrites)
+    {
+        // Issue 28: a mode change can put the fans back on Auto.
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+        var arguments = new JsonObject { ["mode"] = set };
+        if (set == "custom") (arguments["cpuPercent"], arguments["gpuPercent"]) = (60, 70);
+        await CallTool(session, McpToolSet.SetFanTool, arguments);
+        var first = Assert.Single(hardware.FanWrites);
+        hardware.FanWrites.Clear();
+        hardware.State = hardware.State with { Fan = reported, WindowOwnsFans = window };
+
+        var body = await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "turbo" });
+
+        Assert.False(body.IsError);
+        Assert.Equal(Enumerable.Repeat(first, rewrites), hardware.FanWrites);
+    }
+
+    [Fact]
+    public async Task SetMode_AfterARestore_WritesTheRestoredSpeed_NotTheOlderOne()
+    {
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+        await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 40 });
+        await CallTool(session, McpToolSet.RestoreTool, new JsonObject
+        {
+            ["snapshot"] = new JsonObject { ["fanMode"] = "custom", ["cpuPercent"] = 80 }
+        });
+        hardware.FanWrites.Clear();
+        hardware.State = hardware.State with { Fan = FanMode.Custom };
+
+        await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "turbo" });
+
+        Assert.Equal((FanMode.Custom, (int?)80, (int?)80), Assert.Single(hardware.FanWrites));
+    }
+
+    [Fact]
+    public async Task SetMode_AfterACustomWithNoPercentage_RepeatsThatCall_NotAnOlderNumber()
+    {
+        var hardware = new FakeHardware();
+        await using var session = new McpServerSession(hardware);
+        await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 40 });
+        await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "custom" });
+        hardware.FanWrites.Clear();
+        hardware.State = hardware.State with { Fan = FanMode.Custom };
+
+        await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "turbo" });
+
+        Assert.Equal((FanMode.Custom, (int?)null, (int?)null), Assert.Single(hardware.FanWrites));
+    }
+
+    [Fact]
+    public async Task SetMode_AfterACurveEndedWithARefusedHandBack_DoesNotWriteTheSpeedFromBeforeTheCurve()
+    {
+        var hardware = new FakeHardware { Temperature = new McpTemperature(70, true) };
+        await using var session = new McpServerSession(hardware, TimeSpan.FromHours(1));
+        await CallTool(session, McpToolSet.SetFanTool, new JsonObject { ["mode"] = "custom", ["cpuPercent"] = 40 });
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+        hardware.FanResult = (_, _, _) => McpWriteOutcome.Refused("busy");
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = false });
+        hardware.FanResult = null;
+        hardware.FanWrites.Clear();
+        hardware.State = hardware.State with { Fan = FanMode.Custom };
+
+        await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "turbo" });
+
+        Assert.Empty(hardware.FanWrites);
+    }
+
+    [Fact]
+    public async Task SetMode_WhileTheCurveRuns_MakesItWriteItsSpeedAgain()
+    {
+        var hardware = new FakeHardware { Temperature = new McpTemperature(70, true) };
+        await using var session = new McpServerSession(hardware, TimeSpan.FromMilliseconds(50), () => Noon);
+        await CallTool(session, McpToolSet.SetFanCurveTool, new JsonObject { ["enabled"] = true });
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (hardware.FanWrites.Count < 1 && DateTime.UtcNow < deadline) await Task.Delay(20);
+        await Task.Delay(300);
+        Assert.Single(hardware.FanWrites); // an unchanged speed is not repeated on its own
+
+        await CallTool(session, McpToolSet.SetModeTool, new JsonObject { ["mode"] = "turbo" });
+        while (hardware.FanWrites.Count < 2 && DateTime.UtcNow < deadline) await Task.Delay(20);
+
+        Assert.Equal(2, hardware.FanWrites.Count);
+        Assert.Equal(hardware.FanWrites[0], hardware.FanWrites[1]);
+    }
+
+    [Fact]
+    public async Task TheCurve_AfterAModeChange_WritesItsUnchangedSpeedAgain()
+    {
+        var hardware = new FakeHardware { Temperature = new McpTemperature(70, true) };
+        using var runner = new McpFanCurveRunner(hardware, new FanCurve(null), TimeSpan.FromHours(1), () => Noon);
+
+        Assert.True(await runner.StepOnceAsync());
+        Assert.False(await runner.StepOnceAsync());
+        runner.ReapplyOnNextStep();
+        Assert.True(await runner.StepOnceAsync());
+        Assert.False(await runner.StepOnceAsync());
+
+        Assert.Equal(2, hardware.FanWrites.Count);
+        Assert.Equal(hardware.FanWrites[0], hardware.FanWrites[1]);
+    }
+
     [Fact]
     public async Task SetMode_OnTheWindowsPowerMode_SaysTheModeIsAWindowsSetting()
     {
@@ -878,7 +990,8 @@ public class McpServerTests
         runner.Start();
 
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (runner.IsRunning && DateTime.UtcNow < deadline) await Task.Delay(20);
+        // The runner reads as stopped a moment before its last write, so that write is waited for as well.
+        while ((runner.IsRunning || hardware.LastFanWrite != FanMode.Auto) && DateTime.UtcNow < deadline) await Task.Delay(20);
 
         Assert.False(runner.IsRunning);
         Assert.Contains("refused", runner.LastError ?? "", StringComparison.OrdinalIgnoreCase);
@@ -1003,6 +1116,11 @@ public class McpServerTests
 
         public List<(FanMode Mode, int? CpuPercent, int? GpuPercent)> FanWrites { get; } = new();
 
+        private volatile object? _lastFanWrite;
+
+        /// <summary>The mode of the newest fan write; safe to read while a runner is still writing.</summary>
+        public FanMode? LastFanWrite => (FanMode?)_lastFanWrite;
+
         public Func<OperatingMode, McpWriteOutcome>? ModeResult { get; set; }
 
         public Func<FanMode, int?, int?, McpWriteOutcome>? FanResult { get; set; }
@@ -1019,6 +1137,7 @@ public class McpServerTests
             CancellationToken cancellationToken)
         {
             FanWrites.Add((mode, cpuPercent, gpuPercent));
+            _lastFanWrite = mode;
             return Task.FromResult(FanResult?.Invoke(mode, cpuPercent, gpuPercent) ?? McpWriteOutcome.Success());
         }
 

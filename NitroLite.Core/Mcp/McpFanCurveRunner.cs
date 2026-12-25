@@ -52,7 +52,14 @@ public sealed class McpFanCurveRunner : IDisposable
     private bool _handedBackForLostReading;
     private string? _lastError;
     private int? _appliedPercent;
+    private volatile bool _reapply;
     private bool _disposed;
+
+    /// <summary>
+    /// Makes the next step write the curve's speed even when it has not changed: an operating-mode change can put the
+    /// fans back on Auto (issue 28).
+    /// </summary>
+    public void ReapplyOnNextStep() => _reapply = true;
 
     public McpFanCurveRunner(IMcpHardware hardware, FanCurve curve, TimeSpan? interval = null,
         Func<DateTime>? clock = null)
@@ -232,6 +239,13 @@ public sealed class McpFanCurveRunner : IDisposable
                 // The reading is back. The curve starts from its own shape again rather than from the speed it had
                 // before the sensor went quiet, which may no longer be what this temperature asks for.
                 _handedBackForLostReading = false;
+                _evaluator.Reset();
+            }
+
+            // Read here, in the step, so a step that was already writing cannot commit over the request.
+            if (_reapply)
+            {
+                _reapply = false;
                 _evaluator.Reset();
             }
 

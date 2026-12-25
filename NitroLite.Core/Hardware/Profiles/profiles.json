@@ -64,8 +64,7 @@
           "AN515-54",
           "AN515-55",
           "AN515-56",
-          "AN515-57",
-          "AN515-58"
+          "AN515-57"
         ],
         "familyPatterns": [
           "Nitro 5"
@@ -86,7 +85,31 @@
       },
       "muxSwitch": false,
       "unsupportedMethods": [],
-      "notes": "Single-zone or four-zone RGB depending on the SKU; the keyboard capability answer decides, not this file. The five codes disagree, so fourZoneKeyboard is deliberately absent rather than false: acer-wmi-linuwu reports four-zone RGB working on AN515-55, AN515-57 and AN515-58 (the 55 and 58 need a different lighting protocol), none on AN515-54, and says nothing about AN515-56. Sensor ids are the firmware-wide enum; a community report on an AN515-58 with BIOS 2.21 (issue 19) confirmed this layout and saw a MUX switchable over WMI. unverified: one model of five has reported."
+      "notes": "Single-zone or four-zone RGB depending on the SKU; the keyboard capability answer decides, not this file. The codes disagree, so fourZoneKeyboard is deliberately absent rather than false: acer-wmi-linuwu reports four-zone RGB working on AN515-55 and AN515-57 (the 55 needs a different lighting protocol), none on AN515-54, and says nothing about AN515-56. Sensor ids are the firmware-wide enum. unverified: no community report has confirmed this record yet."
+    },
+    {
+      "id": "nitro-5-an515-58",
+      "match": {
+        "modelCodes": [
+          "AN515-58"
+        ]
+      },
+      "sensors": {
+        "supported": true,
+        "verified": false,
+        "cpuTempSensor": 1,
+        "cpuFanRpmSensor": 2,
+        "sys1TempSensor": 3,
+        "gpuFanRpmSensor": 6,
+        "gpuTempSensor": 10
+      },
+      "maxFanRpm": {
+        "cpu": 7700,
+        "gpu": 8000
+      },
+      "muxSwitch": false,
+      "unsupportedMethods": [],
+      "notes": "Four-zone RGB reported working by acer-wmi-linuwu with a different lighting protocol; the keyboard capability answer decides, so fourZoneKeyboard is left unset. A community report on BIOS 2.21 (issue 19) confirmed the sensor layout and saw a MUX switchable over WMI. A second one (issue 28, BIOS 2.21) measured 7692 and 8000 RPM at a fixed speed, and found that SetGamingFanSpeed only takes effect once SetGamingFanBehavior has put both fans on Custom. unverified: not measured by the maintainer."
     },
     {
       "id": "nitro-v-15-anv15-51",

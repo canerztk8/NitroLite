@@ -348,23 +348,13 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
             try
             {
-                var cpuStatus = InvokeSetter(gaming, "SetGamingFanSpeed",
-                    AcerWmiProtocol.EncodeFanSpeed(AcerWmiProtocol.FanIdCpu, cpuPercent));
-                if (!cpuStatus.HasValue) return WmiOperationResult.WmiFailed("SetGamingFanSpeed (cpu) returned no status");
-                if (cpuStatus.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetGamingFanSpeed (cpu) status 0x{cpuStatus.Value:X2}");
-
-                var gpuStatus = InvokeSetter(gaming, "SetGamingFanSpeed",
-                    AcerWmiProtocol.EncodeFanSpeed(AcerWmiProtocol.FanIdGpu, gpuPercent));
-                if (!gpuStatus.HasValue) return WmiOperationResult.WmiFailed("SetGamingFanSpeed (gpu) returned no status");
-                if (gpuStatus.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetGamingFanSpeed (gpu) status 0x{gpuStatus.Value:X2}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["cpuPercent"] = cpuPercent,
-                    ["gpuPercent"] = gpuPercent
-                });
+                return FixedFanSpeedWriter.Write(
+                    GamingMethods(gaming),
+                    (method, input) => InvokeGetter(gaming, method, input),
+                    (method, input) => InvokeSetter(gaming, method, input),
+                    IsWedged,
+                    cpuPercent,
+                    gpuPercent);
             }
             catch (Exception ex)
             {

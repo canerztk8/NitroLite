@@ -1764,6 +1764,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         await WaitForModelProfileOnceAsync().ConfigureAwait(false);
         if (ProfileDisablesFans?.Invoke() == true) return false;
         var backend = await ResolveAsync().ConfigureAwait(false);
+        if (ReferenceEquals(backend, _agent)) (_wmi as WmiHardwareController)?.ForgetManualFan();
         return await backend.SetFanModeAsync(mode, cpuPercent, gpuPercent).ConfigureAwait(false);
     }
 

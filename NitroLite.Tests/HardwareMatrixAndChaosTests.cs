@@ -301,7 +301,7 @@ public class HardwareMatrixAndChaosTests
                 // Single-zone keyboard: the module exposes the one-colour attribute and no per-zone one.
                 fs.WithFile(Keyboard(LinuxPaths.NitroSense, LinuxPaths.FourZoneMode), "0,3,55,1,255,0,0\n");
                 return (fs, new ChassisExpectation(
-                    ProfileId: "nitro-5-an515",
+                    ProfileId: "nitro-5-an515-58",
                     Tier: "both",
                     Mode: OperatingMode.Default,
                     Lighting: true,

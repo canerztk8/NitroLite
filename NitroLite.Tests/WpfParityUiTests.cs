@@ -460,13 +460,13 @@ public class WpfParityUiTests
     }
 
     [Fact]
-    public void FanSegments_CurveOpensTheEditorAndLeavesTheModeAlone()
+    public async Task FanSegments_CurveOpensTheEditorAndPutsTheCardOnCustom()
     {
         var (vm, controller) = Create(Nitro16());
         using var _ = vm;
         using var __ = controller;
 
-        var before = vm.SelectedFanMode?.Mode;
+        await vm.InitializeAsync();
 
         var curve = vm.FanSegments.First(s => s.Kind == FanSegmentKind.Curve);
         curve.SelectCommand.Execute(null);
@@ -475,8 +475,9 @@ public class WpfParityUiTests
         Assert.True(vm.CurveEditorVisible);
         Assert.Equal(FanSegmentKind.Curve, vm.SelectedFanSegment?.Kind);
 
-        // The curve is not a firmware mode, so choosing it must not move the fan card.
-        Assert.Equal(before, vm.SelectedFanMode?.Mode);
+        // The curve only drives the fans in Custom, so choosing it selects that card and applies it (issue 28).
+        Assert.Equal(FanMode.Custom, vm.SelectedFanMode?.Mode);
+        Assert.False(vm.CustomFanVisible);
     }
 
     [Fact]
@@ -506,10 +507,13 @@ public class WpfParityUiTests
         await vm.InitializeAsync();
         await vm.RefreshTelemetryAsync();
 
+        // The AN16-41 record: its CPU ceiling is above the common one, its GPU ceiling equals it.
         Assert.Equal(MainViewModel.FanBarCeilingRpm, 6000);
+        Assert.Equal(6200, vm.CpuFanBarCeilingRpm);
+        Assert.Equal(6000, vm.GpuFanBarCeilingRpm);
         Assert.InRange(vm.CpuFanBarPercent, 0, 100);
         Assert.InRange(vm.GpuFanBarPercent, 0, 100);
-        Assert.Equal(vm.CpuFanRpm * 100.0 / MainViewModel.FanBarCeilingRpm, vm.CpuFanBarPercent, 3);
+        Assert.Equal(vm.CpuFanRpm * 100.0 / vm.CpuFanBarCeilingRpm, vm.CpuFanBarPercent, 3);
     }
 
     // ---------------------------------------------------------------- 7. the header's battery pill

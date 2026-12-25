@@ -1972,12 +1972,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SyncFanSegment();
     }
 
-    private void SelectFanSegment(FanSegmentChoice segment) => SelectedFanSegment = segment;
+    /// <summary>
+    /// A click on a pill. An armed curve that is not driving the fans (its write is not possible yet, or the card is on
+    /// Auto) shows the card's own pill, and a click on that pill still has to turn the curve off.
+    /// </summary>
+    private void SelectFanSegment(FanSegmentChoice segment)
+    {
+        if (!ReferenceEquals(segment, SelectedFanSegment)) SelectedFanSegment = segment;
+        else if (CurveEnabled && segment.Kind != FanSegmentKind.Curve) ApplyFanSegment(segment.Kind);
+    }
 
     /// <summary>Paints the pill that matches the state the machine is actually in.</summary>
     private void SyncFanSegment()
     {
-        var kind = CurveEnabled
+        // The sliders and the curve editor swap on the same two facts, so they are refreshed together.
+        Raise(nameof(CustomFanVisible));
+
+        // The curve only drives the fans in Custom, so an armed curve under an Auto or Max card (the onboarding's
+        // recommended settings, school mode) is not what the machine is doing, and its pill could not be picked again.
+        // During a game the fan rule is the game's, and the pill stays on Curve so the shape can still be edited.
+        var kind = CurveEnabled && (SelectedFanMode?.Mode == FanMode.Custom || GameActive)
             ? FanSegmentKind.Curve
             : SelectedFanMode?.Mode switch
             {
@@ -1999,12 +2013,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (kind == FanSegmentKind.Curve)
         {
-            CurveEnabled = true;
+            // Applied at once: a pill that says Curve over fans still on Auto or Max would be a lie (issue 28).
+            // Also when the curve is already armed: the card may have left Custom since.
+            SetCurveEnabled(true);
+            if (!_suppressWrite) _ = ApplyCurveToHardwareAsync();
             return;
         }
-
-        // Leaving the curve has to turn it off, or the curve keeps writing over the mode that was just chosen.
-        if (CurveEnabled) CurveEnabled = false;
 
         var mode = kind switch
         {
@@ -2014,7 +2028,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
 
         var card = FanModes.FirstOrDefault(f => f.Mode == mode);
-        if (card != null) SelectedFanMode = card;
+        if (card == null) return;
+
+        if (!CurveEnabled)
+        {
+            SelectedFanMode = card;
+            return;
+        }
+
+        // Leaving the curve has to turn it off, or the curve keeps writing over the mode that was just chosen. The card
+        // moves first and without a write, so the fan loop is stopped (or on the sliders) before the curve is off and
+        // no step can send the old Custom in between; the chosen mode is then written once.
+        SyncControls(() => SelectedFanMode = card);
+        SetCurveEnabled(false);
+        if (!_suppressWrite) _ = ApplyFanModeAsync();
     }
 
     /// <summary>True when the Eğri pill is the chosen one, which is what opens the curve editor under the card.</summary>
@@ -2039,12 +2066,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The fan bars. A tachometer reading has no natural ceiling, so the bar is scaled against a display ceiling rather
     /// than pretending to be a percentage of the fan's maximum: it is a shape, not a measurement.
     /// </summary>
-    public double CpuFanBarPercent => Math.Clamp(CpuFanRpm * 100.0 / FanBarCeilingRpm, 0, 100);
+    public double CpuFanBarPercent => Math.Clamp(CpuFanRpm * 100.0 / CpuFanBarCeilingRpm, 0, 100);
 
-    public double GpuFanBarPercent => Math.Clamp(GpuFanRpm * 100.0 / FanBarCeilingRpm, 0, 100);
+    public double GpuFanBarPercent => Math.Clamp(GpuFanRpm * 100.0 / GpuFanBarCeilingRpm, 0, 100);
 
-    /// <summary>The top of the fan bar's scale. Above the highest reading a Nitro 16 reports.</summary>
+    /// <summary>The lowest top of the fan bar's scale. Above the highest reading a Nitro 16 reports.</summary>
     public const int FanBarCeilingRpm = 6000;
+
+    /// <summary>The top of each bar: the model's own ceiling where it is higher (an AN515-58 reaches 8000 RPM).</summary>
+    public int CpuFanBarCeilingRpm => Math.Max(FanBarCeilingRpm, ResolveGateProfile()?.MaxCpuFanRpm ?? 0);
+
+    public int GpuFanBarCeilingRpm => Math.Max(FanBarCeilingRpm, ResolveGateProfile()?.MaxGpuFanRpm ?? 0);
 
     // ---------------------------------------------------------------- CPU boost
 
@@ -3085,7 +3117,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!Set(ref _selectedFanMode, value)) return;
             SyncFanSelection();
             SyncFanSegment();
-            Raise(nameof(CustomFanVisible));
 
             // A new mode means a new set of speeds to write, so both trackers forget what they had applied. Without
             // this the loop would compare against a speed the previous mode left behind and skip the first write.
@@ -3123,8 +3154,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var card in FanModes) card.IsSelected = card.Mode == _selectedFanMode?.Mode;
     }
 
-    /// <summary>The custom-speed sliders only mean something in <see cref="FanMode.Custom"/>.</summary>
-    public bool CustomFanVisible => SelectedFanMode?.Mode == FanMode.Custom;
+    /// <summary>
+    /// The custom-speed sliders only mean something in <see cref="FanMode.Custom"/> without the curve, which has its own
+    /// editor in the same place.
+    /// </summary>
+    public bool CustomFanVisible => SelectedFanMode?.Mode == FanMode.Custom && !CurveEnabled;
 
     /// <summary>
     /// True while the fan curve loop is running. Exposed so the guarantee that it does not start before the capability
@@ -3232,24 +3266,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         get => _curveEnabled;
         set
         {
-            if (!Set(ref _curveEnabled, value)) return;
-            _settings.FanCurveEnabled = value;
-            SaveSettings();
-
-            // Re-arming has to forget what was applied, or the first evaluation after a re-arm would decide the fans
-            // are already at the right speed and never write. The manual floor forgets too: disarming the curve hands
-            // the fans back to the sliders, and the first manual write must not be skipped as "already applied".
-            _curveEvaluator.Reset();
-            _manualFanFloor.Reset();
-            SyncFanSegment();
-            SyncFanLoop();
-            Status = value ? Labels.CurveEnabled : Labels.CurveDisabled;
-
-            // Choosing the curve only opens the editor: the mode card is the user's own choice and does not move. The
-            // curve reaches the fans when an anchor is moved or a preset is picked, which is the write the old Apply
-            // button made.
-            if (!value) _ = ApplyFanModeAsync();
+            if (SetCurveEnabled(value) && !value) _ = ApplyFanModeAsync();
         }
+    }
+
+    /// <summary>Everything the <see cref="CurveEnabled"/> setter does short of writing to the fans.</summary>
+    private bool SetCurveEnabled(bool value)
+    {
+        if (!Set(ref _curveEnabled, value, nameof(CurveEnabled))) return false;
+        _settings.FanCurveEnabled = value;
+        SaveSettings();
+
+        // Re-arming has to forget what was applied, or the first evaluation after a re-arm would decide the fans
+        // are already at the right speed and never write. The manual floor forgets too: disarming the curve hands
+        // the fans back to the sliders, and the first manual write must not be skipped as "already applied".
+        _curveEvaluator.Reset();
+        _manualFanFloor.Reset();
+        SyncFanSegment();
+        SyncFanLoop();
+        Status = value ? Labels.CurveEnabled : Labels.CurveDisabled;
+        return true;
     }
 
     /// <summary>"Sıcaklık 70 °C → fan %55" for the anchor nearest the current CPU temperature.</summary>
@@ -5868,6 +5904,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _gameActive, value)) return;
             Raise(nameof(GameStatusText));
+            SyncFanSegment();
         }
     }
 
@@ -8963,6 +9000,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try
             {
+                // The curve goes off with the card, without a write of its own: an armed curve kept the Curve pill
+                // selected over Auto fans, and a selected pill cannot be picked again (issue 28). A game session owns
+                // the flag while it runs and restores it when it ends.
+                if (!GameActive && _gameProfiles?.ActiveProfile == null) SetCurveEnabled(false);
                 SyncControls(() => SelectedFanMode = FanModes.FirstOrDefault(f => f.Mode == FanMode.Auto) ?? SelectedFanMode);
                 Status = statusLine;
             }
@@ -9864,6 +9905,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (applied && _capabilities.OperatingModeFromLastWrite) _knownMode = target;
 
         if (!applied) await ShowObservedModeAsync().ConfigureAwait(true);
+
+        // Refused or not: a mode write can drop the fans back to Auto. Last, so a slow fan write delays nothing above.
+        await ReassertFansAfterModeChangeAsync().ConfigureAwait(true);
     }
 
     /// <summary>
@@ -10987,6 +11031,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // re-applies the fan mode, and the service has just written the fan mode that has to survive.
                 _curveEnabled = snapshot.CurveEnabled;
                 Raise(nameof(CurveEnabled));
+                SyncFanSegment();
                 _curveEvaluator = new FanCurveEvaluator(
                     snapshot.CurvePoints is { Count: > 0 } points ? new FanCurve(points) : _settings.BuildFanCurve());
                 _curveEvaluator.Reset();
@@ -11044,7 +11089,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task RewriteServiceFanModeAsync(FanMode fan, int cpuPercent = -1, int gpuPercent = -1)
     {
         var hardware = _hardware;
-        if (hardware == null || _disposed) return;
+        if (hardware == null || _disposed || !_hardwareWritesAllowed) return;
 
         try
         {
@@ -11056,7 +11101,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (_disposed || _handingBackFans || FanWritesBlocked || SelectedFanMode?.Mode != fan) return;
 
                 if (!await WriteFanModeAsync(fan, cpuPercent, gpuPercent).ConfigureAwait(false))
-                    AppLog.Warn("The fan mode could not be written again after the game", fan.ToString());
+                    AppLog.Warn("The fan mode could not be written again", fan.ToString());
             }
             finally
             {
@@ -11065,7 +11110,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            AppLog.Warn("The fan mode could not be written again after the game", ex.Message);
+            AppLog.Warn("The fan mode could not be written again", ex.Message);
         }
     }
 
@@ -11264,8 +11309,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         AppLog.Info("The machine resumed from sleep", "the fan speed, the lighting and the mode are applied or read again");
 
         Interlocked.Exchange(ref _readingAgeBaselineMs, FanClock());
-        _curveEvaluator.Reset();
-        _manualFanFloor.Reset();
+        ForgetAppliedFanSpeed();
 
         try
         {
@@ -11281,6 +11325,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             AppLog.Warn("The state could not be applied again after sleep", ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Makes the fan loop's next step write its speed again. The firmware drops a fixed speed on its own after a sleep
+    /// or a mode change (issue 28), and the trackers would otherwise take it as still in place.
+    /// </summary>
+    private void ForgetAppliedFanSpeed()
+    {
+        _curveEvaluator.Reset();
+        _manualFanFloor.Reset();
+    }
+
+    /// <summary>
+    /// After a mode change: a fixed speed or the curve is written by the loop's next step, with its thermal floor, and
+    /// Max, which no loop holds, is written once here. Nothing is done for Auto or during a game, whose own rule was
+    /// written after its mode, and nothing that would start the elevated helper: nobody asked for that UAC prompt.
+    /// </summary>
+    private async Task ReassertFansAfterModeChangeAsync()
+    {
+        ForgetAppliedFanSpeed();
+        if (SelectedFanMode?.Mode != FanMode.Max || !FanControlAvailable) return;
+        if (GameActive || _gameProfiles?.ActiveProfile != null) return;
+        if (_settings.UseDirectWmiBackend && _directWmi is { IsAvailable: false } && !_capabilities.ServiceAvailable) return;
+        await RewriteServiceFanModeAsync(FanMode.Max).ConfigureAwait(true);
     }
 
     /// <summary>How long the resume handler waits before it writes the lighting and reads the mode again.</summary>
@@ -11312,7 +11380,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// helper that is not running is normal and the read goes to the service.
     /// </para>
     /// </remarks>
-    private async Task RefreshObservedModeAsync()
+    internal async Task RefreshObservedModeAsync()
     {
         var hardware = _hardware;
         if (hardware == null || _disposed || !_hardwareReady || _modeReadBusy) return;
@@ -11341,6 +11409,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // restore and the crash recovery all read it as that), and an observation is not a choice.
             AppLog.Info("The operating mode was changed outside NitroLite", $"{SelectedMode?.Mode.ToString() ?? "-"} -> {observed}");
             SyncControls(() => SelectedMode = card);
+            await ReassertFansAfterModeChangeAsync().ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -11777,6 +11846,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             Raise(nameof(CurveEnabled));
             SyncControls(() => SelectedFanMode = FanModes.FirstOrDefault(f => f.Mode == FanMode.Auto) ?? SelectedFanMode);
+            SyncFanSegment();
         });
 
         return true;

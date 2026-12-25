@@ -811,11 +811,11 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     /// The percentage the EC is actually holding for the CPU fan, or null when the firmware did not answer.
     /// </summary>
     /// <remarks>
-    /// This is the value a custom-speed write has to be verified against. The mode byte answers a different question:
-    /// <c>cpuFanMode</c> comes from <c>GetGamingFanBehavior</c> and says "the fans are in manual mode", not "the fans
-    /// are at the speed I asked for". A write the EC clamped or silently dropped still leaves the mode byte saying
-    /// Custom, so verifying against it reports a refused write as applied — and the caller then records the speed as
-    /// committed and never proposes it again, which is how the 95 °C full-speed floor stops being re-sent.
+    /// A custom-speed write is verified against this value and against the fan behaviour, and needs both. The behaviour
+    /// alone says "the fans are in manual mode", not "at the speed I asked for": a write the EC clamped or dropped still
+    /// reads Custom. The percentage alone is no proof either: <c>GetGamingFanSpeed</c> echoes the written value while
+    /// the fans stay under Auto or Max (AN515-58, issue 28). Either mistake records a speed the fans are not running at
+    /// as committed, which is how the 95 °C full-speed floor stops being re-sent.
     /// </remarks>
     public async Task<int?> GetFanPercentAsync()
     {
@@ -823,15 +823,25 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         return ReadNullableInt(state, "cpuFanPercent");
     }
 
-    /// <summary>What the EC holds for both fans. Gpu is null when the firmware did not report it.</summary>
-    private readonly record struct FanPercents(int Cpu, int? Gpu);
+    /// <summary>
+    /// What the EC holds for both fans. Gpu is null when the firmware did not report it; a mode is null when the
+    /// behaviour answer says nothing about that fan.
+    /// </summary>
+    private readonly record struct FanPercents(int Cpu, int? Gpu, FanMode? CpuMode, FanMode? GpuMode)
+    {
+        /// <summary>A fan that reports Auto or Max is not running at any written speed.</summary>
+        public bool UnderFirmwareControl => CpuMode is FanMode.Auto or FanMode.Max || GpuMode is FanMode.Auto or FanMode.Max;
+    }
 
     private async Task<FanPercents?> GetFanPercentsAsync()
     {
         var state = await ReadDeviceStateAsync().ConfigureAwait(false);
         var cpu = ReadNullableInt(state, "cpuFanPercent");
         if (!cpu.HasValue) return null;
-        return new FanPercents(cpu.Value, ReadNullableInt(state, "gpuFanPercent"));
+        var (cpuMode, gpuMode) = state != null && TryReadUlong(state, "fanBehaviorRaw", out var raw)
+            ? FixedFanSpeedWriter.DecodeReported(raw)
+            : (null, null);
+        return new FanPercents(cpu.Value, ReadNullableInt(state, "gpuFanPercent"), cpuMode, gpuMode);
     }
 
     public async Task<bool> SetFanModeAsync(FanMode mode, int cpuPercent = -1, int gpuPercent = -1)
@@ -850,16 +860,18 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
                     ["gpuPercent"] = gpu
                 }),
 
-                // The percentage, not the mode byte. See GetFanPercentAsync for why the mode byte is the wrong
-                // question, and why answering it wrongly is a thermal problem rather than a cosmetic one.
+                // The percentage and the behaviour. See GetFanPercentAsync for why neither is enough on its own, and
+                // why a wrong answer is a thermal problem rather than a cosmetic one.
                 // Both fans: a GPU fan the EC left at 40 % while the CPU fan reads 90 % is a refused write. A GPU value
                 // the firmware does not report is unverifiable, not a mismatch, so only the CPU leg decides then.
                 readBack: GetFanPercentsAsync,
-                matches: observed => Math.Abs(observed.Cpu - cpu) <= FanPercentReadBackTolerance
+                matches: observed => !observed.UnderFirmwareControl
+                    && Math.Abs(observed.Cpu - cpu) <= FanPercentReadBackTolerance
                     && (!observed.Gpu.HasValue || Math.Abs(observed.Gpu.Value - gpu) <= FanPercentReadBackTolerance),
                 // HW-16: the GPU fan's read-back after a custom write has never been measured on real hardware. A
                 // mismatch on that leg alone is reported and hands the fans back to Auto for the session, but it must
-                // not count toward the permanent disable of the CPU-proven fan control.
+                // not count toward the permanent disable of the CPU-proven fan control. The same holds for a behaviour that
+                // disagrees while the percentage matches.
                 requested: $"CPU {cpu}% / GPU {gpu}%",
                 mismatchCounts: observed => Math.Abs(observed.Cpu - cpu) > FanPercentReadBackTolerance)
                 .ConfigureAwait(false);
@@ -1550,6 +1562,12 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
 
     /// <summary>One accepted fan command; a class so it is swapped as a single reference.</summary>
     private sealed record FanCommand(WmiWorkerCommand Command, JsonObject Args);
+
+    /// <summary>
+    /// The fans were just written through another backend, so the speed remembered here is no longer theirs. Without
+    /// this a later reconnect would send it over the Auto the other backend wrote.
+    /// </summary>
+    internal void ForgetManualFan() => _lastManualFan = null;
 
     /// <summary>Remembers a fan command the worker accepted, so it can be re-sent after a reconnect.</summary>
     /// <remarks>
