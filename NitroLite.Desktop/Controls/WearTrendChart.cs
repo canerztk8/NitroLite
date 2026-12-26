@@ -106,37 +106,8 @@ public sealed class WearTrendChart : Control
         double plotHeight = Math.Max(1, height - inset * 2);
 
         var points = new Point[values.Count];
-        for (int i = 0; i < values.Count; i++)
-        {
-            double x = i / (double)(values.Count - 1) * width;
-            double ratio = Math.Clamp((values[i] - low) / (high - low), 0, 1);
-            points[i] = new Point(x, inset + (1 - ratio) * plotHeight);
-        }
-
-        var fill = Fill;
-        if (fill != null)
-        {
-            var area = new StreamGeometry();
-            using (var sink = area.Open())
-            {
-                sink.BeginFigure(new Point(points[0].X, height), true);
-                foreach (var point in points) sink.LineTo(point);
-                sink.LineTo(new Point(points[^1].X, height));
-                sink.EndFigure(true);
-            }
-
-            context.DrawGeometry(fill, null, area);
-        }
-
-        var line = new StreamGeometry();
-        using (var sink = line.Open())
-        {
-            sink.BeginFigure(points[0], false);
-            for (int i = 1; i < points.Length; i++) sink.LineTo(points[i]);
-            sink.EndFigure(false);
-        }
-
-        context.DrawGeometry(null, new Pen(Stroke ?? Brushes.White, StrokeThickness), line);
+        ChartPainter.Plot(values, points, width, inset, plotHeight, low, high);
+        ChartPainter.DrawSeries(context, points, points.Length, height, Fill, Stroke, StrokeThickness);
 
         // The newest reading is the live one, so it gets the dot the other traces use.
         if (Marker is { } marker)
@@ -162,14 +133,8 @@ public sealed class WearTrendChart : Control
     /// The rule drawn while there is not yet a curve. A single reading is a number, not a trend, and an empty rectangle
     /// would read as a broken chart rather than as a history waiting for its second sample.
     /// </summary>
-    private void DrawPlaceholder(DrawingContext context, double width, double height)
-    {
-        if (Grid is not { } grid) return;
-
-        double y = Math.Round(height / 2) + 0.5;
-        var pen = new Pen(grid, 1, new DashStyle(new double[] { 3, 3 }, 0));
-        context.DrawLine(pen, new Point(0, y), new Point(width, y));
-    }
+    private void DrawPlaceholder(DrawingContext context, double width, double height) =>
+        ChartPainter.DrawDashedRule(context, Grid, width, height);
 
     /// <summary>
     /// The vertical range. Padded by a tenth of the spread, with a floor of half a point so a flat history is drawn as

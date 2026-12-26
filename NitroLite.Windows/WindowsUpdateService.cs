@@ -31,15 +31,7 @@ public sealed class WindowsUpdateService : IUpdateService
         try
         {
             var info = await UpdateService.CheckAsync(cancellationToken).ConfigureAwait(false);
-            if (info == null) return null;
-
-            return new UpdateCheckResult(
-                info.DisplayVersion,
-                UpdateService.ReleaseNotesUrl(info),
-                info.Sha256,
-                info.DownloadUrl,
-                info.AssetName,
-                info.SizeBytes);
+            return info == null ? null : UpdateService.ToCheckResult(info);
         }
         catch (Exception ex)
         {
@@ -131,10 +123,7 @@ public sealed class WindowsUpdateService : IUpdateService
         }
     }
 
-    public string ReleaseNotesUrl(UpdateCheckResult? result) =>
-        result?.ReleaseNotesUrl is { Length: > 0 } url && UpdateService.IsSafeHttpsUrl(url)
-            ? url
-            : UpdateService.ReleasePageUrl;
+    public string ReleaseNotesUrl(UpdateCheckResult? result) => UpdateService.ReleaseNotesUrl(result);
 
     public string BuildIssueBody(string version, string osDescription, string machineModel, string language) =>
         UpdateService.BuildIssueBody(version, osDescription, machineModel, language);

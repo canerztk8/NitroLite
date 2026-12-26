@@ -191,41 +191,31 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
     public WmiOperationResult ReadTelemetry(SensorQuery query)
     {
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
-
-            try
+            var data = new JsonObject
             {
-                var data = new JsonObject
+                ["sensors"] = new JsonObject
                 {
-                    ["sensors"] = new JsonObject
-                    {
-                        ["cpuTemp"] = ReadSensor(gaming, query.CpuTemp),
-                        ["cpuFanRpm"] = ReadSensor(gaming, query.CpuFanRpm),
-                        ["sys1Temp"] = ReadSensor(gaming, query.Sys1Temp),
-                        ["gpuFanRpm"] = ReadSensor(gaming, query.GpuFanRpm),
-                        ["gpuTemp"] = ReadSensor(gaming, query.GpuTemp)
-                    }
-                };
-
-                // The percentage is the fallback for a machine whose tachometer did not answer, and the caller reads
-                // it only in that case. When the tachometer is confirmed and both fans reported, reading it is two
-                // firmware round trips per sample for a number nobody looks at.
-                if (!query.TachometerConfirmed || !BothTachometersAnswered(data))
-                {
-                    AppendFanSpeed(data, gaming, "cpu", AcerWmiProtocol.FanIdCpu);
-                    AppendFanSpeed(data, gaming, "gpu", AcerWmiProtocol.FanIdGpu);
+                    ["cpuTemp"] = ReadSensor(gaming, query.CpuTemp),
+                    ["cpuFanRpm"] = ReadSensor(gaming, query.CpuFanRpm),
+                    ["sys1Temp"] = ReadSensor(gaming, query.Sys1Temp),
+                    ["gpuFanRpm"] = ReadSensor(gaming, query.GpuFanRpm),
+                    ["gpuTemp"] = ReadSensor(gaming, query.GpuTemp)
                 }
+            };
 
-                return WmiOperationResult.Success(data);
-            }
-            catch (Exception ex)
+            // The percentage is the fallback for a machine whose tachometer did not answer, and the caller reads
+            // it only in that case. When the tachometer is confirmed and both fans reported, reading it is two
+            // firmware round trips per sample for a number nobody looks at.
+            if (!query.TachometerConfirmed || !BothTachometersAnswered(data))
             {
-                return Failed(ex);
+                AppendFanSpeed(data, gaming, "cpu", AcerWmiProtocol.FanIdCpu);
+                AppendFanSpeed(data, gaming, "gpu", AcerWmiProtocol.FanIdGpu);
             }
-        }
+
+            return WmiOperationResult.Success(data);
+        });
     }
 
     public WmiOperationResult ReadDeviceState()
@@ -280,31 +270,19 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
     public WmiOperationResult SetFanBehavior(FanMode cpu, FanMode gpu)
     {
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+            var input = AcerWmiProtocol.EncodeFanBehavior(AcerWmiProtocol.FanBitmapBoth, cpu, gpu);
+            var status = InvokeSetter(gaming, "SetGamingFanBehavior", input);
+            if (Refusal("SetGamingFanBehavior", status) is { } refusal) return refusal;
 
-            try
+            return WmiOperationResult.Success(new JsonObject
             {
-                var input = AcerWmiProtocol.EncodeFanBehavior(AcerWmiProtocol.FanBitmapBoth, cpu, gpu);
-                var status = InvokeSetter(gaming, "SetGamingFanBehavior", input);
-                if (!status.HasValue) return WmiOperationResult.WmiFailed("SetGamingFanBehavior returned no status");
-                if (status.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetGamingFanBehavior status 0x{status.Value:X2}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["input"] = input,
-                    ["cpuFanMode"] = cpu.ToString(),
-                    ["gpuFanMode"] = gpu.ToString()
-                });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+                ["input"] = input,
+                ["cpuFanMode"] = cpu.ToString(),
+                ["gpuFanMode"] = gpu.ToString()
+            });
+        });
     }
 
     /// <summary>
@@ -341,56 +319,34 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                     "a fan speed of 0 releases both fans; it cannot be combined with a driven fan");
         }
 
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
-
-            try
-            {
-                return FixedFanSpeedWriter.Write(
-                    GamingMethods(gaming),
-                    (method, input) => InvokeGetter(gaming, method, input),
-                    (method, input) => InvokeSetter(gaming, method, input),
-                    IsWedged,
-                    cpuPercent,
-                    gpuPercent);
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+            return FixedFanSpeedWriter.Write(
+                GamingMethods(gaming),
+                (method, input) => InvokeGetter(gaming, method, input),
+                (method, input) => InvokeSetter(gaming, method, input),
+                IsWedged,
+                cpuPercent,
+                gpuPercent);
+        });
     }
 
     public WmiOperationResult SetOperatingMode(OperatingMode mode)
     {
         if (!Enum.IsDefined(mode)) return WmiOperationResult.InvalidArgument($"unknown operating mode {(int)mode}");
 
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+            var input = AcerWmiProtocol.EncodeOperatingMode(mode);
+            var status = InvokeSetter(gaming, "SetGamingMiscSetting", input);
+            if (Refusal("SetGamingMiscSetting", status, "(0x0B)") is { } refusal) return refusal;
 
-            try
+            return WmiOperationResult.Success(new JsonObject
             {
-                var input = AcerWmiProtocol.EncodeOperatingMode(mode);
-                var status = InvokeSetter(gaming, "SetGamingMiscSetting", input);
-                if (!status.HasValue) return WmiOperationResult.WmiFailed("SetGamingMiscSetting returned no status");
-                if (status.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetGamingMiscSetting(0x0B) status 0x{status.Value:X2}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["input"] = input,
-                    ["operatingMode"] = mode.ToString()
-                });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+                ["input"] = input,
+                ["operatingMode"] = mode.ToString()
+            });
+        });
     }
 
     public WmiOperationResult SetMuxMode(GpuOperatingMode mode)
@@ -399,36 +355,24 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         if (mode is not (GpuOperatingMode.Optimus or GpuOperatingMode.DiscreteGpu))
             return WmiOperationResult.InvalidArgument($"mux mode {mode} is not switchable");
 
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
-
             var registry = AcerRegistrySnapshot.Read();
             if (registry.DgpuModeCapability is not int mask || mask <= 0)
                 return WmiOperationResult.NotSupported("this machine reports no MUX switch");
             if (!AcerRegistrySnapshot.IsGpuModeSupported(mask, mode))
                 return WmiOperationResult.NotSupported($"mux mode {mode} is not in the capability bitmask {mask}");
 
-            try
-            {
-                var input = AcerWmiProtocol.EncodeMuxMode(mode);
-                var status = InvokeSetter(gaming, "SetGamingMiscSetting", input);
-                if (!status.HasValue) return WmiOperationResult.WmiFailed("SetGamingMiscSetting returned no status");
-                if (status.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetGamingMiscSetting(0x02) status 0x{status.Value:X2}");
+            var input = AcerWmiProtocol.EncodeMuxMode(mode);
+            var status = InvokeSetter(gaming, "SetGamingMiscSetting", input);
+            if (Refusal("SetGamingMiscSetting", status, "(0x02)") is { } refusal) return refusal;
 
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["input"] = input,
-                    ["muxMode"] = mode.ToString()
-                });
-            }
-            catch (Exception ex)
+            return WmiOperationResult.Success(new JsonObject
             {
-                return Failed(ex);
-            }
-        }
+                ["input"] = input,
+                ["muxMode"] = mode.ToString()
+            });
+        });
     }
 
     public WmiOperationResult SetBatteryLimit(BatteryChargeMode mode)
@@ -465,58 +409,48 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// </summary>
     public WmiOperationResult GetKeyboardBacklight()
     {
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+            var data = new JsonObject();
 
-            try
+            var structure = InvokeArrayGetter(gaming, "GetGamingKBBacklight", 1);
+            if (structure.HasValue)
             {
-                var data = new JsonObject();
+                var bytes = new JsonArray();
+                foreach (var b in structure.Value.Bytes) bytes.Add(b);
+                data["rawBytes"] = bytes;
+                data["status"] = structure.Value.Status;
+                data["length"] = structure.Value.Bytes.Length;
 
-                var structure = InvokeArrayGetter(gaming, "GetGamingKBBacklight", 1);
-                if (structure.HasValue)
+                var decoded = AcerWmiProtocol.DecodeKbBacklight(structure.Value.Bytes);
+                if (decoded.HasValue)
                 {
-                    var bytes = new JsonArray();
-                    foreach (var b in structure.Value.Bytes) bytes.Add(b);
-                    data["rawBytes"] = bytes;
-                    data["status"] = structure.Value.Status;
-                    data["length"] = structure.Value.Bytes.Length;
-
-                    var decoded = AcerWmiProtocol.DecodeKbBacklight(structure.Value.Bytes);
-                    if (decoded.HasValue)
-                    {
-                        data["mode"] = decoded.Value.Mode;
-                        data["speed"] = decoded.Value.Speed;
-                        data["brightness"] = decoded.Value.Brightness;
-                        data["direction"] = decoded.Value.Direction;
-                        data["red"] = decoded.Value.Red;
-                        data["green"] = decoded.Value.Green;
-                        data["blue"] = decoded.Value.Blue;
-                    }
+                    data["mode"] = decoded.Value.Mode;
+                    data["speed"] = decoded.Value.Speed;
+                    data["brightness"] = decoded.Value.Brightness;
+                    data["direction"] = decoded.Value.Direction;
+                    data["red"] = decoded.Value.Red;
+                    data["green"] = decoded.Value.Green;
+                    data["blue"] = decoded.Value.Blue;
                 }
-
-                var packed = InvokeGetter(gaming, "GetGamingRgbKb", 1);
-                if (packed.HasValue)
-                {
-                    var (red, green, blue, mask) = AcerWmiProtocol.DecodeRgbKb(packed.Value);
-                    data["rgbRaw"] = packed.Value;
-                    data["rgbRed"] = red;
-                    data["rgbGreen"] = green;
-                    data["rgbBlue"] = blue;
-                    data["rgbZoneMask"] = mask;
-                }
-
-                if (!structure.HasValue && !packed.HasValue)
-                    return WmiOperationResult.NotSupported("this machine exposes no keyboard backlight getter");
-
-                return WmiOperationResult.Success(data);
             }
-            catch (Exception ex)
+
+            var packed = InvokeGetter(gaming, "GetGamingRgbKb", 1);
+            if (packed.HasValue)
             {
-                return Failed(ex);
+                var (red, green, blue, mask) = AcerWmiProtocol.DecodeRgbKb(packed.Value);
+                data["rgbRaw"] = packed.Value;
+                data["rgbRed"] = red;
+                data["rgbGreen"] = green;
+                data["rgbBlue"] = blue;
+                data["rgbZoneMask"] = mask;
             }
-        }
+
+            if (!structure.HasValue && !packed.HasValue)
+                return WmiOperationResult.NotSupported("this machine exposes no keyboard backlight getter");
+
+            return WmiOperationResult.Success(data);
+        });
     }
 
     /// <summary>
@@ -566,113 +500,103 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         if (mode == null)
             return WmiOperationResult.InvalidArgument($"effect '{request.Effect}' has no firmware mode");
 
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+            // 1. Poll the gaming system info. The zones stay disabled on some models until this has run.
+            InvokeGetter(gaming, "GetGamingSysInfo", 0);
 
+            // 2. Switch all four zones on. Only the models whose zones start disabled need this, and the ones
+            //    that do not need it reject the call outright: an AN16-41 answers WBEM_E_INVALID_PARAMETER and
+            //    its LED getters all report status 0x02. A refusal here is therefore not a failure of the write,
+            //    so it is logged and the zone colours are sent anyway.
+            string? armError = null;
             try
             {
-                // 1. Poll the gaming system info. The zones stay disabled on some models until this has run.
-                InvokeGetter(gaming, "GetGamingSysInfo", 0);
-
-                // 2. Switch all four zones on. Only the models whose zones start disabled need this, and the ones
-                //    that do not need it reject the call outright: an AN16-41 answers WBEM_E_INVALID_PARAMETER and
-                //    its LED getters all report status 0x02. A refusal here is therefore not a failure of the write,
-                //    so it is logged and the zone colours are sent anyway.
-                string? armError = null;
-                try
-                {
-                    var arm = InvokeArraySetter(gaming, "SetGamingLED",
-                        AcerWmiProtocol.ToLittleEndianBytes(AcerWmiProtocol.LedArmValue));
-                    if (arm.HasValue && arm.Value != AcerWmiProtocol.StatusOk)
-                        armError = $"SetGamingLED status 0x{arm.Value:X2}";
-                }
-                catch (Exception ex)
-                {
-                    armError = Describe(ex);
-                }
-
-                // 3. One brightness-scaled colour per zone, held per zone for the report and for the commit below.
-                var scaled = new (byte Red, byte Green, byte Blue)[AcerWmiProtocol.LedZoneCount];
-                for (int i = 0; i < scaled.Length; i++)
-                {
-                    int packed = request.Zones[i];
-                    scaled[i] = AcerWmiProtocol.ScaleColor(
-                        (byte)((packed >> 16) & 0xFF),
-                        (byte)((packed >> 8) & 0xFF),
-                        (byte)(packed & 0xFF),
-                        request.Brightness);
-                }
-
-                // 3a. Write them back one zone per call with the single-bit mask, not with the combined masks the mask
-                //     field would allow: 0x03 and 0x0C answer status 0 on the reference AN16-41 and paint the whole
-                //     keyboard in the first run's colour, so a halves split came out entirely in the left half's. The
-                //     single-bit masks are the ones the capture measured.
-                //
-                //     The plan states every run twice, with the gaming info polled again and a gap of ZoneRunGapMs
-                //     between the calls. The poll is what the EC treats as the start of a new frame on the models whose
-                //     arm step is refused (the AN16-41 answers WBEM_E_INVALID_PARAMETER to SetGamingLED), and the gap
-                //     keeps the next mask out of the window in which the previous run is still being applied — the
-                //     window in which a run is accepted with status 0 and dropped, which is exactly a keyboard that
-                //     keeps the first half's colour across all four zones.
-                var plan = AcerWmiProtocol.BuildZoneWritePlan(request.Zones);
-                int runs = 0;
-                for (int step = 0; step < plan.Count; step++)
-                {
-                    var write = plan[step];
-                    if (write.Pass > 0 || step > 0)
-                    {
-                        InvokeGetter(gaming, "GetGamingSysInfo", 0);
-                        if (ZoneRunGapMs > 0) System.Threading.Thread.Sleep(ZoneRunGapMs);
-                    }
-
-                    var color = AcerWmiProtocol.ScaleColor(
-                        (byte)((write.Color >> 16) & 0xFF),
-                        (byte)((write.Color >> 8) & 0xFF),
-                        (byte)(write.Color & 0xFF),
-                        request.Brightness);
-
-                    var error = WriteZoneRun(gaming, write.Mask, color);
-                    if (error != null) return WmiOperationResult.StatusError(error);
-                    if (write.Pass == 0) runs++;
-                }
-
-                // The report keeps one entry per zone, in zone order, whatever the writes were grouped as.
-                var reported = new JsonArray();
-                foreach (var zone in scaled)
-                    reported.Add(AcerWmiProtocol.FormatHexColor(zone.Red, zone.Green, zone.Blue));
-
-                // 4. Commit. The static lock carries no colour; an effect carries the first zone's colour.
-                var payload = mode.Value == AcerWmiProtocol.KbModeStatic
-                    ? AcerWmiProtocol.EncodeKbStaticLock(request.Brightness)
-                    : AcerWmiProtocol.EncodeKbEffect(
-                        mode.Value, request.Speed, request.Brightness, request.Direction,
-                        scaled[0].Red, scaled[0].Green, scaled[0].Blue);
-
-                var commit = InvokeArraySetter(gaming, "SetGamingKBBacklight", payload);
-                int commitStatus = commit.HasValue ? (int)commit.Value : -1;
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["effect"] = request.Effect,
-                    ["mode"] = mode.Value,
-                    ["brightness"] = request.Brightness,
-                    ["speed"] = request.Speed,
-                    ["direction"] = request.Direction,
-                    ["zones"] = reported,
-                    ["zoneWrites"] = runs,
-                    ["zoneCalls"] = plan.Count,
-                    ["armError"] = armError,
-                    ["commitStatus"] = commitStatus,
-                    ["commitApplied"] = commitStatus == AcerWmiProtocol.StatusOk
-                });
+                var arm = InvokeArraySetter(gaming, "SetGamingLED",
+                    AcerWmiProtocol.ToLittleEndianBytes(AcerWmiProtocol.LedArmValue));
+                if (arm.HasValue && arm.Value != AcerWmiProtocol.StatusOk)
+                    armError = $"SetGamingLED status 0x{arm.Value:X2}";
             }
             catch (Exception ex)
             {
-                return Failed(ex);
+                armError = Describe(ex);
             }
-        }
+
+            // 3. One brightness-scaled colour per zone, held per zone for the report and for the commit below.
+            var scaled = new (byte Red, byte Green, byte Blue)[AcerWmiProtocol.LedZoneCount];
+            for (int i = 0; i < scaled.Length; i++)
+            {
+                int packed = request.Zones[i];
+                scaled[i] = AcerWmiProtocol.ScaleColor(
+                    (byte)((packed >> 16) & 0xFF),
+                    (byte)((packed >> 8) & 0xFF),
+                    (byte)(packed & 0xFF),
+                    request.Brightness);
+            }
+
+            // 3a. Write them back one zone per call with the single-bit mask, not with the combined masks the mask
+            //     field would allow: 0x03 and 0x0C answer status 0 on the reference AN16-41 and paint the whole
+            //     keyboard in the first run's colour, so a halves split came out entirely in the left half's. The
+            //     single-bit masks are the ones the capture measured.
+            //
+            //     The plan states every run twice, with the gaming info polled again and a gap of ZoneRunGapMs
+            //     between the calls. The poll is what the EC treats as the start of a new frame on the models whose
+            //     arm step is refused (the AN16-41 answers WBEM_E_INVALID_PARAMETER to SetGamingLED), and the gap
+            //     keeps the next mask out of the window in which the previous run is still being applied — the
+            //     window in which a run is accepted with status 0 and dropped, which is exactly a keyboard that
+            //     keeps the first half's colour across all four zones.
+            var plan = AcerWmiProtocol.BuildZoneWritePlan(request.Zones);
+            int runs = 0;
+            for (int step = 0; step < plan.Count; step++)
+            {
+                var write = plan[step];
+                if (write.Pass > 0 || step > 0)
+                {
+                    InvokeGetter(gaming, "GetGamingSysInfo", 0);
+                    if (ZoneRunGapMs > 0) System.Threading.Thread.Sleep(ZoneRunGapMs);
+                }
+
+                var color = AcerWmiProtocol.ScaleColor(
+                    (byte)((write.Color >> 16) & 0xFF),
+                    (byte)((write.Color >> 8) & 0xFF),
+                    (byte)(write.Color & 0xFF),
+                    request.Brightness);
+
+                var error = WriteZoneRun(gaming, write.Mask, color);
+                if (error != null) return WmiOperationResult.StatusError(error);
+                if (write.Pass == 0) runs++;
+            }
+
+            // The report keeps one entry per zone, in zone order, whatever the writes were grouped as.
+            var reported = new JsonArray();
+            foreach (var zone in scaled)
+                reported.Add(AcerWmiProtocol.FormatHexColor(zone.Red, zone.Green, zone.Blue));
+
+            // 4. Commit. The static lock carries no colour; an effect carries the first zone's colour.
+            var payload = mode.Value == AcerWmiProtocol.KbModeStatic
+                ? AcerWmiProtocol.EncodeKbStaticLock(request.Brightness)
+                : AcerWmiProtocol.EncodeKbEffect(
+                    mode.Value, request.Speed, request.Brightness, request.Direction,
+                    scaled[0].Red, scaled[0].Green, scaled[0].Blue);
+
+            var commit = InvokeArraySetter(gaming, "SetGamingKBBacklight", payload);
+            int commitStatus = commit.HasValue ? (int)commit.Value : -1;
+
+            return WmiOperationResult.Success(new JsonObject
+            {
+                ["effect"] = request.Effect,
+                ["mode"] = mode.Value,
+                ["brightness"] = request.Brightness,
+                ["speed"] = request.Speed,
+                ["direction"] = request.Direction,
+                ["zones"] = reported,
+                ["zoneWrites"] = runs,
+                ["zoneCalls"] = plan.Count,
+                ["armError"] = armError,
+                ["commitStatus"] = commitStatus,
+                ["commitApplied"] = commitStatus == AcerWmiProtocol.StatusOk
+            });
+        });
     }
     /// <summary>
     /// Writes one run of neighbouring keyboard zones in a single <c>SetGamingRgbKb</c> call, and falls back to one call
@@ -729,56 +653,34 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// </summary>
     public WmiOperationResult GetCoolBoost()
     {
-        lock (_gate)
+        return WithApge(apge =>
         {
-            var apge = EnsureApge();
-            if (apge == null) return WmiOperationResult.NotSupported("APGeAction is not registered");
+            var answer = InvokeApgeGetter(apge, "GetFunction", AcerWmiProtocol.ApgeCoolBoostGet);
+            if (!answer.HasValue) return WmiOperationResult.WmiFailed("GetFunction returned no value");
 
-            try
+            var on = AcerWmiProtocol.DecodeCoolBoost(answer.Value);
+            if (on == null)
+                return WmiOperationResult.NotSupported(
+                    $"CoolBoost selector answered 0x{answer.Value:X16}");
+
+            return WmiOperationResult.Success(new JsonObject
             {
-                var answer = InvokeApgeGetter(apge, "GetFunction", AcerWmiProtocol.ApgeCoolBoostGet);
-                if (!answer.HasValue) return WmiOperationResult.WmiFailed("GetFunction returned no value");
-
-                var on = AcerWmiProtocol.DecodeCoolBoost(answer.Value);
-                if (on == null)
-                    return WmiOperationResult.NotSupported(
-                        $"CoolBoost selector answered 0x{answer.Value:X16}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["coolBoost"] = on.Value,
-                    ["raw"] = answer.Value
-                });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+                ["coolBoost"] = on.Value,
+                ["raw"] = answer.Value
+            });
+        });
     }
 
     /// <summary>Writes CoolBoost through <c>APGeAction.SetFunction</c>.</summary>
     public WmiOperationResult SetCoolBoost(bool on)
     {
-        lock (_gate)
+        return WithApge(apge =>
         {
-            var apge = EnsureApge();
-            if (apge == null) return WmiOperationResult.NotSupported("APGeAction is not registered");
+            var status = InvokeApgeSetter(apge, "SetFunction", AcerWmiProtocol.EncodeCoolBoost(on));
+            if (Refusal("SetFunction", status) is { } refusal) return refusal;
 
-            try
-            {
-                var status = InvokeApgeSetter(apge, "SetFunction", AcerWmiProtocol.EncodeCoolBoost(on));
-                if (!status.HasValue) return WmiOperationResult.WmiFailed("SetFunction returned no status");
-                if (status.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetFunction status 0x{status.Value:X2}");
-
-                return WmiOperationResult.Success(new JsonObject { ["coolBoost"] = on });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+            return WmiOperationResult.Success(new JsonObject { ["coolBoost"] = on });
+        });
     }
 
     /// <summary>
@@ -787,29 +689,17 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// </summary>
     public WmiOperationResult SetWinKeyLock(bool enabled)
     {
-        lock (_gate)
+        return WithGaming(gaming =>
         {
-            var gaming = EnsureGaming();
-            if (gaming == null) return WmiOperationResult.Unavailable("AcerGamingFunction is not registered");
+            var status = InvokeSetter(gaming, "SetGamingProfile", AcerWmiProtocol.EncodeWinKeyLock(enabled));
+            if (Refusal("SetGamingProfile", status) is { } refusal) return refusal;
 
-            try
+            return WmiOperationResult.Success(new JsonObject
             {
-                var status = InvokeSetter(gaming, "SetGamingProfile", AcerWmiProtocol.EncodeWinKeyLock(enabled));
-                if (!status.HasValue) return WmiOperationResult.WmiFailed("SetGamingProfile returned no status");
-                if (status.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetGamingProfile status 0x{status.Value:X2}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["winKeyLock"] = enabled,
-                    ["verified"] = false
-                });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+                ["winKeyLock"] = enabled,
+                ["verified"] = false
+            });
+        });
     }
 
     internal sealed record TimeoutReading(int Selector, int Brightness, bool Enabled, ulong Raw);
@@ -875,32 +765,22 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// <summary>Reads the 30-second keyboard backlight timeout from <c>APGeAction.GetFunction</c>.</summary>
     public WmiOperationResult GetBacklightTimeout()
     {
-        lock (_gate)
+        return WithApge(apge =>
         {
-            var apge = EnsureApge();
-            if (apge == null) return WmiOperationResult.NotSupported("APGeAction is not registered");
+            var answers = new List<string>(2);
+            var state = ReadTimeout(input => InvokeApgeGetter(apge, "GetFunction", input), answers);
+            if (state == null)
+                return WmiOperationResult.NotSupported(
+                    $"No readable backlight timeout selector: {string.Join("; ", answers)}");
 
-            try
+            return WmiOperationResult.Success(new JsonObject
             {
-                var answers = new List<string>(2);
-                var state = ReadTimeout(input => InvokeApgeGetter(apge, "GetFunction", input), answers);
-                if (state == null)
-                    return WmiOperationResult.NotSupported(
-                        $"No readable backlight timeout selector: {string.Join("; ", answers)}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["enabled"] = state.Enabled,
-                    ["brightness"] = state.Brightness,
-                    ["raw"] = state.Raw,
-                    ["selector"] = state.Selector
-                });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+                ["enabled"] = state.Enabled,
+                ["brightness"] = state.Brightness,
+                ["raw"] = state.Raw,
+                ["selector"] = state.Selector
+            });
+        });
     }
 
     /// <summary>
@@ -909,36 +789,74 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// </summary>
     public WmiOperationResult SetBacklightTimeout(bool enabled)
     {
-        lock (_gate)
+        return WithApge(apge =>
         {
-            var apge = EnsureApge();
-            if (apge == null) return WmiOperationResult.NotSupported("APGeAction is not registered");
+            var state = ReadTimeout(input => InvokeApgeGetter(apge, "GetFunction", input));
+            if (state == null) return WmiOperationResult.NotSupported("No readable backlight timeout selector");
 
-            try
+            var status = InvokeApgeSetter(apge, "SetFunction",
+                AcerWmiProtocol.EncodeBacklightTimeoutSet(state.Selector, state.Brightness, enabled));
+            if (Refusal("SetFunction", status) is { } refusal) return refusal;
+
+            return WmiOperationResult.Success(new JsonObject
             {
-                var state = ReadTimeout(input => InvokeApgeGetter(apge, "GetFunction", input));
-                if (state == null) return WmiOperationResult.NotSupported("No readable backlight timeout selector");
-
-                var status = InvokeApgeSetter(apge, "SetFunction",
-                    AcerWmiProtocol.EncodeBacklightTimeoutSet(state.Selector, state.Brightness, enabled));
-                if (!status.HasValue) return WmiOperationResult.WmiFailed("SetFunction returned no status");
-                if (status.Value != AcerWmiProtocol.StatusOk)
-                    return WmiOperationResult.StatusError($"SetFunction status 0x{status.Value:X2}");
-
-                return WmiOperationResult.Success(new JsonObject
-                {
-                    ["enabled"] = enabled,
-                    ["selector"] = state.Selector
-                });
-            }
-            catch (Exception ex)
-            {
-                return Failed(ex);
-            }
-        }
+                ["enabled"] = enabled,
+                ["selector"] = state.Selector
+            });
+        });
     }
 
     // ---------------------------------------------------------------- WMI plumbing
+
+    /// <summary>
+    /// Runs one call against the gaming instance under the gate. Anything it throws becomes <see cref="Failed"/>'s
+    /// answer, which also drops the instances of a provider that is gone.
+    /// </summary>
+    private WmiOperationResult WithGaming(Func<ManagementObject, WmiOperationResult> call) =>
+        WithInstance(EnsureGaming, WmiOperationResult.Unavailable("AcerGamingFunction is not registered"), call);
+
+    /// <inheritdoc cref="WithGaming"/>
+    private WmiOperationResult WithApge(Func<ManagementObject, WmiOperationResult> call) =>
+        WithInstance(EnsureApge, WmiOperationResult.NotSupported("APGeAction is not registered"), call);
+
+    private WmiOperationResult WithInstance(
+        Func<ManagementObject?> ensure, WmiOperationResult missing, Func<ManagementObject, WmiOperationResult> call)
+    {
+        lock (_gate)
+        {
+            var instance = ensure();
+            if (instance == null) return missing;
+
+            try { return call(instance); }
+            catch (Exception ex) { return Failed(ex); }
+        }
+    }
+
+    /// <summary>The failure a setter's status stands for, or null when the firmware accepted the write.</summary>
+    private static WmiOperationResult? Refusal(string method, uint? status, string selector = "")
+    {
+        if (!status.HasValue) return WmiOperationResult.WmiFailed($"{method} returned no status");
+        return status.Value == AcerWmiProtocol.StatusOk
+            ? null
+            : WmiOperationResult.StatusError($"{method}{selector} status 0x{status.Value:X2}");
+    }
+
+    /// <summary>Keeps the first instance of a class (there is normally exactly one) and disposes the others.</summary>
+    private static void AdoptFirst(ManagementClass cls, ref ManagementObject? slot)
+    {
+        using var instances = cls.GetInstances();
+        foreach (ManagementObject instance in instances)
+        {
+            if (slot == null) slot = instance;
+            else instance.Dispose();
+        }
+    }
+
+    private static void Release(ref ManagementObject? slot)
+    {
+        try { slot?.Dispose(); } catch { }
+        slot = null;
+    }
 
     /// <summary>
     /// The gaming instance, cached. A dynamic class has no class-level methods, so this is the only way in; the
@@ -952,17 +870,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             var scope = new ManagementScope(WmiNamespace);
             scope.Connect();
             using var cls = new ManagementClass(scope, new ManagementPath(GamingClass), null);
-            using var instances = cls.GetInstances();
-            foreach (ManagementObject instance in instances)
-            {
-                if (_gaming == null)
-                {
-                    _gaming = instance;
-                    continue;
-                }
-
-                instance.Dispose();
-            }
+            AdoptFirst(cls, ref _gaming);
         }
         catch
         {
@@ -970,8 +878,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             // nothing is known about the class and the next call has to look again — but the COM object that was
             // already adopted is still ours, and dropping the reference without disposing it leaks it for the life
             // of the worker.
-            try { _gaming?.Dispose(); } catch { }
-            _gaming = null;
+            Release(ref _gaming);
         }
 
         return _gaming;
@@ -1010,17 +917,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                     if (string.IsNullOrWhiteSpace(name)) continue;
 
                     using var concrete = new ManagementClass(scope, new ManagementPath(name), null);
-                    using var instances = concrete.GetInstances();
-                    foreach (ManagementObject instance in instances)
-                    {
-                        if (_battery == null)
-                        {
-                            _battery = instance;
-                            continue;
-                        }
-
-                        instance.Dispose();
-                    }
+                    AdoptFirst(concrete, ref _battery);
 
                     if (_battery != null)
                     {
@@ -1038,8 +935,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         }
         catch
         {
-            try { _battery?.Dispose(); } catch { }
-            _battery = null;
+            Release(ref _battery);
         }
 
         return _battery;
@@ -1064,17 +960,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             var scope = new ManagementScope(WmiNamespace);
             scope.Connect();
             using var cls = new ManagementClass(scope, new ManagementPath(ApgeClass), null);
-            using var instances = cls.GetInstances();
-            foreach (ManagementObject instance in instances)
-            {
-                if (_apge == null)
-                {
-                    _apge = instance;
-                    continue;
-                }
-
-                instance.Dispose();
-            }
+            AdoptFirst(cls, ref _apge);
 
             // Same rule as the battery lookup: only a finished enumeration is an answer. A throw leaves the flag
             // clear so the next call tries again instead of reporting "no CoolBoost" for the rest of the session.
@@ -1082,60 +968,45 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         }
         catch
         {
-            try { _apge?.Dispose(); } catch { }
-            _apge = null;
+            Release(ref _apge);
         }
 
         return _apge;
     }
 
-    private static ulong? InvokeApgeGetter(ManagementObject instance, string method, ulong input)
-    {
-        using var inParams = instance.GetMethodParameters(method);
-        inParams["uiInput"] = checked((uint)input);
-        using var outParams = instance.InvokeMethod(method, inParams, null);
-        var raw = outParams?["uiOutput"];
-        return raw == null ? null : Convert.ToUInt64(raw, CultureInfo.InvariantCulture);
-    }
+    private static ulong? InvokeApgeGetter(ManagementObject instance, string method, ulong input) =>
+        ToUInt64(Invoke(instance, method, "uiInput", checked((uint)input), "uiOutput"));
 
-    private static uint? InvokeApgeSetter(ManagementObject instance, string method, ulong input)
-    {
-        using var inParams = instance.GetMethodParameters(method);
-        inParams["uiInput"] = input;
-        using var outParams = instance.InvokeMethod(method, inParams, null);
-        var raw = outParams?["uiOutput"];
-        return raw == null ? null : Convert.ToUInt32(raw, CultureInfo.InvariantCulture);
-    }
+    private static uint? InvokeApgeSetter(ManagementObject instance, string method, ulong input) =>
+        ToUInt32(Invoke(instance, method, "uiInput", input, "uiOutput"));
 
-    private static ulong? InvokeGetter(ManagementObject instance, string method, uint input)
-    {        using var inParams = instance.GetMethodParameters(method);
-        inParams["gmInput"] = input;
-        using var outParams = instance.InvokeMethod(method, inParams, null);
-        var raw = outParams?["gmOutput"];
-        return raw == null ? null : Convert.ToUInt64(raw, CultureInfo.InvariantCulture);
-    }
+    private static ulong? InvokeGetter(ManagementObject instance, string method, uint input) =>
+        ToUInt64(Invoke(instance, method, "gmInput", input, "gmOutput"));
 
-    private static uint? InvokeSetter(ManagementObject instance, string method, ulong input)
-    {
-        using var inParams = instance.GetMethodParameters(method);
-        inParams["gmInput"] = input;
-        using var outParams = instance.InvokeMethod(method, inParams, null);
-        var raw = outParams?["gmOutput"];
-        return raw == null ? null : Convert.ToUInt32(raw, CultureInfo.InvariantCulture);
-    }
+    private static uint? InvokeSetter(ManagementObject instance, string method, ulong input) =>
+        ToUInt32(Invoke(instance, method, "gmInput", input, "gmOutput"));
 
     /// <summary>
     /// A setter whose input is a byte array rather than an integer. <c>SetGamingLED</c> and
     /// <c>SetGamingKBBacklight</c> are the two, and both answer their status in <c>gmOutput</c>.
     /// </summary>
-    private static uint? InvokeArraySetter(ManagementObject instance, string method, byte[] payload)
+    private static uint? InvokeArraySetter(ManagementObject instance, string method, byte[] payload) =>
+        ToUInt32(Invoke(instance, method, "gmInput", payload, "gmOutput"));
+
+    private static object? Invoke(
+        ManagementObject instance, string method, string inputName, object input, string outputName)
     {
         using var inParams = instance.GetMethodParameters(method);
-        inParams["gmInput"] = payload;
+        inParams[inputName] = input;
         using var outParams = instance.InvokeMethod(method, inParams, null);
-        var raw = outParams?["gmOutput"];
-        return raw == null ? null : Convert.ToUInt32(raw, CultureInfo.InvariantCulture);
+        return outParams?[outputName];
     }
+
+    private static ulong? ToUInt64(object? raw) =>
+        raw == null ? null : Convert.ToUInt64(raw, CultureInfo.InvariantCulture);
+
+    private static uint? ToUInt32(object? raw) =>
+        raw == null ? null : Convert.ToUInt32(raw, CultureInfo.InvariantCulture);
 
     /// <summary>
     /// A getter whose answer is a byte array rather than a 64-bit integer. <c>GetGamingKBBacklight</c> is the only
@@ -1318,12 +1189,9 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         if (IsWedged(ex))
         {
             AppLog.Warn("The WMI provider stopped answering; its instances will be looked up again", Describe(ex));
-            try { _gaming?.Dispose(); } catch { }
-            try { _battery?.Dispose(); } catch { }
-            try { _apge?.Dispose(); } catch { }
-            _gaming = null;
-            _battery = null;
-            _apge = null;
+            Release(ref _gaming);
+            Release(ref _battery);
+            Release(ref _apge);
             _batteryLookupDone = false;
             _apgeLookupDone = false;
         }
@@ -1359,12 +1227,9 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         {
             if (_disposed) return;
             _disposed = true;
-            try { _gaming?.Dispose(); } catch { }
-            try { _battery?.Dispose(); } catch { }
-            try { _apge?.Dispose(); } catch { }
-            _gaming = null;
-            _battery = null;
-            _apge = null;
+            Release(ref _gaming);
+            Release(ref _battery);
+            Release(ref _apge);
         }
     }
 }

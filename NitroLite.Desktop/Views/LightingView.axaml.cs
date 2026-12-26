@@ -28,95 +28,50 @@ public partial class LightingView : UserControl
     /// whatever comes back into the stop. The row is the button's tag, so the handler works for every row without a
     /// command per item, and the view model only ever sees the finished <c>#RRGGBB</c>.
     /// </summary>
-    /// <remarks>
-    /// Wrapped for the same reason as the palette's picker: an <c>async void</c> handler has nowhere to put an
-    /// exception, and one thrown out of the dialog would be raised on the thread pool and take the process down
-    /// instead of leaving the page usable.
-    /// </remarks>
     private async void OnPickReactiveStopColor(object? sender, RoutedEventArgs e)
     {
-        try
-        {
-            if (sender is not Control { Tag: ReactiveStopViewModel row }) return;
-            if (DataContext is not MainViewModel vm) return;
-            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+        if (sender is not Control { Tag: ReactiveStopViewModel row }) return;
 
-            var dialog = new ColorPickerDialog(row.Color, vm.Labels.CustomColor);
-            if (!await dialog.ShowDialog<bool>(owner)) return;
-
-            vm.ApplyReactiveStopColor(row, dialog.PickedHex);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("The colour picker could not be opened", ex.ToString());
-        }
+        await PickColorAsync(_ => row.Color, (vm, hex) => vm.ApplyReactiveStopColor(row, hex));
     }
 
     /// <summary>
     /// The swatch beside the hex box: opens the picker on the active target's colour and writes whatever comes back.
     /// The dialog is the view's business, so the view model only ever sees the finished <c>#RRGGBB</c>.
     /// </summary>
-    /// <remarks>
-    /// Wrapped because an <c>async void</c> handler has nowhere to put an exception: one thrown out of the dialog
-    /// would be raised on the thread pool and take the process down instead of leaving the page usable.
-    /// </remarks>
-    private async void OnPickColorClick(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (DataContext is not MainViewModel vm) return;
-            if (TopLevel.GetTopLevel(this) is not Window owner) return;
-
-            var dialog = new ColorPickerDialog(vm.ActiveColor, vm.Labels.CustomColor);
-            if (!await dialog.ShowDialog<bool>(owner)) return;
-
-            vm.ApplyPickedColor(dialog.PickedHex);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("The colour picker could not be opened", ex.ToString());
-        }
-    }
+    private async void OnPickColorClick(object? sender, RoutedEventArgs e) =>
+        await PickColorAsync(vm => vm.ActiveColor, (vm, hex) => vm.ApplyPickedColor(hex));
 
     /// <summary>
     /// The charging card's picker: opens the window on the colour the card holds and writes the answer into it. The
     /// setter is the one place that validates and stores a charging colour, so the view hands it the finished hex.
     /// </summary>
-    /// <remarks>Wrapped for the same reason as the palette's picker above.</remarks>
-    private async void OnPickChargingColorClick(object? sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (DataContext is not MainViewModel vm) return;
-            if (TopLevel.GetTopLevel(this) is not Window owner) return;
-
-            var dialog = new ColorPickerDialog(vm.ChargingColorPreview, vm.Labels.CustomColor);
-            if (!await dialog.ShowDialog<bool>(owner)) return;
-
-            vm.ChargingColor = dialog.PickedHex;
-        }
-        catch (Exception ex)
-        {
-            AppLog.Error("The colour picker could not be opened", ex.ToString());
-        }
-    }
+    private async void OnPickChargingColorClick(object? sender, RoutedEventArgs e) =>
+        await PickColorAsync(vm => vm.ChargingColorPreview, (vm, hex) => vm.ChargingColor = hex);
 
     /// <summary>
     /// The swatch beside the solid entry's hex box: opens the picker on the colour that half paints and writes whatever
     /// comes back. The view model only ever sees the finished <c>#RRGGBB</c>.
     /// </summary>
-    /// <remarks>Wrapped for the same reason as the two pickers above.</remarks>
-    private async void OnPickReactiveSolidColor(object? sender, RoutedEventArgs e)
+    private async void OnPickReactiveSolidColor(object? sender, RoutedEventArgs e) =>
+        await PickColorAsync(vm => vm.ReactiveSolidPreview, (vm, hex) => vm.ReactiveSolidColor = hex);
+
+    /// <summary>Opens the picker on <paramref name="current"/> and hands the chosen <c>#RRGGBB</c> to <paramref name="apply"/>.</summary>
+    /// <remarks>
+    /// Wrapped because the handlers above are <c>async void</c> and have nowhere to put an exception: one thrown out of
+    /// the dialog would be raised on the thread pool and take the process down instead of leaving the page usable.
+    /// </remarks>
+    private async Task PickColorAsync(Func<MainViewModel, string> current, Action<MainViewModel, string> apply)
     {
         try
         {
             if (DataContext is not MainViewModel vm) return;
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
 
-            var dialog = new ColorPickerDialog(vm.ReactiveSolidPreview, vm.Labels.CustomColor);
+            var dialog = new ColorPickerDialog(current(vm), vm.Labels.CustomColor);
             if (!await dialog.ShowDialog<bool>(owner)) return;
 
-            vm.ReactiveSolidColor = dialog.PickedHex;
+            apply(vm, dialog.PickedHex);
         }
         catch (Exception ex)
         {

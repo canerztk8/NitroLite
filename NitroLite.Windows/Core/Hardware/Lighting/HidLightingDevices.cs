@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using NitroLite.Core;
 using NitroLite.Core.Hardware.Lighting;
+using static NitroLite.Windows.Core.Hardware.HidInterop;
 
 namespace NitroLite.Windows.Core.Hardware.Lighting;
 
@@ -365,37 +366,17 @@ public static class HidLightingDevices
     /// </summary>
     private static IEnumerable<(string Path, HidInterfaceInfo Info)> Interfaces()
     {
-        HidD_GetHidGuid(out var hidGuid);
-        IntPtr deviceInfoSet = SetupDiGetClassDevs(ref hidGuid, null, IntPtr.Zero, DigcfPresent | DigcfDeviceInterface);
-        if (deviceInfoSet == IntPtr.Zero || deviceInfoSet == new IntPtr(-1))
+        var paths = InterfacePaths();
+        if (paths == null)
         {
             _lastProbeDetail = "SetupAPI refused the HID class enumeration";
             yield break;
         }
 
-        try
+        foreach (var path in paths)
         {
-            var interfaceData = new SP_DEVICE_INTERFACE_DATA
-            {
-                cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>()
-            };
-
-            for (uint index = 0;
-                 SetupDiEnumDeviceInterfaces(deviceInfoSet, IntPtr.Zero, ref hidGuid, index, ref interfaceData);
-                 index++)
-            {
-                var path = InterfacePath(deviceInfoSet, ref interfaceData);
-                if (path == null) continue;
-
-                var identity = ReadIdentity(path);
-                if (identity == null) continue;
-
-                yield return (path, identity.Value);
-            }
-        }
-        finally
-        {
-            SetupDiDestroyDeviceInfoList(deviceInfoSet);
+            var identity = ReadIdentity(path);
+            if (identity != null) yield return (path, identity.Value);
         }
     }
 
@@ -405,8 +386,7 @@ public static class HidLightingDevices
     /// </summary>
     private static HidInterfaceInfo? ReadIdentity(string path)
     {
-        using SafeFileHandle handle = CreateFile(
-            path, GenericRead, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        using SafeFileHandle handle = Open(path, GenericRead);
         if (handle.IsInvalid) return null;
 
         int vendorId = 0;
@@ -473,15 +453,8 @@ public static class HidLightingDevices
     private static IHidLightingWriter? OpenWriter(
         string path, HidLightingCandidate decision, HidInterfaceInfo identity)
     {
-        SafeFileHandle handle = CreateFile(
-            path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
-        if (handle.IsInvalid)
-        {
-            handle.Dispose();
-            return null;
-        }
-
-        if (identity.FeatureReportLength <= 0)
+        SafeFileHandle handle = Open(path, GenericRead | GenericWrite);
+        if (handle.IsInvalid || identity.FeatureReportLength <= 0)
         {
             handle.Dispose();
             return null;
@@ -523,15 +496,8 @@ public static class HidLightingDevices
     private static IHidOperatingModeWriter? OpenModeWriter(
         string path, HidInterfaceInfo info, string description)
     {
-        SafeFileHandle handle = CreateFile(
-            path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
-        if (handle.IsInvalid)
-        {
-            handle.Dispose();
-            return null;
-        }
-
-        if (info.ModeReportLength < EneKb5130Protocol.ReportLength)
+        SafeFileHandle handle = Open(path, GenericRead | GenericWrite);
+        if (handle.IsInvalid || info.ModeReportLength < EneKb5130Protocol.ReportLength)
         {
             handle.Dispose();
             return null;
@@ -555,8 +521,7 @@ public static class HidLightingDevices
                         info.VendorId, info.ProductId, info.UsagePage, info.Usage, info.FeatureReportLength))
                     continue;
 
-                SafeFileHandle handle = CreateFile(
-                    path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+                SafeFileHandle handle = Open(path, GenericRead | GenericWrite);
                 if (!handle.IsInvalid)
                 {
                     error = null;
@@ -576,104 +541,6 @@ public static class HidLightingDevices
     /// <summary>One HID interface as the walk found it. Immutable: nothing about it is guessed or filled in later.</summary>
     private readonly record struct HidInterfaceInfo(
         int VendorId, int ProductId, int UsagePage, int Usage, int FeatureReportLength, int ModeReportLength);
-
-    private static string? InterfacePath(IntPtr deviceInfoSet, ref SP_DEVICE_INTERFACE_DATA interfaceData)
-    {
-        uint required = 0;
-        SetupDiGetDeviceInterfaceDetail(
-            deviceInfoSet, ref interfaceData, IntPtr.Zero, 0, ref required, IntPtr.Zero);
-        if (required == 0) return null;
-
-        IntPtr detail = Marshal.AllocHGlobal((int)required);
-        try
-        {
-            Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6);
-            if (!SetupDiGetDeviceInterfaceDetail(
-                    deviceInfoSet, ref interfaceData, detail, required, ref required, IntPtr.Zero))
-                return null;
-
-            return Marshal.PtrToStringAuto(new IntPtr(detail.ToInt64() + 4));
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(detail);
-        }
-    }
-
-    #region Win32 P/Invoke
-
-    private const uint DigcfPresent = 0x02;
-    private const uint DigcfDeviceInterface = 0x10;
-    private const uint GenericRead = 0x80000000;
-    private const uint GenericWrite = 0x40000000;
-    private const uint FileShareReadWrite = 0x00000003;
-    private const uint OpenExisting = 3;
-    private const int HidpStatusSuccess = 0x00110000;
-    private const int HidPFeature = 2;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SP_DEVICE_INTERFACE_DATA
-    {
-        public uint cbSize;
-        public Guid InterfaceClassGuid;
-        public uint Flags;
-        public IntPtr Reserved;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HIDD_ATTRIBUTES
-    {
-        public uint Size;
-        public ushort VendorID;
-        public ushort ProductID;
-        public ushort VersionNumber;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HIDP_CAPS
-    {
-        public ushort Usage;
-        public ushort UsagePage;
-        public ushort InputReportByteLength;
-        public ushort OutputReportByteLength;
-        public ushort FeatureReportByteLength;
-
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
-        public ushort[] Reserved;
-
-        public ushort NumberLinkCollectionNodes;
-        public ushort NumberInputButtonCaps;
-        public ushort NumberInputValueCaps;
-        public ushort NumberInputDataIndices;
-        public ushort NumberOutputButtonCaps;
-        public ushort NumberOutputValueCaps;
-        public ushort NumberOutputDataIndices;
-        public ushort NumberFeatureButtonCaps;
-        public ushort NumberFeatureValueCaps;
-        public ushort NumberFeatureDataIndices;
-    }
-
-    [DllImport("hid.dll")]
-    private static extern void HidD_GetHidGuid(out Guid hidGuid);
-
-    [DllImport("hid.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool HidD_GetAttributes(SafeFileHandle hidDeviceObject, out HIDD_ATTRIBUTES attributes);
-
-    [DllImport("hid.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool HidD_GetPreparsedData(SafeFileHandle hidDeviceObject, out IntPtr preparsedData);
-
-    [DllImport("hid.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool HidD_FreePreparsedData(IntPtr preparsedData);
-
-    [DllImport("hid.dll")]
-    private static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
-
-    [DllImport("hid.dll")]
-    private static extern int HidP_GetValueCaps(
-        int reportType, [In, Out] HIDP_VALUE_CAPS[] valueCaps, ref ushort valueCapsLength, IntPtr preparsedData);
 
     /// <summary>
     /// Keep all 72 bytes of hidpi.h's HIDP_VALUE_CAPS, including the final 16-byte union.
@@ -717,30 +584,4 @@ public static class HidLightingDevices
         public ushort DataIndexMin;
         public ushort DataIndexMax;
     }
-
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, string? enumerator, IntPtr hwndParent, uint flags);
-
-    [DllImport("setupapi.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool SetupDiEnumDeviceInterfaces(
-        IntPtr deviceInfoSet, IntPtr deviceInfoData, ref Guid interfaceClassGuid, uint memberIndex,
-        ref SP_DEVICE_INTERFACE_DATA deviceInterfaceData);
-
-    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool SetupDiGetDeviceInterfaceDetail(
-        IntPtr deviceInfoSet, ref SP_DEVICE_INTERFACE_DATA deviceInterfaceData, IntPtr deviceInterfaceDetailData,
-        uint deviceInterfaceDetailDataSize, ref uint requiredSize, IntPtr deviceInfoData);
-
-    [DllImport("setupapi.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
-
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern SafeFileHandle CreateFile(
-        string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
-        uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
-
-    #endregion
 }

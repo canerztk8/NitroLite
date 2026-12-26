@@ -152,25 +152,11 @@ public partial class CpuPowerService : ICpuBoostAccess, IDisposable
         IntPtr RootPowerKey, ref Guid SchemeGuid, IntPtr SubGroupOfPowerSettingsGuid, IntPtr PowerSettingGuid,
         IntPtr Buffer, ref uint BufferSize);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SYSTEM_POWER_STATUS
-    {
-        public byte ACLineStatus;
-        public byte BatteryFlag;
-        public byte BatteryLifePercent;
-        public byte SystemStatusFlag;
-        public int BatteryLifeTime;
-        public int BatteryFullLifeTime;
-    }
-
     public static bool IsAcPowerActive()
     {
         try
         {
-            if (GetSystemPowerStatus(out var status))
+            if (NitroLite.Windows.WindowsPowerStatus.GetSystemPowerStatus(out var status))
             {
                 return status.ACLineStatus != 0;
             }
@@ -571,22 +557,14 @@ public partial class CpuPowerService : ICpuBoostAccess, IDisposable
         }
         else
         {
-            var verified = QueryBoostModeExact(isAcActive);
-            if (verified.HasValue)
-            {
-                CurrentMode = verified.Value;
-                IsModeVerified = true;
-            }
-            else
-            {
-                IsModeVerified = false;
-            }
+            AdoptMeasuredMode(isAcActive);
         }
     }
 
-    internal void UpdateCurrentModeAfterFailure(bool targetAc, bool targetDc)
+    internal void UpdateCurrentModeAfterFailure(bool targetAc, bool targetDc) => AdoptMeasuredMode(IsAcPowerActive());
+
+    private void AdoptMeasuredMode(bool isAcActive)
     {
-        bool isAcActive = IsAcPowerActive();
         var verified = QueryBoostModeExact(isAcActive);
         if (verified.HasValue)
         {

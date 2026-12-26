@@ -22,9 +22,6 @@ public sealed class BatteryHealthSnapshot
     /// <summary>The capacity half, or null when this platform cannot read it.</summary>
     public BatteryHealthDetails? Details { get; init; }
 
-    /// <summary>True when the pack is above the 80 % threshold the watchdog watches.</summary>
-    public bool IsOvercharged => Status.IsOvercharged;
-
     /// <summary>A snapshot for a machine with no battery at all.</summary>
     public static BatteryHealthSnapshot Empty { get; } = new();
 }

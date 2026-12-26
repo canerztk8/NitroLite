@@ -1020,13 +1020,8 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     public Task<bool> SetBacklightTimeoutAsync(bool enable30s) =>
         History.TraceAsync(() => SetBacklightTimeoutCoreAsync(enable30s), FormattableString.Invariant($"enable30s={enable30s}"));
 
-    private async Task<bool> SetBacklightTimeoutCoreAsync(bool enable30s)
-    {
-        var node = _caps.Nodes.BacklightTimeout;
-        if (node == null) return false;
-
-        return await WriteFlagGatedAsync(node, enable30s).ConfigureAwait(false);
-    }
+    private Task<bool> SetBacklightTimeoutCoreAsync(bool enable30s) =>
+        WriteFlagGatedAsync(_caps.Nodes.BacklightTimeout, enable30s);
 
     // ---------------------------------------------------------------- battery charge limit
 
@@ -1115,13 +1110,8 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     public Task<bool> SetCoolBoostAsync(bool on) =>
         History.TraceAsync(() => SetCoolBoostCoreAsync(on), FormattableString.Invariant($"on={on}"));
 
-    private async Task<bool> SetCoolBoostCoreAsync(bool on)
-    {
-        var node = _caps.Nodes.CoolBoost;
-        if (node == null) return false;
-
-        return await WriteFlagGatedAsync(node, on).ConfigureAwait(false);
-    }
+    private Task<bool> SetCoolBoostCoreAsync(bool on) =>
+        WriteFlagGatedAsync(_caps.Nodes.CoolBoost, on);
 
     /// <summary>
     /// Only acer-wmi-linuwu exposes the Windows-key lock. Without its <c>win_key_lock</c> there is nothing to write, and
@@ -1131,13 +1121,8 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     public Task<bool> SetWinKeyLockAsync(bool enabled) =>
         History.TraceAsync(() => SetWinKeyLockCoreAsync(enabled), FormattableString.Invariant($"enabled={enabled}"));
 
-    private async Task<bool> SetWinKeyLockCoreAsync(bool enabled)
-    {
-        var node = _caps.Nodes.WinKeyLock;
-        if (node == null) return false;
-
-        return await WriteFlagGatedAsync(node, enabled).ConfigureAwait(false);
-    }
+    private Task<bool> SetWinKeyLockCoreAsync(bool enabled) =>
+        WriteFlagGatedAsync(_caps.Nodes.WinKeyLock, enabled);
 
     // ---------------------------------------------------------------- plumbing
 
@@ -1145,9 +1130,9 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// Writes a 0/1 attribute and reads it back, behind the same write gate as every other write. WriteNodeAsync moves
     /// the write onto the thread pool, so without the gate two quick toggles could reach the file in either order.
     /// </summary>
-    private async Task<bool> WriteFlagGatedAsync(string node, bool value)
+    private async Task<bool> WriteFlagGatedAsync(string? node, bool value)
     {
-        if (_disposed) return false;
+        if (node == null || _disposed) return false;
 
         await _writeGate.WaitAsync().ConfigureAwait(false);
         try
@@ -1271,13 +1256,7 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     /// <summary>One attribute's contents, or null when the node is absent or unreadable.</summary>
     private string? ReadNode(string? path) => path == null ? null : _fs.ReadAllText(path);
 
-    private int? ReadInt(string? path)
-    {
-        if (path == null) return null;
-        var text = _fs.ReadAllText(path);
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
+    private int? ReadInt(string? path) => _fs.ReadInt(path);
 
     public void Dispose()
     {

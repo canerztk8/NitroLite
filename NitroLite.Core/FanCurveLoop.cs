@@ -50,9 +50,6 @@ public sealed class FanCurveLoop : IDisposable
             throw new ArgumentOutOfRangeException(nameof(interval), _interval, "the interval must be positive");
     }
 
-    /// <summary>The cadence the loop runs at.</summary>
-    public TimeSpan Interval => _interval;
-
     /// <summary>True while a loop is running. False before the first start and after a stop.</summary>
     public bool IsRunning
     {

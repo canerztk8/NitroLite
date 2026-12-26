@@ -168,27 +168,7 @@ public sealed partial class MainViewModel
                 ApplyLightingEffectSupport();
 
                 Raise(nameof(CapabilitySummaryText));
-                Raise(nameof(PowerModeHeading));
-                Raise(nameof(ShowWindowsPowerModeNote));
-                // The rows name their target mode, and the Windows power mode names it differently.
-                BuildGameProfileRows();
-                Raise(nameof(ModeControlAvailable));
-                Raise(nameof(HasModeLockNote));
-                RaiseModeLockOffer();
-                Raise(nameof(FanControlAvailable));
-                Raise(nameof(LightingAvailable));
-                Raise(nameof(LightingUnsupported));
-                Raise(nameof(LightingUnsupportedByPlatform));
-                Raise(nameof(LightingControlsEnabled));
-                Raise(nameof(CoolBoostAvailable));
-                Raise(nameof(BacklightTimeoutAvailable));
-                Raise(nameof(WinKeyLockAvailable));
-                Raise(nameof(HasAnyExtra));
-                Raise(nameof(NoExtrasAvailable));
-                Raise(nameof(ShowExtrasCard));
-                Raise(nameof(BatteryLimitAvailable));
-                Raise(nameof(MuxAvailable));
-                Raise(nameof(SchoolModeColumnSpan));
+                RaiseCapabilityControls();
                 Raise(nameof(HardwareReportText));
                 Raise(nameof(TierDisplay));
                 Raise(nameof(HasBackend));

@@ -154,6 +154,15 @@ public static class AcerWmiProbe
             try { dynamicClass = cls.Qualifiers["dynamic"]?.Value is bool b && b; }
             catch { }
 
+            var known = new AcerWmiProbeResult
+            {
+                ClassPresent = true,
+                ProviderVersion = providerVersion,
+                Methods = methods,
+                Signatures = signatures,
+                DynamicClass = dynamicClass
+            };
+
             // Only getters are tried: a setter would change the machine, and this probe is read-only. The first one
             // that answers settles the question.
             var candidates = methods
@@ -161,17 +170,7 @@ public static class AcerWmiProbe
                 .Take(MaxProbeCalls)
                 .ToList();
 
-            if (candidates.Count == 0)
-            {
-                return new AcerWmiProbeResult
-                {
-                    ClassPresent = true,
-                    ProviderVersion = providerVersion,
-                    Methods = methods,
-                    Signatures = signatures,
-                    DynamicClass = dynamicClass
-                };
-            }
+            if (candidates.Count == 0) return known;
 
             string lastMethod = "";
             string lastError = "";
@@ -182,16 +181,7 @@ public static class AcerWmiProbe
                 {
                     using var inParams = cls.GetMethodParameters(candidate);
                     using var outParams = cls.InvokeMethod(candidate, inParams, null);
-                    return new AcerWmiProbeResult
-                    {
-                        ClassPresent = true,
-                        ProviderVersion = providerVersion,
-                        Methods = methods,
-                        Signatures = signatures,
-                        DynamicClass = dynamicClass,
-                        CallMethod = candidate,
-                        CallSucceeded = true
-                    };
+                    return known with { CallMethod = candidate, CallSucceeded = true };
                 }
                 catch (ManagementException ex)
                 {
@@ -231,18 +221,7 @@ public static class AcerWmiProbe
                 catch { }
             }
 
-            return new AcerWmiProbeResult
-            {
-                ClassPresent = true,
-                ProviderVersion = providerVersion,
-                Methods = methods,
-                Signatures = signatures,
-                DynamicClass = dynamicClass,
-                InstanceAccessDenied = instanceDenied,
-                CallMethod = lastMethod,
-                CallSucceeded = false,
-                CallError = lastError
-            };
+            return known with { InstanceAccessDenied = instanceDenied, CallMethod = lastMethod, CallError = lastError };
         }
         finally
         {

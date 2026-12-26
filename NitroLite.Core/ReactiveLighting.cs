@@ -291,8 +291,6 @@ public sealed class ReactiveLightingStop
 
     /// <summary>The colour at this temperature, as <c>#RRGGBB</c>.</summary>
     public string Color { get; set; } = ReactiveLighting.ColdColor;
-
-    public ReactiveLightingStop Clone() => new() { AtCelsius = AtCelsius, Color = Color };
 }
 
 /// <summary>

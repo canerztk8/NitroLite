@@ -530,11 +530,7 @@ public sealed class AppHost : IDisposable
 
                 // The same object the dashboard's picker reads, so a game's boost target and the picker agree.
                 gameProfiles.CpuBoost = cpuBoost;
-                powerState = () =>
-                {
-                    var (onAc, percent) = LinuxPowerSupply.Read(fs);
-                    return (onAc ?? true, percent);
-                };
+                powerState = () => ReadLinuxPower(fs);
 
                 // The Steam roots under the home directory. The mouse protocol is a vendor HID report with no Linux
                 // backend yet, so the row stays hidden rather than offering four buttons that write nowhere.
@@ -1072,29 +1068,8 @@ public sealed class AppHost : IDisposable
                 sentOnly.ModeIsSentOnlyAsync().GetAwaiter().GetResult() &&
                 hardware.GetOperatingModeAsync().GetAwaiter().GetResult() == null,
             GetCurrentFanMode = () => hardware.GetFanModeAsync().GetAwaiter().GetResult() ?? FanMode.Auto,
-            TurnLightingOffAsync = async () =>
-            {
-                var current = await hardware.GetLightingConfigAsync().ConfigureAwait(false);
-                if (current == null || LightingPolicy.IsOff(current)) return false;
-                return await hardware.TurnOffLightingAsync().ConfigureAwait(false);
-            },
-            RestoreLightingAsync = async () =>
-            {
-                // The user turned the keys off themselves while school mode held them dark: that wins over "put the
-                // light back", or switching school mode off lit a keyboard the page says is off.
-                if (settings.IsBacklightOff) return;
-
-                var last = settings.LastActiveLighting ?? settings.KeyboardLighting;
-                if (last == null) return;
-
-                await hardware.SetLightingAsync(
-                    last.Effect,
-                    last.Brightness,
-                    last.Speed,
-                    last.Direction,
-                    last.Color,
-                    last.LEDs.ToArray()).ConfigureAwait(false);
-            }
+            TurnLightingOffAsync = () => TurnSchoolLightingOffAsync(hardware),
+            RestoreLightingAsync = () => RestoreSchoolLightingAsync(hardware, settings)
         };
 
         return GuardSchoolFansByProfile(GuardSchoolLightingByProfile(service, identity), identity);
@@ -1113,16 +1088,21 @@ public sealed class AppHost : IDisposable
             // mode holds the switch off a game writes no boost at all.
             CpuBoostPerPowerSource = false,
 
-            // No adapter node means "unknown", and unknown must not downgrade a profile: assuming AC keeps the target
-            // the user configured, which is the same answer the Windows build gives when the power state is missing.
-            PowerState = () =>
-            {
-                var (onAc, percent) = LinuxPowerSupply.Read(fs);
-                return (onAc ?? true, percent);
-            }
+            PowerState = () => ReadLinuxPower(fs)
         };
 
         return service;
+    }
+
+    /// <summary>
+    /// The charger state and the battery level. No adapter node means "unknown", and unknown must not downgrade a
+    /// profile: assuming AC keeps the target the user configured, which is the same answer the Windows build gives when
+    /// the power state is missing.
+    /// </summary>
+    private static (bool OnAc, int? BatteryPercent) ReadLinuxPower(ISysfsFileSystem fs)
+    {
+        var (onAc, percent) = LinuxPowerSupply.Read(fs);
+        return (onAc ?? true, percent);
     }
 
     /// <summary>
@@ -1144,34 +1124,29 @@ public sealed class AppHost : IDisposable
             GetCurrentOperatingMode = () => hardware.GetOperatingModeAsync().GetAwaiter().GetResult() ?? OperatingMode.Default,
             GetCurrentFanMode = () => hardware.GetFanModeAsync().GetAwaiter().GetResult() ?? FanMode.Auto,
             IsModeSupported = mode => ModePolicy.IsModeSupported(linux.Hardware.SupportedOperatingModes, mode),
-            TurnLightingOffAsync = async () =>
-            {
-                var current = await hardware.GetLightingConfigAsync().ConfigureAwait(false);
-                if (current == null || LightingPolicy.IsOff(current)) return false;
-                return await hardware.TurnOffLightingAsync().ConfigureAwait(false);
-            },
-            RestoreLightingAsync = async () =>
-            {
-                // The user turned the keys off themselves while school mode held them dark: that wins over "put the
-                // light back", or switching school mode off lit a keyboard the page says is off.
-                if (settings.IsBacklightOff) return;
-
-                var last = settings.LastActiveLighting ?? settings.KeyboardLighting;
-                if (last == null) return;
-
-                await hardware.SetLightingAsync(
-                    last.Effect,
-                    last.Brightness,
-                    last.Speed,
-                    last.Direction,
-                    last.Color,
-                    last.LEDs.ToArray()).ConfigureAwait(false);
-            }
+            TurnLightingOffAsync = () => TurnSchoolLightingOffAsync(hardware),
+            RestoreLightingAsync = () => RestoreSchoolLightingAsync(hardware, settings)
         };
 
         return GuardSchoolLightingByProfile(service, linux.Identity);
     }
 #endif
+
+    private static async Task<bool> TurnSchoolLightingOffAsync(IHardwareController hardware)
+    {
+        var current = await hardware.GetLightingConfigAsync().ConfigureAwait(false);
+        if (current == null || LightingPolicy.IsOff(current)) return false;
+        return await hardware.TurnOffLightingAsync().ConfigureAwait(false);
+    }
+
+    private static async Task RestoreSchoolLightingAsync(IHardwareController hardware, AppSettings settings)
+    {
+        // The user turned the keys off themselves while school mode held them dark: that wins over "put the
+        // light back", or switching school mode off lit a keyboard the page says is off.
+        if (settings.IsBacklightOff) return;
+
+        await CliTaskRunner.WriteLastLightingAsync(hardware, settings).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// School mode's keyboard hooks, switched off for a model whose profile lists the keyboard-lighting methods as
@@ -1181,22 +1156,26 @@ public sealed class AppHost : IDisposable
     /// </summary>
     public static SchoolModeService GuardSchoolLightingByProfile(SchoolModeService service, DeviceIdentity? identity)
     {
-        ModelProfile? profile = null;
-        try
-        {
-            if (identity != null) profile = ProfileCatalog.Load().Match(identity);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The model profile could not be matched for school mode's lighting", ex.Message);
-        }
-
+        var profile = MatchSchoolProfile(identity, "lighting");
         if (!UnsupportedMethodGate.DisablesKeyboardLighting(profile)) return service;
 
         if (service.TurnLightingOffAsync != null) service.TurnLightingOffAsync = () => Task.FromResult(false);
         if (service.RestoreLightingAsync != null) service.RestoreLightingAsync = () => Task.CompletedTask;
         service.LightingWritesAllowed = () => false; // so the switch-off does not report a restore that wrote nothing
         return service;
+    }
+
+    private static ModelProfile? MatchSchoolProfile(DeviceIdentity? identity, string what)
+    {
+        try
+        {
+            return identity != null ? ProfileCatalog.Load().Match(identity) : null;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn($"The model profile could not be matched for school mode's {what}", ex.Message);
+            return null;
+        }
     }
 
     /// <summary>
@@ -1206,16 +1185,7 @@ public sealed class AppHost : IDisposable
     /// </summary>
     public static SchoolModeService GuardSchoolFansByProfile(SchoolModeService service, DeviceIdentity? identity)
     {
-        ModelProfile? profile = null;
-        try
-        {
-            if (identity != null) profile = ProfileCatalog.Load().Match(identity);
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("The model profile could not be matched for school mode's fans", ex.Message);
-        }
-
+        var profile = MatchSchoolProfile(identity, "fans");
         if (UnsupportedMethodGate.DisablesFanControl(profile)) service.FanWritesAllowed = () => false;
         return service;
     }

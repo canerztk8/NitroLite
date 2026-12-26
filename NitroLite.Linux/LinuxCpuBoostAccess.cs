@@ -109,10 +109,5 @@ public sealed class LinuxCpuBoostAccess : ICpuBoostAccess
 
     private string? Existing(string path) => _fs.FileExists(path) ? path : null;
 
-    private int? ReadInt(string path)
-    {
-        var text = _fs.ReadAllText(path);
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
+    private int? ReadInt(string path) => _fs.ReadInt(path);
 }

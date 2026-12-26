@@ -119,40 +119,8 @@ public sealed class LinuxGameLibraryScanner : IGameLibraryScanner
     /// The scan picks one executable per folder, so handing it a whole Steam <c>common</c> folder made the library a
     /// single "game" named "common" and lost every other title in it.
     /// </remarks>
-    internal static List<string> ExpandLibraryRoots(IEnumerable<string> roots)
-    {
-        var games = new List<string>();
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = false,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
-        };
-
-        var rootList = roots.ToList();
-        var rootSet = new HashSet<string>(rootList.Select(r => Path.TrimEndingDirectorySeparator(r)), StringComparer.OrdinalIgnoreCase);
-
-        foreach (var root in rootList)
-        {
-            try
-            {
-                foreach (var dir in Directory.EnumerateDirectories(root, "*", options))
-                {
-                    var name = Path.GetFileName(dir);
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    if (rootSet.Contains(Path.TrimEndingDirectorySeparator(dir))) continue;
-                    if (NotAGameFolders.Any(skip => name.Equals(skip, StringComparison.OrdinalIgnoreCase))) continue;
-                    games.Add(dir);
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("The game library could not be read", $"{root}: {ex.Message}");
-            }
-        }
-
-        return games.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
+    internal static List<string> ExpandLibraryRoots(IEnumerable<string> roots) =>
+        SteamLibraryPaths.GameFolders(roots, NotAGameFolders, path => Path.TrimEndingDirectorySeparator(path));
 
     /// <summary>
     /// The library roots, each holding one game per subfolder: the Steam roots under the home directory, the
@@ -205,40 +173,7 @@ public sealed class LinuxGameLibraryScanner : IGameLibraryScanner
     /// The <c>common</c> folder of every Steam library, read from <c>libraryfolders.vdf</c>. A second library on another
     /// drive is only recorded there, so the default roots alone would miss it.
     /// </summary>
-    public List<string> GetSteamLibraryCommonFolders()
-    {
-        var folders = new List<string>();
-
-        foreach (var root in GetSteamRoots())
-        {
-            var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
-            if (!File.Exists(vdf)) continue;
-
-            try
-            {
-                var text = BoundedTextFile.ReadAllText(vdf);
-                foreach (System.Text.RegularExpressions.Match match in
-                         System.Text.RegularExpressions.Regex.Matches(text, "\"(?:path|\\d+)\"\\s+\"([^\"]+)\""))
-                {
-                    var library = match.Groups[1].Value.Replace(@"\\", @"\");
-
-                    // The value is a path out of a text file the user can edit, so it is validated before it becomes
-                    // a directory probe: a relative path would resolve against the working directory, and a UNC path
-                    // would open an SMB session.
-                    if (!SteamLibraryPaths.TryNormalize(library, out var normalized)) continue;
-
-                    var common = Path.Combine(normalized, "steamapps", "common");
-                    if (Directory.Exists(common)) folders.Add(common);
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("The Steam library file could not be read", $"{vdf}: {ex.Message}");
-            }
-        }
-
-        return folders.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
+    public List<string> GetSteamLibraryCommonFolders() => SteamLibraryPaths.CommonFolders(GetSteamRoots());
 
     /// <summary>
     /// True when a file is worth considering as a game: a program rather than a data file, big enough not to be a

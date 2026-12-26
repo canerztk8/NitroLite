@@ -113,9 +113,6 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     /// <summary>True once the user has said no to the elevation prompt. The UI uses it to stop offering the path.</summary>
     public bool UserDeclinedElevation => _launcher.UserDeclined;
 
-    /// <summary>Why the last connection attempt failed, for the settings page and the log.</summary>
-    public string LastError => _launcher.LastError;
-
     /// <summary>Which kind of failure that is, so the window can say it in the user's language.</summary>
     public WmiWorkerRefusal Refusal => _launcher.Refusal;
 

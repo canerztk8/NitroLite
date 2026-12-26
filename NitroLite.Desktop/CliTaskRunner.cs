@@ -366,6 +366,12 @@ public static class CliTaskRunner
         // The user turned the lights off: "fix" means put the off state back, not the last lit profile.
         if (settings.IsBacklightOff) return await hardware.TurnOffLightingAsync().ConfigureAwait(false);
 
+        return await WriteLastLightingAsync(hardware, settings).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes the last lit configuration the settings hold; false when there is none or it was refused.</summary>
+    internal static async Task<bool> WriteLastLightingAsync(IHardwareController hardware, AppSettings settings)
+    {
         var last = settings.LastActiveLighting ?? settings.KeyboardLighting;
         if (last == null) return false;
 

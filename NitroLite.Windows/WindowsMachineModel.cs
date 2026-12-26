@@ -1,3 +1,5 @@
+using NitroLite.Windows.Core.Hardware;
+
 namespace NitroLite.Windows;
 
 /// <summary>
@@ -15,19 +17,12 @@ public static class WindowsMachineModel
     {
         try
         {
-            using var searcher = new System.Management.ManagementObjectSearcher(
-                "SELECT Manufacturer, Model FROM Win32_ComputerSystem");
-            using var results = searcher.Get();
-            foreach (System.Management.ManagementObject item in results)
+            foreach (var item in WmiRows.Query("SELECT Manufacturer, Model FROM Win32_ComputerSystem"))
             {
-                // ManagementObject wraps a native COM object; the collection does not dispose the items in it.
-                using (item)
-                {
-                    var manufacturer = (item["Manufacturer"]?.ToString() ?? "").Trim();
-                    var model = (item["Model"]?.ToString() ?? "").Trim();
-                    var text = string.Join(" ", new[] { manufacturer, model }.Where(part => part.Length > 0));
-                    if (text.Length > 0) return text;
-                }
+                var manufacturer = (item["Manufacturer"]?.ToString() ?? "").Trim();
+                var model = (item["Model"]?.ToString() ?? "").Trim();
+                var text = string.Join(" ", new[] { manufacturer, model }.Where(part => part.Length > 0));
+                if (text.Length > 0) return text;
             }
         }
         catch

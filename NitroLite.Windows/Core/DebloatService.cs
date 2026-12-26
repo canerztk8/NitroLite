@@ -775,20 +775,12 @@ public class DebloatService
 
     public async Task<bool> RestoreFactoryDefaultsAsync()
     {
-        if (IsPreviousProcessRunning(out var runningMsg))
-        {
-            LastError = runningMsg;
-            return false;
-        }
+        if (RefusedByPreviousRun()) return false;
 
         await _debloatLock.WaitAsync();
         try
         {
-            if (IsPreviousProcessRunning(out var runningMsgLocked))
-            {
-                LastError = runningMsgLocked;
-                return false;
-            }
+            if (RefusedByPreviousRun()) return false;
             var errLog = AppPaths.UniqueTempFile("nitrolite_restore_err", ".log");
             return await RunElevatedPowerShellAsync(GenerateFactoryRestoreScript(errLog), errLog);
         }
@@ -919,6 +911,35 @@ public class DebloatService
         return sb.ToString();
     }
 
+    private bool RefusedByPreviousRun()
+    {
+        if (!IsPreviousProcessRunning(out var message)) return false;
+        LastError = message;
+        return true;
+    }
+
+    /// <summary>Takes the script's own error text when it left one, and turns the exit code into the result.</summary>
+    private bool Finish(int exitCode, string? errorLogPath)
+    {
+        if (errorLogPath != null && File.Exists(errorLogPath))
+        {
+            try
+            {
+                var errText = File.ReadAllText(errorLogPath).Trim();
+                if (!string.IsNullOrEmpty(errText)) LastError = errText;
+                File.Delete(errorLogPath);
+            }
+            catch { }
+        }
+
+        if (exitCode != 0 && string.IsNullOrEmpty(LastError))
+        {
+            LastError = Loc.T($"PowerShell işlemi {exitCode} çıkış koduyla bitti.");
+        }
+
+        return exitCode == 0;
+    }
+
     internal async Task<bool> RunElevatedPowerShellAsync(string script, string? errorLogPath = null)
     {
         LastError = null;
@@ -933,26 +954,7 @@ public class DebloatService
             try
             {
                 int runnerExit = await PowerShellRunner(script, true);
-                if (errorLogPath != null && File.Exists(errorLogPath))
-                {
-                    try
-                    {
-                        var errText = File.ReadAllText(errorLogPath).Trim();
-                        if (!string.IsNullOrEmpty(errText))
-                        {
-                            LastError = errText;
-                        }
-                        File.Delete(errorLogPath);
-                    }
-                    catch { }
-                }
-
-                if (runnerExit != 0 && string.IsNullOrEmpty(LastError))
-                {
-                    LastError = Loc.T($"PowerShell işlemi {runnerExit} çıkış koduyla bitti.");
-                }
-
-                return runnerExit == 0;
+                return Finish(runnerExit, errorLogPath);
             }
             catch (Exception ex)
             {
@@ -1016,26 +1018,7 @@ public class DebloatService
                     p = null;
                 }
 
-                if (errorLogPath != null && File.Exists(errorLogPath))
-                {
-                    try
-                    {
-                        var errText = File.ReadAllText(errorLogPath).Trim();
-                        if (!string.IsNullOrEmpty(errText))
-                        {
-                            LastError = errText;
-                        }
-                        File.Delete(errorLogPath);
-                    }
-                    catch { }
-                }
-
-                if (exitCode != 0 && string.IsNullOrEmpty(LastError))
-                {
-                    LastError = Loc.T($"PowerShell işlemi {exitCode} çıkış koduyla bitti.");
-                }
-
-                return exitCode == 0;
+                return Finish(exitCode, errorLogPath);
             }
             catch (Exception ex)
             {
@@ -1067,20 +1050,12 @@ public class DebloatService
 
     public async Task<bool> ApplyTier1DebloatAsync()
     {
-        if (IsPreviousProcessRunning(out var runningMsg))
-        {
-            LastError = runningMsg;
-            return false;
-        }
+        if (RefusedByPreviousRun()) return false;
 
         await _debloatLock.WaitAsync();
         try
         {
-            if (IsPreviousProcessRunning(out var runningMsgLocked))
-            {
-                LastError = runningMsgLocked;
-                return false;
-            }
+            if (RefusedByPreviousRun()) return false;
 
             var existingBackup = LoadBackupState();
             bool hasExistingValidBackup = File.Exists(BackupStateFilePath) &&
@@ -1200,20 +1175,12 @@ public class DebloatService
 
     public async Task<bool> RestoreTier1ServicesAsync()
     {
-        if (IsPreviousProcessRunning(out var runningMsg))
-        {
-            LastError = runningMsg;
-            return false;
-        }
+        if (RefusedByPreviousRun()) return false;
 
         await _debloatLock.WaitAsync();
         try
         {
-            if (IsPreviousProcessRunning(out var runningMsgLocked))
-            {
-                LastError = runningMsgLocked;
-                return false;
-            }
+            if (RefusedByPreviousRun()) return false;
 
             // The same test as HasRestorableBackup, so a backup that is offered is also accepted.
             var backup = LoadBackupState();

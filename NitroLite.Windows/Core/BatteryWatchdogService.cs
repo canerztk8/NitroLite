@@ -5,25 +5,13 @@ using System.Media;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
+using NitroLite.Windows;
+using NitroLite.Windows.Core.Hardware;
 
 namespace NitroLite.Core;
 
 public class BatteryWatchdogService : IDisposable
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SYSTEM_POWER_STATUS
-    {
-        public byte ACLineStatus;
-        public byte BatteryFlag;
-        public byte BatteryLifePercent;
-        public byte SystemStatusFlag;
-        public int BatteryLifeTime;
-        public int BatteryFullLifeTime;
-    }
-
-    [DllImport("kernel32.dll")]
-    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
-
     private readonly PeriodicTimer _timer = new(TimeSpan.FromSeconds(3));
     private readonly CancellationTokenSource _cts = new();
 
@@ -164,7 +152,7 @@ public class BatteryWatchdogService : IDisposable
     private BatteryStatusInfo ComputeStatus()
     {
         var info = new BatteryStatusInfo();
-        if (GetSystemPowerStatus(out var status))
+        if (WindowsPowerStatus.GetSystemPowerStatus(out var status))
         {
             info.IsPluggedIn = status.ACLineStatus == 1;
             // 255 is the "unknown" sentinel for both fields. Turning it into 0 % and "charging" reported a flat,
@@ -198,44 +186,33 @@ public class BatteryWatchdogService : IDisposable
         _lastWmiQueryAt = _wmiClock.Elapsed;
 
         // Live Real-Time Discharge / Charge Rate via in-process WMI with full disposal
-        try
+        ReadFirst(
+            WmiScope, "SELECT DischargeRate, ChargeRate, RemainingCapacity, Voltage, Discharging FROM BatteryStatus", obj =>
         {
-            using var searcher = new ManagementObjectSearcher(
-                @"root\WMI",
-                "SELECT DischargeRate, ChargeRate, RemainingCapacity, Voltage, Discharging FROM BatteryStatus");
-            using var results = searcher.Get();
-            foreach (ManagementObject obj in results)
+            var dr = Convert.ToDouble(obj["DischargeRate"] ?? 0);
+            var cr = Convert.ToDouble(obj["ChargeRate"] ?? 0);
+            var rem = Convert.ToDouble(obj["RemainingCapacity"] ?? 0);
+            var isDisch = Convert.ToBoolean(obj["Discharging"] ?? false);
+
+            info.IsDischarging = isDisch || (!info.IsPluggedIn && dr > 0);
+            info.DischargeRateWatts = Math.Round(dr / 1000.0, 1);
+            info.DischargeRateMilliwatts = dr;
+            info.ChargeRateWatts = Math.Round(cr / 1000.0, 1);
+            info.RemainingCapacityMWh = rem;
+
+            if (info.IsDischarging && dr > 0)
             {
-                using (obj)
-                {
-                    var dr = Convert.ToDouble(obj["DischargeRate"] ?? 0);
-                    var cr = Convert.ToDouble(obj["ChargeRate"] ?? 0);
-                    var rem = Convert.ToDouble(obj["RemainingCapacity"] ?? 0);
-                    var isDisch = Convert.ToBoolean(obj["Discharging"] ?? false);
-
-                    info.IsDischarging = isDisch || (!info.IsPluggedIn && dr > 0);
-                    info.DischargeRateWatts = Math.Round(dr / 1000.0, 1);
-                    info.DischargeRateMilliwatts = dr;
-                    info.ChargeRateWatts = Math.Round(cr / 1000.0, 1);
-                    info.RemainingCapacityMWh = rem;
-
-                    if (info.IsDischarging && dr > 0)
-                    {
-                        _smoothedDischargeRateMw = TelemetryFormatter.UpdateSmoothedRate(_smoothedDischargeRateMw, dr, ref _emaInitialized, 0.20);
-                        info.SmoothedDischargeRateWatts = Math.Round(_smoothedDischargeRateMw / 1000.0, 1);
-                        info.EstimatedRemainingMinutes = TelemetryFormatter.CalculateRemainingMinutes(rem, _smoothedDischargeRateMw);
-                    }
-                    else
-                    {
-                        _emaInitialized = false;
-                        _smoothedDischargeRateMw = 0.0;
-                        info.SmoothedDischargeRateWatts = 0.0;
-                    }
-                    break;
-                }
+                _smoothedDischargeRateMw = TelemetryFormatter.UpdateSmoothedRate(_smoothedDischargeRateMw, dr, ref _emaInitialized, 0.20);
+                info.SmoothedDischargeRateWatts = Math.Round(_smoothedDischargeRateMw / 1000.0, 1);
+                info.EstimatedRemainingMinutes = TelemetryFormatter.CalculateRemainingMinutes(rem, _smoothedDischargeRateMw);
             }
-        }
-        catch { }
+            else
+            {
+                _emaInitialized = false;
+                _smoothedDischargeRateMw = 0.0;
+                info.SmoothedDischargeRateWatts = 0.0;
+            }
+        });
 
         // No battery temperature sensor is exposed on this model: leave it unknown ("--") instead of the old
         // wattage-based guess (28.5 °C + W × 0.08) that was shown in the component matrix. The ACPI thermal-zone
@@ -264,86 +241,66 @@ public class BatteryWatchdogService : IDisposable
         }
     }
 
+    private const string WmiScope = @"root\WMI";
+    private const string CimScope = @"root\cimv2";
+
+    /// <summary>
+    /// Hands the first row of a query to <paramref name="read"/>. Every query stands alone: one that fails leaves its own
+    /// fields unread and the others untouched.
+    /// </summary>
+    private static void ReadFirst(string scope, string query, Action<ManagementObject> read)
+    {
+        try
+        {
+            foreach (var row in WmiRows.Query(scope, query))
+            {
+                read(row);
+                break;
+            }
+        }
+        catch { }
+    }
+
     public async Task<BatteryHealthDetails> GetBatteryHealthDetailsAsync()
     {
         return await Task.Run(() =>
         {
             var details = new BatteryHealthDetails();
 
-            // 1. In-process WMI query: BatteryStaticData (isolated try/catch)
-            try
+            ReadFirst(WmiScope, "SELECT DesignedCapacity FROM BatteryStaticData", row =>
             {
-                using var design = new ManagementObjectSearcher(@"root\WMI", "SELECT DesignedCapacity FROM BatteryStaticData");
-                using var rows = design.Get();
-                foreach (ManagementObject row in rows)
-                {
-                    using (row)
-                    {
-                        var cap = Convert.ToDouble(row["DesignedCapacity"] ?? 0);
-                        if (cap > 0) details.DesignCapacityMWh = cap;
-                        break;
-                    }
-                }
-            }
-            catch { }
-
-            // 2. In-process WMI query: FullChargedCapacity (isolated try/catch)
-            try
+                var cap = Convert.ToDouble(row["DesignedCapacity"] ?? 0);
+                if (cap > 0) details.DesignCapacityMWh = cap;
+            });
+            ReadFirst(WmiScope, "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", row =>
             {
-                using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
-                using var results = searcher.Get();
-                foreach (ManagementObject obj in results)
-                {
-                    using (obj)
-                    {
-                        var fcc = Convert.ToDouble(obj["FullChargedCapacity"] ?? 0);
-                        if (fcc > 0) details.FullChargeCapacityMWh = fcc;
-                        break;
-                    }
-                }
-            }
-            catch { }
-
-            // 3. In-process WMI query: BatteryStatus (isolated try/catch)
-            try
+                var fcc = Convert.ToDouble(row["FullChargedCapacity"] ?? 0);
+                if (fcc > 0) details.FullChargeCapacityMWh = fcc;
+            });
+            ReadFirst(WmiScope, "SELECT RemainingCapacity, Voltage FROM BatteryStatus", row =>
             {
-                using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT RemainingCapacity, Voltage FROM BatteryStatus");
-                using var results = searcher.Get();
-                foreach (ManagementObject obj in results)
-                {
-                    using (obj)
-                    {
-                        var rem = Convert.ToDouble(obj["RemainingCapacity"] ?? 0);
-                        var volt = Convert.ToDouble(obj["Voltage"] ?? 0);
-                        if (rem > 0) details.RemainingCapacityMWh = rem;
-                        if (volt > 0) details.VoltageVolts = Math.Round(volt / 1000.0, 2);
-                        break;
-                    }
-                }
-            }
-            catch { }
+                var rem = Convert.ToDouble(row["RemainingCapacity"] ?? 0);
+                var volt = Convert.ToDouble(row["Voltage"] ?? 0);
+                if (rem > 0) details.RemainingCapacityMWh = rem;
+                if (volt > 0) details.VoltageVolts = Math.Round(volt / 1000.0, 2);
+            });
 
-            // 4. Fallback for DesignCapacity if WMI BatteryStaticData failed (Win11 AMD ACPI 0x80041001)
+            // Fallback for DesignCapacity if WMI BatteryStaticData failed (Win11 AMD ACPI 0x80041001)
             if (details.DesignCapacityMWh <= 0)
             {
                 details.DesignCapacityMWh = QueryDesignCapacityFromSystem(out bool designEstimated);
                 details.IsDesignCapacityEstimated = designEstimated;
             }
 
-            // 5. Fallback for Voltage if BatteryStatus WMI was empty
+            // Fallback for Voltage if BatteryStatus WMI was empty
             if (details.VoltageVolts <= 0)
             {
                 try
                 {
-                    using var batSearcher = new ManagementObjectSearcher(@"root\cimv2", "SELECT DesignVoltage FROM Win32_Battery");
-                    using var bats = batSearcher.Get();
-                    foreach (ManagementObject b in bats)
+                    foreach (var row in WmiRows.Query(CimScope, "SELECT DesignVoltage FROM Win32_Battery"))
                     {
-                        using (b)
-                        {
-                            var dv = Convert.ToDouble(b["DesignVoltage"] ?? 0);
-                            if (dv > 0) { details.VoltageVolts = Math.Round(dv / 1000.0, 2); break; }
-                        }
+                        var dv = Convert.ToDouble(row["DesignVoltage"] ?? 0);
+                        if (dv > 0) { details.VoltageVolts = Math.Round(dv / 1000.0, 2); break; }
                     }
                 }
                 catch { }
@@ -351,39 +308,18 @@ public class BatteryWatchdogService : IDisposable
                 // Still nothing: leave it unknown ("--") instead of a model-specific 16.45 V constant.
             }
 
-            // 6. Identity and cycle count (Win32_Battery / BatteryCycleCount).
-            try
+            // Identity and cycle count (Win32_Battery / BatteryCycleCount).
+            ReadFirst(CimScope, "SELECT Name, DeviceID, Chemistry FROM Win32_Battery", row =>
             {
-                using var bs = new ManagementObjectSearcher(@"root\cimv2", "SELECT Name, DeviceID, Chemistry FROM Win32_Battery");
-                using var rows = bs.Get();
-                foreach (ManagementObject b in rows)
-                {
-                    using (b)
-                    {
-                        details.ModelName = (b["Name"]?.ToString() ?? "").Trim();
-                        details.Manufacturer = ParseBatteryManufacturer(b["DeviceID"]?.ToString(), details.ModelName);
-                        details.Chemistry = BatteryChemistryName(Convert.ToInt32(b["Chemistry"] ?? 0));
-                        break;
-                    }
-                }
-            }
-            catch { }
-
-            try
+                details.ModelName = (row["Name"]?.ToString() ?? "").Trim();
+                details.Manufacturer = ParseBatteryManufacturer(row["DeviceID"]?.ToString(), details.ModelName);
+                details.Chemistry = BatteryChemistryName(Convert.ToInt32(row["Chemistry"] ?? 0));
+            });
+            ReadFirst(WmiScope, "SELECT CycleCount FROM BatteryCycleCount", row =>
             {
-                using var cs = new ManagementObjectSearcher(@"root\WMI", "SELECT CycleCount FROM BatteryCycleCount");
-                using var rows = cs.Get();
-                foreach (ManagementObject c in rows)
-                {
-                    using (c)
-                    {
-                        int cycles = Convert.ToInt32(c["CycleCount"] ?? 0);
-                        details.CycleCount = cycles > 0 ? cycles : null; // 0 = not reported by the firmware
-                        break;
-                    }
-                }
-            }
-            catch { }
+                int cycles = Convert.ToInt32(row["CycleCount"] ?? 0);
+                details.CycleCount = cycles > 0 ? cycles : null; // 0 = not reported by the firmware
+            });
 
             // Pack temperature: root\WMI BatteryTemperature is the only documented source, and most laptops leave it
             // blank. It is served by the battery class driver from the miniport's BatteryTemperature query
@@ -393,17 +329,12 @@ public class BatteryWatchdogService : IDisposable
             // is never read for it.
             try
             {
-                using var query = new ManagementObjectSearcher(@"root\WMI", "SELECT Temperature FROM BatteryTemperature WHERE Active = TRUE");
-                using var rows = query.Get();
-                foreach (ManagementObject row in rows)
+                foreach (var row in WmiRows.Query(WmiScope, "SELECT Temperature FROM BatteryTemperature WHERE Active = TRUE"))
                 {
-                    using (row)
-                    {
-                        double degrees = Convert.ToDouble(row["Temperature"]) / 10.0 - 273.15;
-                        if (degrees is < -40 or > 110) continue;
-                        details.TemperatureC = Math.Round(degrees, 1);
-                        break;
-                    }
+                    double degrees = Convert.ToDouble(row["Temperature"]) / 10.0 - 273.15;
+                    if (degrees is < -40 or > 110) continue;
+                    details.TemperatureC = Math.Round(degrees, 1);
+                    break;
                 }
             }
             catch (ManagementException) { }

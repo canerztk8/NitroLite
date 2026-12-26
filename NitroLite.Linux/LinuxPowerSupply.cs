@@ -33,14 +33,14 @@ public static class LinuxPowerSupply
 
             if (onAc == null && (IsAdapter(name) || IsMains(fs, directory)))
             {
-                var online = ReadInt(fs, LinuxPaths.Combine(directory, "online"));
+                var online = fs.ReadInt(LinuxPaths.Combine(directory, "online"));
                 if (online.HasValue) onAc = online.Value != 0;
                 continue;
             }
 
             if (percent == null && name.StartsWith("BAT", StringComparison.OrdinalIgnoreCase))
             {
-                var capacity = ReadInt(fs, LinuxPaths.Combine(directory, "capacity"));
+                var capacity = fs.ReadInt(LinuxPaths.Combine(directory, "capacity"));
                 if (capacity is >= 0 and <= 100) percent = capacity;
             }
         }
@@ -62,11 +62,4 @@ public static class LinuxPowerSupply
     /// </summary>
     private static bool IsMains(ISysfsFileSystem fs, string directory) =>
         string.Equals(fs.ReadAllText(LinuxPaths.Combine(directory, "type"))?.Trim(), "Mains", StringComparison.Ordinal);
-
-    private static int? ReadInt(ISysfsFileSystem fs, string path)
-    {
-        var text = fs.ReadAllText(path);
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
 }

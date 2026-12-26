@@ -252,9 +252,6 @@ public sealed class ProfileCatalog
         return null;
     }
 
-    private static ProfileCatalog Build(string? embeddedJson, string? userJson, List<string> rejections)
-        => Build(embeddedJson, userJson, null, rejections);
-
     private static ProfileCatalog Build(
         string? embeddedJson, string? userJson, string? remoteJson, List<string> rejections)
     {
@@ -745,24 +742,7 @@ public sealed class ProfileCatalog
     }
 
     /// <summary>Reads the embedded table out of the assembly. Returns "" when the resource is missing.</summary>
-    public static string ReadEmbeddedJson()
-    {
-        try
-        {
-            var assembly = typeof(ProfileCatalog).Assembly;
-            var name = assembly.GetManifestResourceNames()
-                .FirstOrDefault(n => n.EndsWith(".profiles.json", StringComparison.OrdinalIgnoreCase));
-            if (name == null) return "";
-            using var stream = assembly.GetManifestResourceStream(name);
-            if (stream == null) return "";
-            using var reader = new StreamReader(stream);
-            return reader.ReadToEnd();
-        }
-        catch
-        {
-            return "";
-        }
-    }
+    public static string ReadEmbeddedJson() => ReadResource(".profiles.json");
 
     private static string ReadString(JsonObject node, string key) =>
         node[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";

@@ -194,9 +194,7 @@ public static class CapabilityProbe
     /// </summary>
     public static CapabilitySnapshot Probe(DeviceIdentity identity, ProfileCatalog catalog)
     {
-        var schema = SchemaProbeResult.Read();
-        var snapshot = Probe(identity, catalog, schema);
-        return snapshot with { Rejections = catalog.Rejections };
+        return Probe(identity, catalog, SchemaProbeResult.Read());
     }
 
     /// <summary>Layer 1 and 2 with the schema answer supplied, so tests never touch WMI or the registry.</summary>
@@ -223,29 +221,34 @@ public static class CapabilityProbe
             HardwareProbeResult.Supported(CapabilitySnapshot.ProfileMatch, $"{profile.Id} ({profile.Source})")
         };
 
-        return new CapabilitySnapshot
+        return Describe(profile, catalog) with
         {
             CacheKey = CacheKey(identity),
-            ProfileId = profile.Id,
-            ProfileMatchBasis = profile.MatchBasis,
-            ProfileSource = profile.Source,
-            ProfileNotes = profile.Notes,
-            Sensors = profile.Sensors,
-            MaxCpuFanRpm = profile.MaxCpuFanRpm,
-            MaxGpuFanRpm = profile.MaxGpuFanRpm,
-            NitroHidKeyboard = profile.NitroHidKeyboard,
-            EcMmioProfile = profile.EcMmioProfile,
-            KbZoneArm = profile.KbZoneArm,
             WmiMuxSignal = wmiMuxSignal,
             WmiBatteryChargeLimitPresent = HasBatteryChargeLimitClass(schema.AcerClassGuids),
             Capabilities = capabilities,
             Wmi = schema.Wmi,
             AcerClassGuids = schema.AcerClassGuids,
             Registry = schema.Registry,
-            Rejections = catalog.Rejections,
             CapturedUtc = DateTime.UtcNow
         };
     }
+
+    /// <summary>The part of a snapshot that comes from the matched profile, the same whether the rest is probed or cached.</summary>
+    private static CapabilitySnapshot Describe(ModelProfile profile, ProfileCatalog catalog) => new()
+    {
+        ProfileId = profile.Id,
+        ProfileMatchBasis = profile.MatchBasis,
+        ProfileSource = profile.Source,
+        ProfileNotes = profile.Notes,
+        Sensors = profile.Sensors,
+        MaxCpuFanRpm = profile.MaxCpuFanRpm,
+        MaxGpuFanRpm = profile.MaxGpuFanRpm,
+        NitroHidKeyboard = profile.NitroHidKeyboard,
+        EcMmioProfile = profile.EcMmioProfile,
+        KbZoneArm = profile.KbZoneArm,
+        Rejections = catalog.Rejections
+    };
 
     /// <summary>
     /// The cache key: model code plus BIOS version. A BIOS update can add or remove a WMI method, so the cached
@@ -286,23 +289,12 @@ public static class CapabilityProbe
             })
             .ToList();
 
-        return new CapabilitySnapshot
+        return Describe(profile, catalog) with
         {
             CacheKey = key,
-            ProfileId = profile.Id,
-            ProfileMatchBasis = profile.MatchBasis,
-            ProfileSource = profile.Source,
-            ProfileNotes = profile.Notes,
-            Sensors = profile.Sensors,
-            MaxCpuFanRpm = profile.MaxCpuFanRpm,
-            MaxGpuFanRpm = profile.MaxGpuFanRpm,
-            NitroHidKeyboard = profile.NitroHidKeyboard,
-            EcMmioProfile = profile.EcMmioProfile,
-            KbZoneArm = profile.KbZoneArm,
             WmiMuxSignal = cache.WmiMuxSignal,
             WmiBatteryChargeLimitPresent = cache.WmiBatteryChargeLimitPresent,
             Capabilities = capabilities,
-            Rejections = catalog.Rejections,
             FromCache = true,
             CapturedUtc = cache.CapturedUtc
         };

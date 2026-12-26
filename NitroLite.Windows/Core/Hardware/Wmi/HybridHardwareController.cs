@@ -182,9 +182,6 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     public bool StartHelperForReads { get; init; }
 
-    /// <summary>The service backend, always present.</summary>
-    public IHardwareController Agent => _agent;
-
     /// <summary>The direct-WMI backend, or null when it has not been created or is not configured.</summary>
     public IHardwareController? DirectWmi => _wmi;
 

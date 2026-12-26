@@ -30,13 +30,6 @@ public sealed class MemoryCleanResult
 
     /// <summary>Technical failure text, not localized; the caller wraps it in a translated sentence.</summary>
     public string? Error { get; init; }
-
-    /// <summary>A result for a platform that has no standby list to release.</summary>
-    public static MemoryCleanResult Unsupported { get; } = new()
-    {
-        Cleaned = false,
-        Error = "unsupported"
-    };
 }
 
 /// <summary>

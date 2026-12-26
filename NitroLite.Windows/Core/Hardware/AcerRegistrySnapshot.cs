@@ -107,43 +107,29 @@ public sealed record AcerRegistrySnapshot
 
     private static int? ReadRootDword(RegistryKey key, string valueName)
     {
-        try
-        {
-            return key.GetValue(valueName) switch
-            {
-                int number => number,
-                long number => (int)number,
-                string text when int.TryParse(text, out var parsed) => parsed,
-                _ => null
-            };
-        }
-        catch
-        {
-            return null;
-        }
+        try { return ToDword(key.GetValue(valueName)); }
+        catch { return null; }
     }
 
-    /// <summary>
-    /// Reads one DWORD from a subkey. A value stored as a string is parsed as well: the agent has shipped both
-    /// shapes, and refusing the string form would report a working machine as having no capability.
-    /// </summary>
     private static int? ReadDword(RegistryKey parent, string subKeyName, string valueName)
     {
         try
         {
             using var subKey = parent.OpenSubKey(subKeyName, writable: false);
-            var raw = subKey?.GetValue(valueName);
-            return raw switch
-            {
-                int number => number,
-                long number => (int)number,
-                string text when int.TryParse(text, out var parsed) => parsed,
-                _ => null
-            };
+            return ToDword(subKey?.GetValue(valueName));
         }
-        catch
-        {
-            return null;
-        }
+        catch { return null; }
     }
+
+    /// <summary>
+    /// A value stored as a string is parsed as well: the agent has shipped both shapes, and refusing the string form
+    /// would report a working machine as having no capability.
+    /// </summary>
+    private static int? ToDword(object? raw) => raw switch
+    {
+        int number => number,
+        long number => (int)number,
+        string text when int.TryParse(text, out var parsed) => parsed,
+        _ => null
+    };
 }

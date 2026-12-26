@@ -32,17 +32,12 @@ public static class UdevGuide
     {
         try
         {
-            using var stream = typeof(UdevGuide).Assembly.GetManifestResourceStream(ResourceName);
-            if (stream == null)
+            var rule = ReadRule();
+            if (rule == null)
             {
                 AppLog.Warn("The embedded udev rule resource was not found", ResourceName);
                 return null;
             }
-
-            // udev reads LF-terminated lines; a build from a Windows checkout would otherwise embed CRLF and the rule's
-            // match keys would carry a stray carriage return.
-            using var reader = new StreamReader(stream);
-            var rule = reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
 
             var path = AppPaths.GetDataFile(RuleFileName);
             if (!File.Exists(path) || File.ReadAllText(path) != rule) AtomicFile.WriteAllText(path, rule);
@@ -64,11 +59,9 @@ public static class UdevGuide
     {
         try
         {
-            using var stream = typeof(UdevGuide).Assembly.GetManifestResourceStream(ResourceName);
-            if (stream == null) return null;
+            var rule = ReadRule();
+            if (rule == null) return null;
 
-            using var reader = new StreamReader(stream);
-            var rule = reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(new System.Text.UTF8Encoding(false).GetBytes(rule)))
                 .ToLowerInvariant();
         }
@@ -77,6 +70,19 @@ public static class UdevGuide
             AppLog.Warn("The embedded udev rule could not be hashed", ex.Message);
             return null;
         }
+    }
+
+    /// <summary>
+    /// The embedded rule, or null when the resource is missing. udev reads LF-terminated lines; a build from a Windows
+    /// checkout would otherwise embed CRLF and the rule's match keys would carry a stray carriage return.
+    /// </summary>
+    private static string? ReadRule()
+    {
+        using var stream = typeof(UdevGuide).Assembly.GetManifestResourceStream(ResourceName);
+        if (stream == null) return null;
+
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
     /// <summary>

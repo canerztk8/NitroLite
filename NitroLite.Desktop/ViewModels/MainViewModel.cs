@@ -11,6 +11,39 @@ using NitroLite.Desktop.Themes;
 namespace NitroLite.Desktop.ViewModels;
 
 /// <summary>
+/// One entry of a picker drawn as buttons, cards or pills: a label, whether it is the chosen one, and the command that
+/// chooses it.
+/// </summary>
+/// <remarks>
+/// The command is carried on the entry because the pickers are item templates, and a compiled binding inside a template
+/// cannot reach the page's view model. <see cref="IsSelected"/> is owned here rather than derived from the parent so an
+/// entry can repaint on its own when the selection moves.
+/// </remarks>
+public abstract class SelectableChoice<TSelf> : ObservableObject where TSelf : SelectableChoice<TSelf>
+{
+    private bool _isSelected;
+
+    private protected SelectableChoice(string label, Action<TSelf>? select)
+    {
+        Label = label;
+        SelectCommand = new RelayCommand(() => select?.Invoke((TSelf)this));
+    }
+
+    /// <summary>The translated text, rebuilt with the entry when the language changes.</summary>
+    public string Label { get; }
+
+    public RelayCommand SelectCommand { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        internal set => Set(ref _isSelected, value);
+    }
+
+    public override string ToString() => Label;
+}
+
+/// <summary>
 /// One card in the operating-mode picker.
 /// </summary>
 /// <remarks>
@@ -18,22 +51,17 @@ namespace NitroLite.Desktop.ViewModels;
 /// in which the list shows one mode while the machine runs another. <see cref="IsSelected"/> is what the view paints
 /// with the accent colour, and it is owned here rather than derived from the parent so a card can repaint on its own.
 /// </remarks>
-public sealed class ModeChoice : ObservableObject
+public sealed class ModeChoice : SelectableChoice<ModeChoice>
 {
-    private bool _isSelected;
-
     public ModeChoice(OperatingMode mode, string label, string description, string icon, Action<ModeChoice>? select = null)
+        : base(label, select)
     {
         Mode = mode;
-        Label = label;
         Description = description;
         Icon = icon;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     public OperatingMode Mode { get; }
-
-    public string Label { get; }
 
     /// <summary>One line under the title: what this mode does to the machine.</summary>
     public string Description { get; }
@@ -50,55 +78,30 @@ public sealed class ModeChoice : ObservableObject
     /// </summary>
     public string Icon { get; }
 
-    public RelayCommand SelectCommand { get; }
-
     /// <summary>
     /// The word the AKTİF chip carries. It lives on the card rather than being reached for through the parent's
     /// labels, because a compiled binding inside an item template cannot see the page's view model without a
     /// parent-relative path, and that path is the kind of thing that silently renders nothing.
     /// </summary>
     public string ActiveLabel { get; init; } = "";
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>One card in the fan-mode picker. Same contract as <see cref="ModeChoice"/>.</summary>
-public sealed class FanModeChoice : ObservableObject
+public sealed class FanModeChoice : SelectableChoice<FanModeChoice>
 {
-    private bool _isSelected;
-
     public FanModeChoice(FanMode mode, string label, string description, string icon, Action<FanModeChoice>? select = null)
+        : base(label, select)
     {
         Mode = mode;
-        Label = label;
         Description = description;
         Icon = icon;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     public FanMode Mode { get; }
 
-    public string Label { get; }
-
     public string Description { get; }
 
     public string Icon { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>
@@ -108,31 +111,16 @@ public sealed class FanModeChoice : ObservableObject
 /// A class with its own command for the same reason <see cref="ModeChoice"/> is one: the FARE row's quick menu is an
 /// item template, and a compiled binding inside a template cannot reach the page's view model.
 /// </remarks>
-public sealed class MouseProfileOption : ObservableObject
+public sealed class MouseProfileOption : SelectableChoice<MouseProfileOption>
 {
-    private bool _isSelected;
-
     public MouseProfileOption(int index, string label, Action<MouseProfileOption>? select = null)
+        : base(label, select)
     {
         Index = index;
-        Label = label;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     /// <summary>0 for "leave it alone", 1 to 4 for the mouse's own configurations.</summary>
     public int Index { get; }
-
-    public string Label { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>
@@ -140,22 +128,17 @@ public sealed class MouseProfileOption : ObservableObject
 /// icon and the label are one control the view can paint, and so the live <c>SİSTEM</c> card can sit under the list
 /// without being a tab.
 /// </summary>
-public sealed class NavTab : ObservableObject
+public sealed class NavTab : SelectableChoice<NavTab>
 {
-    private bool _isSelected;
-
     public NavTab(string key, string label, string icon, Action<NavTab>? select = null)
+        : base(label, select)
     {
         Key = key;
-        Label = label;
         Icon = icon;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     /// <summary>A stable identifier the view model switches on; never shown.</summary>
     public string Key { get; }
-
-    public string Label { get; }
 
     /// <summary>The Segoe Fluent codepoint the rail draws, in the icon font.</summary>
     public string Icon { get; }
@@ -167,16 +150,6 @@ public sealed class NavTab : ObservableObject
     /// Derived from <see cref="Key"/> rather than from the label, so a capture script keeps working in every language.
     /// </remarks>
     public string AutomationId => "Nav" + char.ToUpperInvariant(Key[0]) + Key[1..];
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>Which of the four fan choices a segment stands for.</summary>
@@ -193,89 +166,46 @@ public enum FanSegmentKind
 /// firmware has no curve mode, the app draws the curve and writes the resulting speed, so it is a separate choice that
 /// turns <c>CurveEnabled</c> on instead of writing a mode.
 /// </summary>
-public sealed class FanSegmentChoice : ObservableObject
+public sealed class FanSegmentChoice : SelectableChoice<FanSegmentChoice>
 {
-    private bool _isSelected;
-
     public FanSegmentChoice(FanSegmentKind kind, string label, Action<FanSegmentChoice>? select = null)
+        : base(label, select)
     {
         Kind = kind;
-        Label = label;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     public FanSegmentKind Kind { get; }
-
-    public string Label { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>One pill in the CPU-boost segmented control.</summary>
-public sealed class CpuBoostChoice : ObservableObject
+public sealed class CpuBoostChoice : SelectableChoice<CpuBoostChoice>
 {
-    private bool _isSelected;
-
     public CpuBoostChoice(CpuBoostMode mode, string label, Action<CpuBoostChoice>? select = null)
+        : base(label, select)
     {
         Mode = mode;
-        Label = label;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     public CpuBoostMode Mode { get; }
-
-    public string Label { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>
 /// One swatch in the ready-made colour palette. Clicking it writes the hex into the zone or the primary colour, so a
 /// user never has to type <c>#112233</c> to pick a colour.
 /// </summary>
-public sealed class ColorSwatch : ObservableObject
+public sealed class ColorSwatch : SelectableChoice<ColorSwatch>
 {
-    private bool _isSelected;
-
     public ColorSwatch(string hex, string name, Action<ColorSwatch>? select = null)
+        : base(name, select)
     {
         Hex = hex;
-        Name = name;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     /// <summary>The <c>#RRGGBB</c> the backend takes.</summary>
     public string Hex { get; }
 
     /// <summary>The swatch's accessible name, so the palette is not eight unlabelled squares.</summary>
-    public string Name { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Name;
+    public string Name => Label;
 }
 
 /// <summary>One row of the capability list: a name and whether this machine has it.</summary>
@@ -407,40 +337,23 @@ public sealed record ThemeChoice(AppTheme Theme, string Label)
 /// when the selection moves.
 /// </para>
 /// </remarks>
-public sealed class ThemeCardViewModel : ObservableObject
+public sealed class ThemeCardViewModel : SelectableChoice<ThemeCardViewModel>
 {
-    private bool _isSelected;
-
     public ThemeCardViewModel(
         AppTheme theme,
         string label,
         IReadOnlyList<string> swatches,
         Action<ThemeCardViewModel>? select = null)
+        : base(label, select)
     {
         Theme = theme;
-        Label = label;
         Swatches = swatches;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     public AppTheme Theme { get; }
 
-    /// <summary>The translated palette name, rebuilt when the language changes.</summary>
-    public string Label { get; }
-
     /// <summary>Page, card, rule, ink and accent, as <c>#RRGGBB</c>.</summary>
     public IReadOnlyList<string> Swatches { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    /// <summary>True when this is the stored preference, which is what paints the card's accent frame.</summary>
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>
@@ -450,34 +363,18 @@ public sealed class ThemeCardViewModel : ObservableObject
 /// A class with its own command rather than a record, for the same reason <see cref="ModeChoice"/> is: a compiled
 /// binding inside an item template cannot reach the page's view model, so the click has to be carried on the item.
 /// </remarks>
-public sealed class CurvePresetChoice : ObservableObject
+public sealed class CurvePresetChoice : SelectableChoice<CurvePresetChoice>
 {
-    private bool _isSelected;
-
     public CurvePresetChoice(string id, string label, IReadOnlyList<FanCurvePoint> points, Action<CurvePresetChoice>? select = null)
+        : base(label, select)
     {
         Id = id;
-        Label = label;
         Points = points;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     public string Id { get; }
 
-    public string Label { get; }
-
     public IReadOnlyList<FanCurvePoint> Points { get; }
-
-    public RelayCommand SelectCommand { get; }
-
-    /// <summary>True when the anchors currently match this shape, which is what paints the button as chosen.</summary>
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>
@@ -530,25 +427,21 @@ public sealed class CurveAnchorViewModel : ObservableObject
 /// edits below it. <see cref="Id"/> is the stable identity stored in settings; <see cref="Label"/> is rebuilt when
 /// the language changes.
 /// </summary>
-public sealed class ReactiveProfileChoice : ObservableObject
+public sealed class ReactiveProfileChoice : SelectableChoice<ReactiveProfileChoice>
 {
-    private bool _isSelected;
     private IReadOnlyList<ReactiveLightingStop> _stops;
 
     public ReactiveProfileChoice(string id, string label, bool isCustom, IReadOnlyList<ReactiveLightingStop> stops,
         Action<ReactiveProfileChoice>? select = null)
+        : base(label, select)
     {
         Id = id;
-        Label = label;
         IsCustom = isCustom;
         _stops = stops;
-        SelectCommand = new RelayCommand(() => select?.Invoke(this));
     }
 
     /// <summary>The built-in profile's id, or <see cref="ReactiveLightingProfiles.CustomId"/>.</summary>
     public string Id { get; }
-
-    public string Label { get; }
 
     /// <summary>True for the entry whose ramp the editor below shows and saves.</summary>
     public bool IsCustom { get; }
@@ -563,16 +456,6 @@ public sealed class ReactiveProfileChoice : ObservableObject
         get => _stops;
         set => Set(ref _stops, value);
     }
-
-    public RelayCommand SelectCommand { get; }
-
-    public bool IsSelected
-    {
-        get => _isSelected;
-        internal set => Set(ref _isSelected, value);
-    }
-
-    public override string ToString() => Label;
 }
 
 /// <summary>
@@ -2299,15 +2182,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void SelectChargingSwatch(ColorSwatch swatch) => ChargingColor = swatch.Hex;
 
     /// <summary>Marks the swatch that matches the charging colour, so the card says which colour is chosen.</summary>
-    private void SyncChargingSwatchSelection()
-    {
-        var current = ChargingColorPreview;
-
-        foreach (var swatch in ChargingColorChoices)
-        {
-            swatch.IsSelected = string.Equals(swatch.Hex, current, StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    private void SyncChargingSwatchSelection() => MarkSwatch(ChargingColorChoices, ChargingColorPreview);
 
     private void SelectSwatch(ColorSwatch swatch)
     {
@@ -2324,11 +2199,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Marks the swatch that matches the colour the active target already holds.</summary>
-    private void SyncSwatchSelection()
-    {
-        var current = ActiveColor;
+    private void SyncSwatchSelection() => MarkSwatch(ColorPalette, ActiveColor);
 
-        foreach (var swatch in ColorPalette)
+    private static void MarkSwatch(IEnumerable<ColorSwatch> swatches, string current)
+    {
+        foreach (var swatch in swatches)
         {
             swatch.IsSelected = string.Equals(swatch.Hex, current, StringComparison.OrdinalIgnoreCase);
         }
@@ -3444,89 +3319,43 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public string Zone1
     {
         get => _zone1;
-        set
-        {
-            if (!Set(ref _zone1, value)) return;
-            RaiseActiveColor();
-            RefreshDeckPreview();
-            if (_suppressWrite) return;
-
-            MarkProfileCustom();
-
-            // Zone colours only exist in STATIC, so a zone picked while the lights are off comes back as one.
-            ResumeFromOffForEdit(cfg =>
-            {
-                cfg.Effect = "STATIC";
-                cfg.LEDs[0] = value;
-            });
-            _lightingDebounce.Run(ApplyLightingAsync);
-        }
+        set => SetZone(ref _zone1, value, 0, nameof(Zone1));
     }
 
     public string Zone2
     {
         get => _zone2;
-        set
-        {
-            if (!Set(ref _zone2, value)) return;
-            RaiseActiveColor();
-            RefreshDeckPreview();
-            if (_suppressWrite) return;
-
-            MarkProfileCustom();
-
-            // Zone colours only exist in STATIC, so a zone picked while the lights are off comes back as one.
-            ResumeFromOffForEdit(cfg =>
-            {
-                cfg.Effect = "STATIC";
-                cfg.LEDs[1] = value;
-            });
-            _lightingDebounce.Run(ApplyLightingAsync);
-        }
+        set => SetZone(ref _zone2, value, 1, nameof(Zone2));
     }
 
     public string Zone3
     {
         get => _zone3;
-        set
-        {
-            if (!Set(ref _zone3, value)) return;
-            RaiseActiveColor();
-            RefreshDeckPreview();
-            if (_suppressWrite) return;
-
-            MarkProfileCustom();
-
-            // Zone colours only exist in STATIC, so a zone picked while the lights are off comes back as one.
-            ResumeFromOffForEdit(cfg =>
-            {
-                cfg.Effect = "STATIC";
-                cfg.LEDs[2] = value;
-            });
-            _lightingDebounce.Run(ApplyLightingAsync);
-        }
+        set => SetZone(ref _zone3, value, 2, nameof(Zone3));
     }
 
     public string Zone4
     {
         get => _zone4;
-        set
+        set => SetZone(ref _zone4, value, 3, nameof(Zone4));
+    }
+
+    private void SetZone(ref string zone, string value, int index, string propertyName)
+    {
+        if (!Set(ref zone, value, propertyName)) return;
+        RaiseActiveColor();
+        RefreshDeckPreview();
+        if (_suppressWrite) return;
+
+        MarkProfileCustom();
+
+        // Zone colours only exist in STATIC, so a zone picked while the lights are off comes back as one.
+        ResumeFromOffForEdit(cfg =>
         {
-            if (!Set(ref _zone4, value)) return;
-            RaiseActiveColor();
-            RefreshDeckPreview();
-            if (_suppressWrite) return;
-
-            MarkProfileCustom();
-
-            // Zone colours only exist in STATIC, so a zone picked while the lights are off comes back as one.
-            ResumeFromOffForEdit(cfg =>
-            {
-                cfg.Effect = "STATIC";
-                cfg.LEDs[3] = value;
-            });
-            _lightingDebounce.Run(ApplyLightingAsync);
-        }
+            cfg.Effect = "STATIC";
+            cfg.LEDs[index] = value;
+        });
+        _lightingDebounce.Run(ApplyLightingAsync);
     }
 
     public bool LightingAvailable => _capabilities.KeyboardLighting;
@@ -4656,15 +4485,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void SelectReactiveSolidSwatch(ColorSwatch swatch) => ReactiveSolidColor = swatch.Hex;
 
     /// <summary>Marks the swatch that matches the colour the half paints.</summary>
-    private void SyncReactiveSolidSwatches()
-    {
-        var current = ReactiveSolidPreview;
-
-        foreach (var swatch in ReactiveSolidChoices)
-        {
-            swatch.IsSelected = string.Equals(swatch.Hex, current, StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    private void SyncReactiveSolidSwatches() => MarkSwatch(ReactiveSolidChoices, ReactiveSolidPreview);
 
     /// <summary>Keeps the solid chip's preview equal to the colour that half paints.</summary>
     private void SyncReactiveSolidChip()
@@ -4752,7 +4573,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var stops = ReactiveLightingProfiles.SanitizeStops(
                 gpu == _reactiveRampTargetGpu
-                    ? ReactiveStops.Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color })
+                    ? EditedStops()
                     : StoredCustomStops(gpu) ?? Enumerable.Empty<ReactiveLightingStop>());
 
             if (stops.Count >= 2) return stops;
@@ -4812,33 +4633,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                    ?? ReactiveLightingProfiles.Default.Stops;
 
         ReactiveStops.Clear();
-        foreach (var stop in ReactiveLightingProfiles.SanitizeStops(seed))
-        {
-            ReactiveStops.Add(new ReactiveStopViewModel(stop.AtCelsius, stop.Color,
-                OnReactiveStopChanged, RemoveReactiveStop, () => CanRemoveReactiveStop)
-            { RemoveLabel = Labels.Sil, PickLabel = Labels.CustomColor });
-        }
-
-        Raise(nameof(CanAddReactiveStop));
-        Raise(nameof(CanRemoveReactiveStop));
-        SyncCustomRampChip();
+        AddStopRows(seed);
 
         CustomRampTouched = true;
 
         if (_suppressWrite) return;
 
-        if (_reactiveRampTargetGpu)
-        {
-            _settings.ReactiveLightingCustomStopsGpu = ReactiveStops
-                .Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color })
-                .ToList();
-        }
-        else
-        {
-            _settings.ReactiveLightingCustomStops = ReactiveStops
-                .Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color })
-                .ToList();
-        }
+        StoreEditedStops();
     }
 
     /// <summary>
@@ -4867,16 +4668,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                      ?? ReactiveLightingProfiles.Default.Stops;
         }
 
+        AddStopRows(source);
+    }
+
+    private void AddStopRows(IEnumerable<ReactiveLightingStop> source)
+    {
         foreach (var stop in ReactiveLightingProfiles.SanitizeStops(source))
         {
-            ReactiveStops.Add(new ReactiveStopViewModel(stop.AtCelsius, stop.Color,
-                OnReactiveStopChanged, RemoveReactiveStop, () => CanRemoveReactiveStop)
-            { RemoveLabel = Labels.Sil, PickLabel = Labels.CustomColor });
+            ReactiveStops.Add(NewStopRow(stop.AtCelsius, stop.Color));
         }
 
         Raise(nameof(CanAddReactiveStop));
         Raise(nameof(CanRemoveReactiveStop));
         SyncCustomRampChip();
+    }
+
+    private ReactiveStopViewModel NewStopRow(double atCelsius, string color) =>
+        new(atCelsius, color, OnReactiveStopChanged, RemoveReactiveStop, () => CanRemoveReactiveStop)
+        {
+            RemoveLabel = Labels.Sil,
+            PickLabel = Labels.CustomColor
+        };
+
+    /// <summary>The editor's rows as stops, in the order they are drawn and not yet sanitised.</summary>
+    private IEnumerable<ReactiveLightingStop> EditedStops() =>
+        ReactiveStops.Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color });
+
+    /// <summary>
+    /// Copies the editor's rows into the settings. The rows on screen belong to the half the card is pointed at, so that
+    /// is the half whose stored ramp they rewrite. The other half keeps its own colours while this one is edited.
+    /// </summary>
+    private void StoreEditedStops()
+    {
+        var stops = EditedStops().ToList();
+        if (_reactiveRampTargetGpu) _settings.ReactiveLightingCustomStopsGpu = stops;
+        else _settings.ReactiveLightingCustomStops = stops;
     }
 
     /// <summary>
@@ -4885,8 +4711,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private IReadOnlyList<ReactiveLightingStop> CurrentCustomStops()
     {
-        var stops = ReactiveLightingProfiles.SanitizeStops(
-            ReactiveStops.Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color }));
+        var stops = ReactiveLightingProfiles.SanitizeStops(EditedStops());
 
         return stops.Count >= 2
             ? stops
@@ -4909,8 +4734,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!CanAddReactiveStop) return;
 
-        var active = ReactiveLightingProfiles.SanitizeStops(
-            ReactiveStops.Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color }));
+        var active = ReactiveLightingProfiles.SanitizeStops(EditedStops());
         if (active.Count < 2) active = ReactiveLightingProfiles.SanitizeStops(ActiveReactiveStops());
         if (active.Count < 2) return;
 
@@ -4939,8 +4763,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         at = Math.Clamp(at, ReactiveLighting.MinStopCelsius, ReactiveLighting.MaxStopCelsius);
 
         var color = ReactiveLighting.ColorFor(active, at);
-        var row = new ReactiveStopViewModel(at, color, OnReactiveStopChanged, RemoveReactiveStop,
-            () => CanRemoveReactiveStop) { RemoveLabel = Labels.Sil, PickLabel = Labels.CustomColor };
+        var row = NewStopRow(at, color);
 
         // Inserted where it belongs rather than appended: a stop added in a cold gap would otherwise appear under the
         // hottest row, and the editor would read out of order while the keyboard blends in order.
@@ -4978,14 +4801,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         CustomRampTouched = true;
 
-        var stops = ReactiveStops
-            .Select(s => new ReactiveLightingStop { AtCelsius = s.AtCelsius, Color = s.Color })
-            .ToList();
-
-        // The rows on screen belong to the half the card is pointed at, so that is the half whose stored ramp they
-        // rewrite. The other half keeps its own colours while this one is edited.
-        if (_reactiveRampTargetGpu) _settings.ReactiveLightingCustomStopsGpu = stops;
-        else _settings.ReactiveLightingCustomStops = stops;
+        StoreEditedStops();
 
         _reactiveThrottle.Reset();
         _reactiveDebounce.Run(() => SaveSettings());
@@ -5043,7 +4859,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // the sysfs contract cannot leave the UI offering a level the kernel will reject.
     public int MaxBrightness => LightingLimits.MaxBrightnessLevel;
     public int MaxSpeed => LightingLimits.MaxSpeed;
-    public int MaxDirection => LightingLimits.MaxDirection;
 
     /// <summary>
     /// The highest direction this keyboard plays: up and down (3, 4) through WMI, left and right only over the ENE HID
@@ -6508,8 +6323,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (await _mouseProfiles.ApplyProfileAsync(config).ConfigureAwait(true))
             {
                 AppLog.Info("Mouse profile applied on retry", $"{context}: config {config}, retry {attempt + 1}");
-                Raise(nameof(SystemMouseText));
-                Raise(nameof(CurrentMouseProfile));
+                RaiseMouseFigure();
                 return;
             }
         }
@@ -6537,8 +6351,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             await _mouseProfiles.QueryCurrentProfileAsync().ConfigureAwait(true);
-            Raise(nameof(SystemMouseText));
-            Raise(nameof(CurrentMouseProfile));
+            RaiseMouseFigure();
         }
         catch (Exception ex)
         {
@@ -6556,8 +6369,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             AppLog.Info("Mouse profile applied for the running game", $"{game}: config {config} ok={ok}");
 
             // The rail's FARE row reads the mouse's own config; it has to hear about this switch too.
-            Raise(nameof(SystemMouseText));
-            Raise(nameof(CurrentMouseProfile));
+            RaiseMouseFigure();
         }
         catch (Exception ex)
         {
@@ -6836,6 +6648,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         bool ok = await _mouseProfiles.ApplyProfileAsync(choice.Index).ConfigureAwait(true);
         MouseProfileStatus = ok ? Labels.MouseProfileApplied(choice.Index) : Labels.MouseProfileFailed;
         Status = MouseProfileStatus;
+        RaiseMouseFigure();
+    }
+
+    private void RaiseMouseFigure()
+    {
         Raise(nameof(SystemMouseText));
         Raise(nameof(CurrentMouseProfile));
     }
@@ -6856,8 +6673,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Raise(nameof(MouseProfileAvailable));
             Raise(nameof(ShowMouseProfileUi));
             Raise(nameof(ShowSystemMouseRow));
-            Raise(nameof(SystemMouseText));
-            Raise(nameof(CurrentMouseProfile));
+            RaiseMouseFigure();
         }
         catch (Exception ex)
         {
@@ -7662,8 +7478,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void BuildThemeCards()
     {
-        var previous = _selectedTheme?.Theme ?? _settings.Theme;
-
         ThemeCards.Clear();
         foreach (var theme in ThemeCatalog.All)
         {
@@ -8267,27 +8081,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // A lighting path that cannot animate is offered the fixed-colour effects only, before the first read
             // selects one.
             ApplyLightingEffectSupport();
-            Raise(nameof(PowerModeHeading));
-            Raise(nameof(ShowWindowsPowerModeNote));
-            // The rows name their target mode, and the Windows power mode names it differently.
-            BuildGameProfileRows();
-            Raise(nameof(ModeControlAvailable));
-            Raise(nameof(HasModeLockNote));
-            RaiseModeLockOffer();
-            Raise(nameof(FanControlAvailable));
-            Raise(nameof(LightingAvailable));
-            Raise(nameof(LightingUnsupported));
-            Raise(nameof(LightingUnsupportedByPlatform));
-            Raise(nameof(LightingControlsEnabled));
-            Raise(nameof(CoolBoostAvailable));
-            Raise(nameof(BacklightTimeoutAvailable));
-            Raise(nameof(WinKeyLockAvailable));
-            Raise(nameof(HasAnyExtra));
-            Raise(nameof(NoExtrasAvailable));
-            Raise(nameof(ShowExtrasCard));
-            Raise(nameof(BatteryLimitAvailable));
-            Raise(nameof(MuxAvailable));
-            Raise(nameof(SchoolModeColumnSpan));
+            RaiseCapabilityControls();
             Raise(nameof(CapabilitySummaryText));
             Raise(nameof(TierDisplay));
             BuildCapabilityRows();
@@ -9572,16 +9366,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ApplyLightingState(LightingConfig lighting)
     {
-        SelectedEffect = Effects.FirstOrDefault(e => string.Equals(e.Id, lighting.Effect, StringComparison.OrdinalIgnoreCase)) ?? SelectedEffect;
-        BrightnessLevel = lighting.Brightness;
-        SpeedLevel = lighting.Speed;
-        DirectionLevel = lighting.Direction;
-        PrimaryColor = lighting.Color;
-
-        if (lighting.LEDs.Count > 0) Zone1 = lighting.LEDs[0];
-        if (lighting.LEDs.Count > 1) Zone2 = lighting.LEDs[1];
-        if (lighting.LEDs.Count > 2) Zone3 = lighting.LEDs[2];
-        if (lighting.LEDs.Count > 3) Zone4 = lighting.LEDs[3];
+        FillLightingEditor(lighting.Effect, lighting.Brightness, lighting.Speed, lighting.Direction, lighting.Color, lighting.LEDs);
 
         // The profile list is a statement about where the colours the page now shows came from: if the state just
         // read matches a preset, that preset is selected; anything else is the custom entry. Without this, a preset
@@ -9591,6 +9376,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // The deck shows what the keyboard is running, and this is the moment the page learned what that is.
         RefreshDeckPreview();
+    }
+
+    /// <summary>Puts one lighting configuration on the page's controls, one setter each.</summary>
+    private void FillLightingEditor(string effect, int brightness, int speed, int direction, string color, List<string> leds)
+    {
+        SelectedEffect = Effects.FirstOrDefault(e => string.Equals(e.Id, effect, StringComparison.OrdinalIgnoreCase)) ?? SelectedEffect;
+        BrightnessLevel = brightness;
+        SpeedLevel = speed;
+        DirectionLevel = direction;
+        PrimaryColor = color;
+
+        if (leds.Count > 0) Zone1 = leds[0];
+        if (leds.Count > 1) Zone2 = leds[1];
+        if (leds.Count > 2) Zone3 = leds[2];
+        if (leds.Count > 3) Zone4 = leds[3];
     }
 
     /// <summary>
@@ -10796,19 +10596,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // The editor is filled with the write guard on: each of these setters is a write of its own, and a preset is
         // one write, not five. The single call below is the one that reaches the keyboard.
-        SyncControls(() =>
-        {
-            SelectedEffect = Effects.FirstOrDefault(e => string.Equals(e.Id, preset.Effect, StringComparison.OrdinalIgnoreCase)) ?? SelectedEffect;
-            BrightnessLevel = preset.Brightness;
-            SpeedLevel = preset.Speed;
-            DirectionLevel = preset.Direction;
-            PrimaryColor = preset.Color;
-
-            if (preset.LEDs.Count > 0) Zone1 = preset.LEDs[0];
-            if (preset.LEDs.Count > 1) Zone2 = preset.LEDs[1];
-            if (preset.LEDs.Count > 2) Zone3 = preset.LEDs[2];
-            if (preset.LEDs.Count > 3) Zone4 = preset.LEDs[3];
-        });
+        SyncControls(() => FillLightingEditor(
+            preset.Effect, preset.Brightness, preset.Speed, preset.Direction, preset.Color, preset.LEDs));
 
         // The preset's name is stored and announced only when the keyboard took it. A write that was refused, abandoned
         // or overtaken used to leave "Applied: <preset>" under a keyboard that was still showing the old colours, and
@@ -11090,8 +10879,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // stayed on the default config for the whole session. It is asked again a few times instead.
                 if (!ok) _ = RetryGameMouseAsync(started, started.TargetAtkMouseProfile);
 
-                Raise(nameof(SystemMouseText));
-                Raise(nameof(CurrentMouseProfile));
+                RaiseMouseFigure();
             }
         }
         else if (result.Change == GameDetectionChange.Ended && result.Previous is GameProfile ended)
@@ -11158,8 +10946,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 // No game may own the mouse when a retry fires; a new session's own config wins.
                 if (!ok) _ = RetryMouseAsync(restore, () => _gameProfiles?.ActiveProfile == null, $"{ended.DisplayName} closed");
 
-                Raise(nameof(SystemMouseText));
-                Raise(nameof(CurrentMouseProfile));
+                RaiseMouseFigure();
             }
         }
 
@@ -12173,24 +11960,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void CopyUdevCommandText()
-    {
-        if (string.IsNullOrWhiteSpace(UdevCommand)) return;
-        ClipboardService.SetText(UdevCommand);
-        Status = Labels.Copied;
-    }
+    private void CopyUdevCommandText() => CopyToClipboard(UdevCommand);
 
-    private void CopySerialNumber()
-    {
-        if (string.IsNullOrWhiteSpace(DeviceSerialNumber)) return;
-        ClipboardService.SetText(DeviceSerialNumber);
-        Status = Labels.Copied;
-    }
+    private void CopySerialNumber() => CopyToClipboard(DeviceSerialNumber);
 
-    private void CopySnid()
+    private void CopySnid() => CopyToClipboard(DeviceSnid);
+
+    private void CopyToClipboard(string? text)
     {
-        if (string.IsNullOrWhiteSpace(DeviceSnid)) return;
-        ClipboardService.SetText(DeviceSnid);
+        if (string.IsNullOrWhiteSpace(text)) return;
+        ClipboardService.SetText(text);
         Status = Labels.Copied;
     }
 
@@ -12256,6 +12035,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         BuildModeChoices();
     }
 
+    /// <summary>Every mode a card can stand for, in the order the cards are drawn.</summary>
+    private static readonly OperatingMode[] AllModesInOrder =
+        [OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo, OperatingMode.Eco];
+
     /// <summary>
     /// The mode list, filtered to what the firmware advertises. An empty list means the firmware did not answer,
     /// which is not evidence that no mode works, so the full set is kept in that case.
@@ -12269,7 +12052,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var supported = _capabilities.SupportedOperatingModes;
         var wanted = supported.Count > 0
             ? supported
-            : new[] { OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo, OperatingMode.Eco };
+            : AllModesInOrder;
 
         // Eco is a battery choice and Turbo/Performance are an AC choice, so each group appears only where it can be
         // used. The active mode always stays visible even when its group is hidden: a list with no marked card would
@@ -12292,9 +12075,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // set would put it, so the cards keep their usual order.
         if (!wanted.Contains(active))
         {
-            var order = new[] { OperatingMode.Quiet, OperatingMode.Default, OperatingMode.Extreme, OperatingMode.Turbo, OperatingMode.Eco };
             var withActive = wanted.ToList();
-            int at = withActive.FindIndex(m => Array.IndexOf(order, m) > Array.IndexOf(order, active));
+            int at = withActive.FindIndex(m =>
+                Array.IndexOf(AllModesInOrder, m) > Array.IndexOf(AllModesInOrder, active));
             withActive.Insert(at < 0 ? withActive.Count : at, active);
             wanted = withActive;
         }

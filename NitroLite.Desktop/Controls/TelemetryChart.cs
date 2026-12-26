@@ -172,37 +172,8 @@ public sealed class TelemetryChart : Control
         if (_points.Length < count) _points = new Point[count];
         var points = _points;
 
-        for (int i = 0; i < count; i++)
-        {
-            double x = i / (double)(count - 1) * width;
-            double ratio = Math.Clamp((values[i] - low) / (high - low), 0, 1);
-            points[i] = new Point(x, inset + (1 - ratio) * plotHeight);
-        }
-
-        var fill = Fill;
-        if (fill != null)
-        {
-            var area = new StreamGeometry();
-            using (var sink = area.Open())
-            {
-                sink.BeginFigure(new Point(points[0].X, height), true);
-                for (int i = 0; i < count; i++) sink.LineTo(points[i]);
-                sink.LineTo(new Point(points[count - 1].X, height));
-                sink.EndFigure(true);
-            }
-
-            context.DrawGeometry(fill, null, area);
-        }
-
-        var line = new StreamGeometry();
-        using (var sink = line.Open())
-        {
-            sink.BeginFigure(points[0], false);
-            for (int i = 1; i < count; i++) sink.LineTo(points[i]);
-            sink.EndFigure(false);
-        }
-
-        context.DrawGeometry(null, new Pen(Stroke ?? Brushes.White, StrokeThickness), line);
+        ChartPainter.Plot(values, points, width, inset, plotHeight, low, high);
+        ChartPainter.DrawSeries(context, points, count, height, Fill, Stroke, StrokeThickness);
 
         // The newest sample is the number the strip below repeats, so it gets a marker. The ring is drawn first and
         // slightly larger, which is what keeps the dot legible where the line runs through it.

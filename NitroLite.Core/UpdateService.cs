@@ -150,6 +150,10 @@ public static class UpdateService
     public static string ReleaseNotesUrl(UpdateInfo? info) =>
         info?.HtmlUrl is { } url && IsSafeHttpsUrl(url) ? url : ReleasePageUrl;
 
+    /// <inheritdoc cref="ReleaseNotesUrl(UpdateInfo?)"/>
+    public static string ReleaseNotesUrl(UpdateCheckResult? result) =>
+        result?.ReleaseNotesUrl is { } url && IsSafeHttpsUrl(url) ? url : ReleasePageUrl;
+
     /// <summary>
     /// True when NitroLite runs from the published single-file package. A development build has a real assembly
     /// path, and updating it would replace a build the developer is working on.

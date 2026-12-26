@@ -51,26 +51,19 @@ public sealed class WindowsDebloatService : IDebloatService
         }
     }
 
-    public async Task<DebloatResult> DisableBackgroundServicesAsync(CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            var ok = await _inner.ApplyTier1DebloatAsync().ConfigureAwait(false);
-            return ok ? DebloatResult.Ok : DebloatResult.Failed(_inner.LastError);
-        }
-        catch (Exception ex)
-        {
-            return DebloatResult.Failed(ex.Message);
-        }
-    }
+    public Task<DebloatResult> DisableBackgroundServicesAsync(CancellationToken cancellationToken = default) =>
+        RunAsync(_inner.ApplyTier1DebloatAsync);
 
-    public async Task<DebloatResult> RestoreServicesAsync(CancellationToken cancellationToken = default)
+    public Task<DebloatResult> RestoreServicesAsync(CancellationToken cancellationToken = default) =>
+        RunAsync(() => _inner.HasRestorableBackup()
+            ? _inner.RestoreTier1ServicesAsync()
+            : _inner.RestoreFactoryDefaultsAsync());
+
+    private async Task<DebloatResult> RunAsync(Func<Task<bool>> action)
     {
         try
         {
-            var ok = _inner.HasRestorableBackup()
-                ? await _inner.RestoreTier1ServicesAsync().ConfigureAwait(false)
-                : await _inner.RestoreFactoryDefaultsAsync().ConfigureAwait(false);
+            var ok = await action().ConfigureAwait(false);
             return ok ? DebloatResult.Ok : DebloatResult.Failed(_inner.LastError);
         }
         catch (Exception ex)
@@ -105,29 +98,9 @@ public sealed class WindowsDebloatService : IDebloatService
         }
     }
 
-    public async Task<DebloatResult> BlockNitroSenseLauncherAsync(CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            var ok = await _inner.BlockNitroSenseLauncherAsync().ConfigureAwait(false);
-            return ok ? DebloatResult.Ok : DebloatResult.Failed(_inner.LastError);
-        }
-        catch (Exception ex)
-        {
-            return DebloatResult.Failed(ex.Message);
-        }
-    }
+    public Task<DebloatResult> BlockNitroSenseLauncherAsync(CancellationToken cancellationToken = default) =>
+        RunAsync(_inner.BlockNitroSenseLauncherAsync);
 
-    public async Task<DebloatResult> UnblockNitroSenseLauncherAsync(CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            var ok = await _inner.UnblockNitroSenseLauncherAsync().ConfigureAwait(false);
-            return ok ? DebloatResult.Ok : DebloatResult.Failed(_inner.LastError);
-        }
-        catch (Exception ex)
-        {
-            return DebloatResult.Failed(ex.Message);
-        }
-    }
+    public Task<DebloatResult> UnblockNitroSenseLauncherAsync(CancellationToken cancellationToken = default) =>
+        RunAsync(_inner.UnblockNitroSenseLauncherAsync);
 }

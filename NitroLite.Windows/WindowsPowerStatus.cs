@@ -61,7 +61,7 @@ public static class WindowsPowerStatus
     internal static bool IsCharger(byte acLineStatus) => acLineStatus == 1;
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SystemPowerStatus
+    internal struct SystemPowerStatus
     {
         public byte ACLineStatus;
         public byte BatteryFlag;
@@ -72,5 +72,5 @@ public static class WindowsPowerStatus
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+    internal static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 }

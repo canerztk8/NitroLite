@@ -202,11 +202,5 @@ public sealed class LinuxScreenBrightnessService : IScreenBrightnessService
     public static int ToRaw(int percent, int max) =>
         max <= 0 ? 0 : Math.Clamp((int)Math.Round(Math.Clamp(percent, 1, 100) / 100.0 * max, MidpointRounding.AwayFromZero), 1, max);
 
-    private int? ReadInt(string? path)
-    {
-        if (path == null) return null;
-        var text = _fs.ReadAllText(path);
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
+    private int? ReadInt(string? path) => _fs.ReadInt(path);
 }

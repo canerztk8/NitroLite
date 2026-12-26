@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using static NitroLite.Windows.Core.Hardware.HidInterop;
 
 namespace NitroLite.Windows.Core.Hardware.Lighting;
 
@@ -35,10 +36,6 @@ internal static class HidFeatureReport
         error = $"HidD_GetFeature failed (win32 {Marshal.GetLastWin32Error()})";
         return false;
     }
-
-    [DllImport("hid.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
 
     [DllImport("hid.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.U1)]

@@ -306,19 +306,7 @@ public sealed partial class MainViewModel
     public string RetrustCertificate => Labels.RetrustCertificate;
 
     /// <summary>The health figure, marked as an estimate when the capacities behind it were not measured.</summary>
-    public string BatteryHealthText
-    {
-        get
-        {
-            if (_batterySnapshot.Details is not { } details) return "--";
-            if (details.DesignCapacityMWh <= 0 || details.FullChargeCapacityMWh <= 0) return "--";
-
-            var text = string.Format(CultureInfo.CurrentCulture, "{0:F1} %", details.HealthPercent);
-            return details.IsDesignCapacityEstimated || details.IsFullChargeCapacityEstimated
-                ? text + TelemetryFormatter.EstimatedSuffix
-                : text;
-        }
-    }
+    public string BatteryHealthText => CapacityPercentText(details => details.HealthPercent);
 
     /// <summary>One word under the health figure: good, worn, or time to replace it.</summary>
     public string BatteryHealthNote
@@ -332,18 +320,17 @@ public sealed partial class MainViewModel
         }
     }
 
-    public string BatteryWearText
-    {
-        get
-        {
-            if (_batterySnapshot.Details is not { } details) return "--";
-            if (details.DesignCapacityMWh <= 0 || details.FullChargeCapacityMWh <= 0) return "--";
+    public string BatteryWearText => CapacityPercentText(details => details.WearLevelPercent);
 
-            var text = string.Format(CultureInfo.CurrentCulture, "{0:F1} %", details.WearLevelPercent);
-            return details.IsDesignCapacityEstimated || details.IsFullChargeCapacityEstimated
-                ? text + TelemetryFormatter.EstimatedSuffix
-                : text;
-        }
+    private string CapacityPercentText(Func<BatteryHealthDetails, double> percent)
+    {
+        if (_batterySnapshot.Details is not { } details) return "--";
+        if (details.DesignCapacityMWh <= 0 || details.FullChargeCapacityMWh <= 0) return "--";
+
+        var text = string.Format(CultureInfo.CurrentCulture, "{0:F1} %", percent(details));
+        return details.IsDesignCapacityEstimated || details.IsFullChargeCapacityEstimated
+            ? text + TelemetryFormatter.EstimatedSuffix
+            : text;
     }
 
     public string BatteryWearNote
@@ -606,6 +593,32 @@ public sealed partial class MainViewModel
 
     private bool _helperFolderWarningShown;
     private bool _modeLockOfferShown;
+
+    /// <summary>Everything on the pages that depends on what this machine's hardware offers.</summary>
+    private void RaiseCapabilityControls()
+    {
+        Raise(nameof(PowerModeHeading));
+        Raise(nameof(ShowWindowsPowerModeNote));
+        // The rows name their target mode, and the Windows power mode names it differently.
+        BuildGameProfileRows();
+        Raise(nameof(ModeControlAvailable));
+        Raise(nameof(HasModeLockNote));
+        RaiseModeLockOffer();
+        Raise(nameof(FanControlAvailable));
+        Raise(nameof(LightingAvailable));
+        Raise(nameof(LightingUnsupported));
+        Raise(nameof(LightingUnsupportedByPlatform));
+        Raise(nameof(LightingControlsEnabled));
+        Raise(nameof(CoolBoostAvailable));
+        Raise(nameof(BacklightTimeoutAvailable));
+        Raise(nameof(WinKeyLockAvailable));
+        Raise(nameof(HasAnyExtra));
+        Raise(nameof(NoExtrasAvailable));
+        Raise(nameof(ShowExtrasCard));
+        Raise(nameof(BatteryLimitAvailable));
+        Raise(nameof(MuxAvailable));
+        Raise(nameof(SchoolModeColumnSpan));
+    }
 
     private void RaiseModeLockOffer()
     {
@@ -1467,88 +1480,46 @@ public sealed partial class MainViewModel
 
     private async Task DisableServicesAsync()
     {
-        if (_debloat == null || _servicesBusy) return;
+        if (_debloat is not { } debloat || _servicesBusy) return;
 
-        if (_dialogs != null && !await _dialogs.ConfirmAsync(Labels.AcerServices, Labels.DisableServicesConfirm)
-                .ConfigureAwait(true))
+        await RunServiceActionAsync(Labels.AcerServices, Labels.DisableServicesConfirm, async () =>
         {
-            return;
-        }
-
-        _servicesBusy = true;
-        Raise(nameof(ServicesBusy));
-        try
-        {
-            var result = await _debloat.DisableBackgroundServicesAsync().ConfigureAwait(true);
+            var result = await debloat.DisableBackgroundServicesAsync().ConfigureAwait(true);
             ServicesStatus = result.Success
                 ? Labels.ServicesDisabled
                 : Labels.ServicesFailed(result.Error ?? Labels.UnknownError);
-        }
-        finally
-        {
-            _servicesBusy = false;
-            Raise(nameof(ServicesBusy));
-            await RefreshServicesAsync().ConfigureAwait(true);
-        }
+        }).ConfigureAwait(true);
     }
 
     private async Task RestoreServicesAsync()
     {
-        if (_debloat == null || _servicesBusy) return;
+        if (_debloat is not { } debloat || _servicesBusy) return;
 
-        if (_dialogs != null && !await _dialogs.ConfirmAsync(Labels.RestoreServices, Labels.RestoreServicesConfirm)
-                .ConfigureAwait(true))
+        await RunServiceActionAsync(Labels.RestoreServices, Labels.RestoreServicesConfirm, async () =>
         {
-            return;
-        }
-
-        _servicesBusy = true;
-        Raise(nameof(ServicesBusy));
-        try
-        {
-            var result = await _debloat.RestoreServicesAsync().ConfigureAwait(true);
+            var result = await debloat.RestoreServicesAsync().ConfigureAwait(true);
             ServicesStatus = result.Success
                 ? Labels.ServicesRestored
                 : Labels.ServicesFailed(result.Error ?? Labels.UnknownError);
-        }
-        finally
-        {
-            _servicesBusy = false;
-            Raise(nameof(ServicesBusy));
-            await RefreshServicesAsync().ConfigureAwait(true);
-        }
+        }).ConfigureAwait(true);
     }
 
     private async Task KillNitroSenseAsync()
     {
-        if (_debloat == null || _servicesBusy) return;
+        if (_debloat is not { } debloat || _servicesBusy) return;
 
-        if (!_debloat.IsNitroSenseRunning())
+        if (!debloat.IsNitroSenseRunning())
         {
             ServicesStatus = Labels.NitroSenseAlreadyClosed;
             await RefreshServicesAsync().ConfigureAwait(true);
             return;
         }
 
-        if (_dialogs != null && !await _dialogs.ConfirmAsync(Labels.KillNitroSense, Labels.KillNitroSenseConfirm)
-                .ConfigureAwait(true))
+        await RunServiceActionAsync(Labels.KillNitroSense, Labels.KillNitroSenseConfirm, async () =>
         {
-            return;
-        }
-
-        _servicesBusy = true;
-        Raise(nameof(ServicesBusy));
-        try
-        {
-            var result = await _debloat.KillNitroSenseAsync().ConfigureAwait(true);
+            var result = await debloat.KillNitroSenseAsync().ConfigureAwait(true);
             ServicesStatus = result.Success ? Labels.NitroSenseClosed : Labels.NitroSenseCloseFailed;
-        }
-        finally
-        {
-            _servicesBusy = false;
-            Raise(nameof(ServicesBusy));
-            await RefreshServicesAsync().ConfigureAwait(true);
-        }
+        }).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -1557,29 +1528,38 @@ public sealed partial class MainViewModel
     /// </summary>
     private async Task ToggleNitroSenseLauncherAsync()
     {
-        if (_debloat == null || _servicesBusy) return;
+        if (_debloat is not { } debloat || _servicesBusy) return;
 
         bool block = !_nitroSenseLauncherBlocked;
 
-        if (_dialogs != null && !await _dialogs.ConfirmAsync(
-                Labels.NitroSenseLauncherBlockTitle,
-                block ? Labels.NitroSenseLauncherBlockConfirm : Labels.NitroSenseLauncherUnblockConfirm)
-                .ConfigureAwait(true))
-        {
-            return;
-        }
+        await RunServiceActionAsync(
+            Labels.NitroSenseLauncherBlockTitle,
+            block ? Labels.NitroSenseLauncherBlockConfirm : Labels.NitroSenseLauncherUnblockConfirm,
+            async () =>
+            {
+                var result = block
+                    ? await debloat.BlockNitroSenseLauncherAsync().ConfigureAwait(true)
+                    : await debloat.UnblockNitroSenseLauncherAsync().ConfigureAwait(true);
+
+                ServicesStatus = result.Success
+                    ? (block ? Labels.NitroSenseLauncherBlockedDone : Labels.NitroSenseLauncherUnblockedDone)
+                    : Labels.NitroSenseLauncherBlockFailed(result.Error ?? Labels.UnknownError);
+            }).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// One confirmed change to the Acer services: asks, holds the card busy while <paramref name="action"/> runs, and
+    /// reads the services again whatever came of it.
+    /// </summary>
+    private async Task RunServiceActionAsync(string title, string question, Func<Task> action)
+    {
+        if (_dialogs != null && !await _dialogs.ConfirmAsync(title, question).ConfigureAwait(true)) return;
 
         _servicesBusy = true;
         Raise(nameof(ServicesBusy));
         try
         {
-            var result = block
-                ? await _debloat.BlockNitroSenseLauncherAsync().ConfigureAwait(true)
-                : await _debloat.UnblockNitroSenseLauncherAsync().ConfigureAwait(true);
-
-            ServicesStatus = result.Success
-                ? (block ? Labels.NitroSenseLauncherBlockedDone : Labels.NitroSenseLauncherUnblockedDone)
-                : Labels.NitroSenseLauncherBlockFailed(result.Error ?? Labels.UnknownError);
+            await action().ConfigureAwait(true);
         }
         finally
         {

@@ -204,12 +204,7 @@ public sealed class LinuxBatteryHealthService : IBatteryHealthService
     private string? ReadText(string directory, string name) =>
         _fs.ReadAllText(LinuxPaths.Combine(directory, name))?.Trim();
 
-    private int? ReadInt(string directory, string name)
-    {
-        var text = ReadText(directory, name);
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
+    private int? ReadInt(string directory, string name) => _fs.ReadInt(LinuxPaths.Combine(directory, name));
 
     /// <summary>The first <c>BAT*</c> directory under the power-supply root, or null when there is none.</summary>
     private static string? FindBattery(ISysfsFileSystem fs, string root)

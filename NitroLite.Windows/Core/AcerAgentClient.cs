@@ -242,6 +242,28 @@ public class AcerAgentClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Runs one exchange with the connection held and open. <paramref name="failure"/> is the answer when the service
+    /// cannot be reached or the exchange throws.
+    /// </summary>
+    private async Task<T> WithConnectionAsync<T>(T failure, Func<Task<T>> exchange)
+    {
+        await _lock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return failure;
+            return await exchange().ConfigureAwait(false);
+        }
+        catch
+        {
+            return failure;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     private async Task<bool> EnsureConnectedInternalAsync()
     {
         if (IsDisposed) return false;
@@ -953,31 +975,17 @@ public class AcerAgentClient : IDisposable
         }
     }
 
-    public virtual async Task<MonitorData?> GetMonitorDataAsync()
+    public virtual Task<MonitorData?> GetMonitorDataAsync() => WithConnectionAsync<MonitorData?>(null, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            // A connection made through the fallback already has this request's answer: that read is what proved
-            // the service usable. Asking again would spend a round trip to learn what is already known.
-            string? resp = _prefetchedMonitorResponse;
-            _prefetchedMonitorResponse = null;
-            resp ??= await SendRawAsync(PacketGetMonitorData, new { }, "GET_MONITOR_DATA").ConfigureAwait(false);
-            var data = ParseMonitorData(GetSuccessData(resp));
-            MarkChannel(data);
-            return data;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+        // A connection made through the fallback already has this request's answer: that read is what proved
+        // the service usable. Asking again would spend a round trip to learn what is already known.
+        string? resp = _prefetchedMonitorResponse;
+        _prefetchedMonitorResponse = null;
+        resp ??= await SendRawAsync(PacketGetMonitorData, new { }, "GET_MONITOR_DATA").ConfigureAwait(false);
+        var data = ParseMonitorData(GetSuccessData(resp));
+        MarkChannel(data);
+        return data;
+    });
 
     /// <summary>
     /// Reads the monitor payload field by field. A single malformed or missing field used to make the whole
@@ -1035,169 +1043,60 @@ public class AcerAgentClient : IDisposable
         return null;
     }
 
+    /// <summary>The <c>mode</c> number of one GET_UPDATED_DATA answer, or null when it is absent or not a known value.</summary>
+    private Task<T?> ReadModeAsync<T>(string function) where T : struct, Enum => WithConnectionAsync<T?>(null, async () =>
+    {
+        var resp = await SendFunctionAsync(PacketGetUpdatedData, function).ConfigureAwait(false);
+        var mode = GetSuccessData(resp)?["mode"]?.GetValue<int>();
+        return mode.HasValue && Enum.IsDefined(typeof(T), mode.Value) ? (T)Enum.ToObject(typeof(T), mode.Value) : null;
+    });
+
+    private Task<bool> WriteModeAsync(string function, int mode) => WithConnectionAsync(false, async () =>
+        IsSuccessResult(await SendFunctionAsync(PacketSetDeviceData, function, new { mode }).ConfigureAwait(false)));
+
     /// <summary>Reads the operating mode. Returns null when the service is unreachable or rejects the query.</summary>
-    public virtual async Task<OperatingMode?> TryGetOperatingModeAsync()
+    public virtual Task<OperatingMode?> TryGetOperatingModeAsync() => ReadModeAsync<OperatingMode>("OPERATING_MODE");
+
+    public virtual Task<bool> SetOperatingModeAsync(OperatingMode mode) => WriteModeAsync("OPERATING_MODE", (int)mode);
+
+    public virtual Task<GpuOperatingMode?> GetGpuModeAsync() => ReadModeAsync<GpuOperatingMode>("GPU_MODE");
+
+    public virtual Task<bool> SetGpuModeAsync(GpuOperatingMode mode) => WriteModeAsync("GPU_MODE", (int)mode);
+
+    public virtual Task<int?> GetGpuModeCapabilityAsync() => WithConnectionAsync<int?>(null, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
+        var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_GPU_MODE_CAPABILITY").ConfigureAwait(false);
+        if (GetSuccessData(resp) is JsonArray capArr && capArr.Count > 0)
         {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "OPERATING_MODE").ConfigureAwait(false);
-            var modeVal = GetSuccessData(resp)?["mode"]?.GetValue<int>();
-            if (modeVal.HasValue && Enum.IsDefined(typeof(OperatingMode), modeVal.Value))
-            {
-                return (OperatingMode)modeVal.Value;
-            }
-            return null;
+            return capArr[0]?.GetValue<int>();
         }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    public virtual async Task<bool> SetOperatingModeAsync(OperatingMode mode)
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
-            var resp = await SendFunctionAsync(PacketSetDeviceData, "OPERATING_MODE", new { mode = (int)mode }).ConfigureAwait(false);
-            return IsSuccessResult(resp);
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    public virtual async Task<GpuOperatingMode?> GetGpuModeAsync()
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "GPU_MODE").ConfigureAwait(false);
-            var modeVal = GetSuccessData(resp)?["mode"]?.GetValue<int>();
-            if (modeVal.HasValue && Enum.IsDefined(typeof(GpuOperatingMode), modeVal.Value))
-            {
-                return (GpuOperatingMode)modeVal.Value;
-            }
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    public virtual async Task<bool> SetGpuModeAsync(GpuOperatingMode mode)
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
-            var resp = await SendFunctionAsync(PacketSetDeviceData, "GPU_MODE", new { mode = (int)mode }).ConfigureAwait(false);
-            return IsSuccessResult(resp);
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    public virtual async Task<int?> GetGpuModeCapabilityAsync()
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_GPU_MODE_CAPABILITY").ConfigureAwait(false);
-            if (GetSuccessData(resp) is JsonArray capArr && capArr.Count > 0)
-            {
-                return capArr[0]?.GetValue<int>();
-            }
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+        return null;
+    });
 
     /// <summary>
     /// What the keyboard can do, from GET_CONNECTED_DEVICE. Null when the service did not answer, which callers
     /// must read as "unknown" and keep the four-zone UI: a failed query is not evidence that the keyboard is
     /// single-zone.
     /// </summary>
-    public virtual async Task<KeyboardCapability?> GetKeyboardCapabilityAsync()
+    public virtual Task<KeyboardCapability?> GetKeyboardCapabilityAsync() =>
+        WithConnectionAsync<KeyboardCapability?>(null, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            var resp = await SendFunctionAsync(PacketGetConnectedDevice, "GET_CONNECTED_DEVICE").ConfigureAwait(false);
-            return KeyboardCapability.Parse(GetSuccessData(resp));
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+        var resp = await SendFunctionAsync(PacketGetConnectedDevice, "GET_CONNECTED_DEVICE").ConfigureAwait(false);
+        return KeyboardCapability.Parse(GetSuccessData(resp));
+    });
 
     /// <summary>
     /// The operating modes this machine actually offers, from SUPPORT_OPERATING_MODE_CAPABILITY. Null when the
     /// service did not answer, which callers must read as "unknown" and keep every mode visible: a failed query is
     /// not evidence that a mode is missing.
     /// </summary>
-    public virtual async Task<IReadOnlyList<OperatingMode>?> GetOperatingModesAsync()
+    public virtual Task<IReadOnlyList<OperatingMode>?> GetOperatingModesAsync() =>
+        WithConnectionAsync<IReadOnlyList<OperatingMode>?>(null, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_OPERATING_MODE_CAPABILITY").ConfigureAwait(false);
-            var data = GetSuccessData(resp);
-            return data == null ? null : ParseOperatingModes(data);
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+        var resp = await SendFunctionAsync(PacketInitialization, "SUPPORT_OPERATING_MODE_CAPABILITY").ConfigureAwait(false);
+        var data = GetSuccessData(resp);
+        return data == null ? null : ParseOperatingModes(data);
+    });
 
     /// <summary>
     /// Reads the capability array, e.g. <c>[0, 1, 4, 5, 6]</c>. Numbers that are not a known <see cref="OperatingMode"/>
@@ -1224,24 +1123,8 @@ public class AcerAgentClient : IDisposable
     /// read as "unknown": a failed query is not evidence that the machine has no fan control. An empty list is an
     /// answer: the service said there is nothing to control.
     /// </summary>
-    public virtual async Task<IReadOnlyList<AgentFan>?> GetFanListAsync()
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-
-            return await ReadFanListLockedAsync().ConfigureAwait(false);
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+    public virtual Task<IReadOnlyList<AgentFan>?> GetFanListAsync() =>
+        WithConnectionAsync<IReadOnlyList<AgentFan>?>(null, ReadFanListLockedAsync);
 
     private async Task<IReadOnlyList<AgentFan>?> ReadFanListLockedAsync()
     {
@@ -1316,25 +1199,7 @@ public class AcerAgentClient : IDisposable
         fans.Select(f => (f.Name.ToUpperInvariant(), f.Index)).Distinct().Count() == fans.Count;
 
     /// <summary>Reads the current fan mode (GET_UPDATED_DATA FAN_CONTROL → data.mode). Null if unknown.</summary>
-    public virtual async Task<FanMode?> GetFanModeAsync()
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "FAN_CONTROL").ConfigureAwait(false);
-            var mode = GetSuccessData(resp)?["mode"]?.GetValue<int>();
-            return mode.HasValue && Enum.IsDefined(typeof(FanMode), mode.Value) ? (FanMode)mode.Value : null;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+    public virtual Task<FanMode?> GetFanModeAsync() => ReadModeAsync<FanMode>("FAN_CONTROL");
 
     /// <summary>
     /// CPU/GPU fan speeds (%) sent whenever <see cref="FanMode.Custom"/> is applied without explicit values, so every
@@ -1367,10 +1232,9 @@ public class AcerAgentClient : IDisposable
             if (cpuPercent < 0) cpuPercent = saved.Cpu;
             if (gpuPercent < 0) gpuPercent = saved.Gpu;
         }
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
+
+        return await WithConnectionAsync(false, async () =>
         {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
             IReadOnlyList<AgentFan>? fans = _connectionFans;
             if (fans == null && !_fanListUnavailable)
             {
@@ -1408,15 +1272,7 @@ public class AcerAgentClient : IDisposable
             if (parameter == null) return false;
             var resp = await SendFunctionAsync(PacketSetDeviceData, "FAN_CONTROL", parameter).ConfigureAwait(false);
             return IsSuccessResult(resp);
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            _lock.Release();
-        }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>Reads a capability answer that may be a bool, 0/1, "true"/"1" or an object wrapping one of those.</summary>
@@ -1449,43 +1305,29 @@ public class AcerAgentClient : IDisposable
         return false;
     }
 
-    public async Task<LightingConfig?> GetLightingConfigAsync()
+    public Task<LightingConfig?> GetLightingConfigAsync() => WithConnectionAsync<LightingConfig?>(null, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
+        var resp = await SendFunctionAsync(PacketGetUpdatedData, "LIGHTING").ConfigureAwait(false);
+        var dataNode = GetSuccessData(resp);
+        // Without the effect and brightness the reply describes nothing usable; do not invent a WAVE/cyan default.
+        if (dataNode?["effect"] == null || dataNode["brightness"] == null) return null;
+
+        var cfg = new LightingConfig
         {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
+            Effect = dataNode["effect"]?.GetValue<string>() ?? "WAVE",
+            Brightness = dataNode["brightness"]?.GetValue<int>() ?? 5,
+            Speed = dataNode["speed"]?.GetValue<int>() ?? 3,
+            Direction = dataNode["direction"]?.GetValue<int>() ?? 1,
+            Color = dataNode["color"]?.GetValue<string>() ?? "#00E5FF"
+        };
 
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "LIGHTING").ConfigureAwait(false);
-            var dataNode = GetSuccessData(resp);
-            // Without the effect and brightness the reply describes nothing usable; do not invent a WAVE/cyan default.
-            if (dataNode?["effect"] == null || dataNode["brightness"] == null) return null;
-
-            var cfg = new LightingConfig
-            {
-                Effect = dataNode["effect"]?.GetValue<string>() ?? "WAVE",
-                Brightness = dataNode["brightness"]?.GetValue<int>() ?? 5,
-                Speed = dataNode["speed"]?.GetValue<int>() ?? 3,
-                Direction = dataNode["direction"]?.GetValue<int>() ?? 1,
-                Color = dataNode["color"]?.GetValue<string>() ?? "#00E5FF"
-            };
-
-            if (dataNode["LEDs"] is JsonArray ledsArr && ledsArr.Count >= 4)
-            {
-                cfg.LEDs = ledsArr.Select(x => x?.GetValue<string>() ?? "#00E5FF").ToList();
-            }
-
-            return cfg;
-        }
-        catch
+        if (dataNode["LEDs"] is JsonArray ledsArr && ledsArr.Count >= 4)
         {
-            return null;
+            cfg.LEDs = ledsArr.Select(x => x?.GetValue<string>() ?? "#00E5FF").ToList();
         }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+
+        return cfg;
+    });
 
     private static string NormalizeHexColor(string? color, string fallback) =>
         LightingPolicy.NormalizeHex(color, fallback);
@@ -1499,142 +1341,94 @@ public class AcerAgentClient : IDisposable
     /// </summary>
     public static int NormalizeDirection(int direction) => direction is >= 1 and <= 4 ? direction : 1;
 
-    public async Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors)
+    public Task<bool> SetLightingAsync(string effect, int brightness, int speed, int direction, string primaryColor, string[]? zoneColors) =>
+        WithConnectionAsync(false, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
+        var requested = (effect ?? "STATIC").ToUpperInvariant();
+        var isOff = requested == "OFF" || brightness <= 0;
+
+        var safePrimary = NormalizeHexColor(primaryColor, "#00E5FF");
+        var leds = new string[4];
+        for (int i = 0; i < 4; i++)
         {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
+            var source = zoneColors != null && i < zoneColors.Length ? zoneColors[i] : safePrimary;
+            leds[i] = isOff ? "#000000" : NormalizeHexColor(source, safePrimary);
+        }
 
-            var requested = (effect ?? "STATIC").ToUpperInvariant();
-            var isOff = requested == "OFF" || brightness <= 0;
+        // The firmware's STATIC mode takes one colour; DIRECT is the mode that addresses each zone separately.
+        // Four colours sent under STATIC is why only one of them ever reached the keyboard.
+        var effUpper = isOff ? "OFF" : LightingPolicy.DeviceEffectFor(requested, leds);
+        var isStatic = isOff || effUpper is "STATIC" or "DIRECT";
 
-            var safePrimary = NormalizeHexColor(primaryColor, "#00E5FF");
-            string[] leds;
-            if (isOff)
+        var actualBrightness = isOff ? 0 : Math.Clamp(brightness, 0, 9);
+        var actualColor = isOff ? "#000000" : safePrimary;
+        var actualEffect = isOff ? "OFF" : effUpper;
+
+        object BuildParam(int device) => isStatic
+            ? new
             {
-                leds = new[] { "#000000", "#000000", "#000000", "#000000" };
+                device,
+                effect = actualEffect,
+                brightness = actualBrightness,
+                speed = Math.Clamp(speed, 1, 9),
+                duration = 5,
+                direction = NormalizeDirection(direction),
+                color = actualColor,
+                LEDs = leds
             }
-            else
+            : new
             {
-                leds = new string[4];
-                for (int i = 0; i < 4; i++)
-                {
-                    var source = zoneColors != null && i < zoneColors.Length ? zoneColors[i] : safePrimary;
-                    leds[i] = NormalizeHexColor(source, safePrimary);
-                }
-            }
+                device,
+                effect = actualEffect,
+                dyEffect = actualEffect,
+                brightness = actualBrightness,
+                speed = Math.Clamp(speed, 1, 9),
+                duration = 5,
+                direction = NormalizeDirection(direction),
+                color = actualColor,
+                LEDs = leds
+            };
 
-            // The firmware's STATIC mode takes one colour; DIRECT is the mode that addresses each zone separately.
-            // Four colours sent under STATIC is why only one of them ever reached the keyboard.
-            var effUpper = isOff ? "OFF" : LightingPolicy.DeviceEffectFor(requested, leds);
-            var isStatic = isOff || effUpper is "STATIC" or "DIRECT";
+        // Global device (device = 0) is the master lighting target; device = 1 is the keyboard sub-device.
+        var respGlobal = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(0)).ConfigureAwait(false);
+        bool globalSuccess = IsSuccessResult(respGlobal);
 
-            var actualBrightness = isOff ? 0 : Math.Clamp(brightness, 0, 9);
-            var actualColor = isOff ? "#000000" : safePrimary;
-            var actualEffect = isOff ? "OFF" : effUpper;
+        var respKb = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(1)).ConfigureAwait(false);
+        bool kbSuccess = IsSuccessResult(respKb);
 
-            object BuildParam(int device) => isStatic
-                ? new
-                {
-                    device,
-                    effect = actualEffect,
-                    brightness = actualBrightness,
-                    speed = Math.Clamp(speed, 1, 9),
-                    duration = 5,
-                    direction = NormalizeDirection(direction),
-                    color = actualColor,
-                    LEDs = leds
-                }
-                : new
-                {
-                    device,
-                    effect = actualEffect,
-                    dyEffect = actualEffect,
-                    brightness = actualBrightness,
-                    speed = Math.Clamp(speed, 1, 9),
-                    duration = 5,
-                    direction = NormalizeDirection(direction),
-                    color = actualColor,
-                    LEDs = leds
-                };
-
-            // Global device (device = 0) is the master lighting target; device = 1 is the keyboard sub-device.
-            var respGlobal = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(0)).ConfigureAwait(false);
-            bool globalSuccess = IsSuccessResult(respGlobal);
-
-            var respKb = await SendFunctionAsync(PacketSetDeviceData, "LIGHTING", BuildParam(1)).ConfigureAwait(false);
-            bool kbSuccess = IsSuccessResult(respKb);
-
-            // Both the global (0) and keyboard (1) targets are expected to accept the command; report a
-            // half-applied change instead of hiding it.
-            LastLightingPartialFailure = globalSuccess != kbSuccess;
-            return globalSuccess || kbSuccess;
-        }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+        // Both the global (0) and keyboard (1) targets are expected to accept the command; report a
+        // half-applied change instead of hiding it.
+        LastLightingPartialFailure = globalSuccess != kbSuccess;
+        return globalSuccess || kbSuccess;
+    });
 
     public async Task<bool> TurnOffLightingAsync()
     {
         return await SetLightingAsync("OFF", 0, 1, 1, "#000000", AllZonesOff).ConfigureAwait(false);
     }
 
+    public virtual Task<bool?> GetWinKeyEnabledAsync() => WithConnectionAsync<bool?>(null, async () =>
+    {
+        var response = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY").ConfigureAwait(false);
+        return GetSuccessData(response)?["status"]?.GetValue<int>() switch { 0 => false, 1 => true, _ => null };
+    });
+
+    public virtual Task<bool> SetWinKeyEnabledAsync(bool enabled) => WithConnectionAsync<bool>(false, async () =>
+    {
+        var response = await SendFunctionAsync(PacketSetDeviceData, "WIN_KEY", new { status = enabled ? 1 : 0 }).ConfigureAwait(false);
+        if (!IsSuccessResult(response)) return false;
+        var observed = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY").ConfigureAwait(false);
+        return GetSuccessData(observed)?["status"]?.GetValue<int>() == (enabled ? 1 : 0);
+    });
+
     /// <summary>Reads the keyboard 30 s idle-off setting (GET_UPDATED_DATA BACKLIGHT_30S → data.status). Null if unknown.</summary>
-    public virtual async Task<bool?> GetWinKeyEnabledAsync()
+    public virtual Task<bool?> GetBacklightTimeoutAsync() => WithConnectionAsync<bool?>(null, async () =>
     {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-            var response = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY").ConfigureAwait(false);
-            return GetSuccessData(response)?["status"]?.GetValue<int>() switch { 0 => false, 1 => true, _ => null };
-        }
-        catch { return null; }
-        finally { _lock.Release(); }
-    }
-
-    public virtual async Task<bool> SetWinKeyEnabledAsync(bool enabled)
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return false;
-            var response = await SendFunctionAsync(PacketSetDeviceData, "WIN_KEY", new { status = enabled ? 1 : 0 }).ConfigureAwait(false);
-            if (!IsSuccessResult(response)) return false;
-            var observed = await SendFunctionAsync(PacketGetUpdatedData, "WIN_KEY").ConfigureAwait(false);
-            return GetSuccessData(observed)?["status"]?.GetValue<int>() == (enabled ? 1 : 0);
-        }
-        catch { return false; }
-        finally { _lock.Release(); }
-    }
-
-    public virtual async Task<bool?> GetBacklightTimeoutAsync()
-    {
-        await _lock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!await EnsureConnectedInternalAsync().ConfigureAwait(false)) return null;
-            var resp = await SendFunctionAsync(PacketGetUpdatedData, "BACKLIGHT_30S",
-                timeout: BacklightTimeoutIoBudget).ConfigureAwait(false);
-            var status = GetSuccessData(resp)?["status"]?.GetValue<int>();
-            return status.HasValue ? status.Value == 1 : null;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
+        var resp = await SendFunctionAsync(PacketGetUpdatedData, "BACKLIGHT_30S",
+            timeout: BacklightTimeoutIoBudget).ConfigureAwait(false);
+        var status = GetSuccessData(resp)?["status"]?.GetValue<int>();
+        return status.HasValue ? status.Value == 1 : null;
+    });
 
     public async Task<bool> SetBacklightTimeoutAsync(bool enable30s)
     {

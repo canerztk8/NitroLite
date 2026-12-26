@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace NitroLite.Linux.Sysfs;
 
 /// <summary>How a write to a sysfs attribute ended.</summary>
@@ -75,4 +77,15 @@ public interface ISysfsFileSystem
 
     /// <summary>File names (not paths) directly inside <paramref name="path"/>, sorted. Empty when unreadable.</summary>
     IReadOnlyList<string> EnumerateFiles(string path);
+}
+
+/// <summary>Typed reads shared by the sysfs backends.</summary>
+public static class SysfsFileSystemExtensions
+{
+    /// <summary>An attribute that holds one whole number, or null when it is absent, unreadable or not a number.</summary>
+    public static int? ReadInt(this ISysfsFileSystem fs, string? path) =>
+        path != null &&
+        int.TryParse(fs.ReadAllText(path)?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
 }

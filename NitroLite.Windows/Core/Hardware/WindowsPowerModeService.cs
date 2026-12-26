@@ -26,18 +26,11 @@ public sealed class WindowsPowerModeService : IWindowsPowerMode
 
     public WindowsPowerSlider? Read()
     {
-        try
-        {
-            if (PowerGetEffectiveOverlayScheme(out var overlay) != 0) return null;
-            if (overlay == BestEfficiency) return WindowsPowerSlider.BestEfficiency;
-            if (overlay == BestPerformance) return WindowsPowerSlider.BestPerformance;
-            // The empty GUID is Balanced; any other overlay (an OEM's own) is closest to it too.
-            return WindowsPowerSlider.Balanced;
-        }
-        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
-        {
-            return null;
-        }
+        if (ReadEffectiveOverlayGuid() is not Guid overlay) return null;
+        if (overlay == BestEfficiency) return WindowsPowerSlider.BestEfficiency;
+        if (overlay == BestPerformance) return WindowsPowerSlider.BestPerformance;
+        // The empty GUID is Balanced; any other overlay (an OEM's own) is closest to it too.
+        return WindowsPowerSlider.Balanced;
     }
 
     /// <summary>The effective overlay GUID as Windows reports it (the empty GUID is Balanced), or null. Read only; for the log.</summary>

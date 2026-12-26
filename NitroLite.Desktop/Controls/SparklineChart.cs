@@ -133,52 +133,16 @@ public sealed class SparklineChart : Control
         if (_points.Length < count) _points = new Point[count];
         var points = _points;
 
-        for (int i = 0; i < count; i++)
-        {
-            double x = count == 1 ? 0 : i / (double)(count - 1) * width;
-            double ratio = Math.Clamp((values[i] - low) / (high - low), 0, 1);
-            points[i] = new Point(x, inset + (1 - ratio) * plotHeight);
-        }
-
-        var fill = Fill;
-        if (fill != null)
-        {
-            var area = new StreamGeometry();
-            using (var sink = area.Open())
-            {
-                sink.BeginFigure(new Point(points[0].X, height), true);
-                for (int i = 0; i < count; i++) sink.LineTo(points[i]);
-                sink.LineTo(new Point(points[count - 1].X, height));
-                sink.EndFigure(true);
-            }
-
-            context.DrawGeometry(fill, null, area);
-        }
-
-        var line = new StreamGeometry();
-        using (var sink = line.Open())
-        {
-            sink.BeginFigure(points[0], false);
-            for (int i = 1; i < count; i++) sink.LineTo(points[i]);
-            sink.EndFigure(false);
-        }
-
-        context.DrawGeometry(null, new Pen(Stroke ?? Brushes.White, StrokeThickness), line);
+        ChartPainter.Plot(values, points, width, inset, plotHeight, low, high);
+        ChartPainter.DrawSeries(context, points, count, height, Fill, Stroke, StrokeThickness);
     }
 
     /// <summary>
     /// The placeholder line: a dashed rule across the middle of the control, in the palette's border colour. It is
     /// drawn at half height rather than at the bottom so it reads as "the chart is here", not as a zero reading.
     /// </summary>
-    private void DrawBaseline(DrawingContext context, double width, double height)
-    {
-        var brush = Baseline;
-        if (brush == null) return;
-
-        double y = Math.Round(height / 2) + 0.5;
-        var pen = new Pen(brush, 1, new DashStyle(new double[] { 3, 3 }, 0));
-        context.DrawLine(pen, new Point(0, y), new Point(width, y));
-    }
+    private void DrawBaseline(DrawingContext context, double width, double height) =>
+        ChartPainter.DrawDashedRule(context, Baseline, width, height);
 
     /// <summary>
     /// The vertical range to draw in. A fixed range wins when both ends are set; otherwise the data's own range is

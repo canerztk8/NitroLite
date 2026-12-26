@@ -73,17 +73,7 @@ public class RgbProfileService
     {
         lock (_presetsLock)
         {
-            return _presets.Select(p => new RgbPreset
-            {
-                Name = p.Name,
-                Effect = p.Effect,
-                Brightness = p.Brightness,
-                Speed = p.Speed,
-                Direction = p.Direction,
-                Color = p.Color,
-                LEDs = new List<string>(p.LEDs),
-                IsBuiltIn = p.IsBuiltIn
-            }).ToList();
+            return _presets.Select(Clone).ToList();
         }
     }
 
@@ -188,6 +178,18 @@ public class RgbProfileService
         }
     }
 
+    private void AddBuiltIn(string name, string effect, int brightness, int speed, string color, params string[] leds) =>
+        _presets.Add(new RgbPreset
+        {
+            Name = name,
+            Effect = effect,
+            Brightness = brightness,
+            Speed = speed,
+            Color = color,
+            LEDs = [.. leds],
+            IsBuiltIn = true
+        });
+
     private void LoadPresets()
     {
         lock (_presetsLock)
@@ -195,117 +197,20 @@ public class RgbProfileService
             _presets.Clear();
 
             // Built-in defaults
-            _presets.Add(new RgbPreset
-            {
-                Name = "Cyberpunk (Cyan & Kırmızı)",
-                Effect = "STATIC",
-                Brightness = 7,
-                Speed = 4,
-                Color = "#00E5FF",
-                LEDs = new() { "#00E5FF", "#FF0000", "#00E5FF", "#FF0000" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Okyanus Mavisi",
-                Effect = "STATIC", // WAVE ignores colours (rainbow); the blue zones need STATIC
-                Brightness = 6,
-                Speed = 3,
-                Color = "#00B0FF",
-                LEDs = new() { "#00B0FF", "#00E5FF", "#0077FF", "#00E5FF" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Kırmızı & Turuncu (Inferno)",
-                Effect = "STATIC", // BREATHING takes a single colour; four zone colours need STATIC
-                Brightness = 8,
-                Speed = 4,
-                Color = "#FF0000",
-                LEDs = new() { "#FF0000", "#FF6D00", "#FFD600", "#FF0000" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Matrix Yeşil",
-                Effect = "STATIC",
-                Brightness = 7,
-                Speed = 3,
-                Color = "#00FFA3",
-                LEDs = new() { "#00FFA3", "#00FFA3", "#00FFA3", "#00FFA3" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Vaporwave (Mor & Pembe)",
-                Effect = "STATIC", // NEON cycles its own colours; purple/pink zones need STATIC
-                Brightness = 7,
-                Speed = 4,
-                Color = "#BD00FF",
-                LEDs = new() { "#BD00FF", "#FF007F", "#BD00FF", "#FF007F" },
-                IsBuiltIn = true
-            });
-
+            AddBuiltIn("Cyberpunk (Cyan & Kırmızı)", "STATIC", 7, 4, "#00E5FF", "#00E5FF", "#FF0000", "#00E5FF", "#FF0000");
+            // WAVE ignores colours (rainbow); the blue zones need STATIC
+            AddBuiltIn("Okyanus Mavisi", "STATIC", 6, 3, "#00B0FF", "#00B0FF", "#00E5FF", "#0077FF", "#00E5FF");
+            // BREATHING takes a single colour; four zone colours need STATIC
+            AddBuiltIn("Kırmızı & Turuncu (Inferno)", "STATIC", 8, 4, "#FF0000", "#FF0000", "#FF6D00", "#FFD600", "#FF0000");
+            AddBuiltIn("Matrix Yeşil", "STATIC", 7, 3, "#00FFA3", "#00FFA3", "#00FFA3", "#00FFA3", "#00FFA3");
+            // NEON cycles its own colours; purple/pink zones need STATIC
+            AddBuiltIn("Vaporwave (Mor & Pembe)", "STATIC", 7, 4, "#BD00FF", "#BD00FF", "#FF007F", "#BD00FF", "#FF007F");
             // Dynamic effects. WAVE and NEON use the keyboard's own colours, so their names say so.
-            _presets.Add(new RgbPreset
-            {
-                Name = "Gökkuşağı Dalga",
-                Effect = "WAVE",
-                Brightness = 7,
-                Speed = 4,
-                Direction = 1,
-                Color = "#FFFFFF",
-                LEDs = new() { "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Neon Renk Geçişi",
-                Effect = "NEON",
-                Brightness = 7,
-                Speed = 4,
-                Color = "#FFFFFF",
-                LEDs = new() { "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Kırmızı Nefes",
-                Effect = "BREATHING",
-                Brightness = 8,
-                Speed = 4,
-                Color = "#FF0000",
-                LEDs = new() { "#FF0000", "#FF0000", "#FF0000", "#FF0000" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Saf Beyaz",
-                Effect = "STATIC",
-                Brightness = 6,
-                Speed = 1,
-                Color = "#FFFFFF",
-                LEDs = new() { "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF" },
-                IsBuiltIn = true
-            });
-
-            _presets.Add(new RgbPreset
-            {
-                Name = "Işık Kapalı (Blackout)",
-                Effect = "OFF",
-                Brightness = 0,
-                Speed = 1,
-                Color = "#000000",
-                LEDs = new() { "#000000", "#000000", "#000000", "#000000" },
-                IsBuiltIn = true
-            });
+            AddBuiltIn("Gökkuşağı Dalga", "WAVE", 7, 4, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF");
+            AddBuiltIn("Neon Renk Geçişi", "NEON", 7, 4, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF");
+            AddBuiltIn("Kırmızı Nefes", "BREATHING", 8, 4, "#FF0000", "#FF0000", "#FF0000", "#FF0000", "#FF0000");
+            AddBuiltIn("Saf Beyaz", "STATIC", 6, 1, "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF");
+            AddBuiltIn("Işık Kapalı (Blackout)", "OFF", 0, 1, "#000000", "#000000", "#000000", "#000000", "#000000");
 
             try
             {

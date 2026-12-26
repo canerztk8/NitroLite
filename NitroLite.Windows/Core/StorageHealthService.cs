@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Management;
 using System.Text.RegularExpressions;
+using NitroLite.Windows.Core.Hardware;
 
 namespace NitroLite.Core;
 
@@ -121,314 +122,214 @@ public class StorageHealthService
         }
     }
 
+    private const string StorageScope = @"root\Microsoft\Windows\Storage";
+    private const string CimScope = @"root\cimv2";
+
+    private static double ToGb(long bytes) => Math.Round(bytes / (1024.0 * 1024.0 * 1024.0), 1);
+
+    /// <summary>The number in a WMI device id: handles "0", "1", "PHYSICALDRIVE0", etc.</summary>
+    private static bool TryDiskNumber(string? deviceId, out int number)
+    {
+        number = 0;
+        if (string.IsNullOrEmpty(deviceId)) return false;
+        var match = Regex.Match(deviceId, @"\d+");
+        return match.Success && int.TryParse(match.Value, out number);
+    }
+
+    /// <summary>One drive with its sizes filled in and its health unknown, which is all the fallbacks can say.</summary>
+    private static StorageDriveInfo Describe(
+        int diskNumber, string model, string letters, string busType, long totalBytes, long usedBytes, long freeBytes)
+    {
+        double totalGB = ToGb(totalBytes);
+        double usedGB = ToGb(usedBytes);
+        return new StorageDriveInfo
+        {
+            DiskNumber = diskNumber,
+            Model = model,
+            DriveLetter = letters,
+            BusType = busType,
+            TotalCapacityGB = totalGB,
+            UsedCapacityGB = usedGB,
+            FreeCapacityGB = ToGb(freeBytes),
+            UsedPercent = totalGB > 0 ? Math.Round((usedGB / totalGB) * 100.0, 1) : 0,
+            HealthStatus = StorageDriveInfo.HealthUnknown,
+            HealthDesc = Loc.T("Bilinmiyor (Sağlık verisi okunamadı)"),
+            EstHealthPercent = -1
+        };
+    }
+
+    /// <summary>Partition letters by disk number, from MSFT_Partition or, when that answers nothing, the CIM association.</summary>
+    private static Dictionary<int, List<string>> ReadPartitionLetters()
+    {
+        var map = new Dictionary<int, List<string>>();
+        void Add(int disk, string letter)
+        {
+            if (!map.TryGetValue(disk, out var letters)) map[disk] = letters = new List<string>();
+            if (!letters.Contains(letter)) letters.Add(letter);
+        }
+
+        try
+        {
+            foreach (var part in WmiRows.Query(
+                         StorageScope,
+                         "SELECT DiskNumber, DriveLetter FROM MSFT_Partition WHERE DriveLetter IS NOT NULL", QueryOptions()))
+            {
+                if (part["DiskNumber"] == null || part["DriveLetter"] == null) continue;
+
+                int diskNum = Convert.ToInt32(part["DiskNumber"]);
+                char letter = '\0';
+                if (part["DriveLetter"] is char c) letter = c;
+                else if (part["DriveLetter"] is string s && s.Length > 0) letter = s[0];
+                else
+                {
+                    try { letter = Convert.ToChar(part["DriveLetter"]); } catch { }
+                }
+
+                if (char.IsLetter(letter)) Add(diskNum, char.ToUpperInvariant(letter).ToString());
+            }
+        }
+        catch { }
+
+        // Secondary partition mapping via Win32_LogicalDiskToPartition if MSFT_Partition had no results
+        if (map.Count > 0) return map;
+        try
+        {
+            foreach (var rel in WmiRows.Query(
+                         CimScope, "SELECT Antecedent, Dependent FROM Win32_LogicalDiskToPartition", QueryOptions()))
+            {
+                string? ant = rel["Antecedent"]?.ToString();
+                string? dep = rel["Dependent"]?.ToString();
+                if (string.IsNullOrEmpty(ant) || string.IsNullOrEmpty(dep)) continue;
+
+                var diskMatch = Regex.Match(ant, @"Disk #(\d+)");
+                var letterMatch = Regex.Match(dep, @"DeviceID=""([A-Za-z]):""");
+                if (diskMatch.Success && letterMatch.Success && int.TryParse(diskMatch.Groups[1].Value, out int disk))
+                    Add(disk, letterMatch.Groups[1].Value.ToUpperInvariant());
+            }
+        }
+        catch { }
+
+        return map;
+    }
+
     public List<StorageDriveInfo> GetDrives()
     {
         var list = new List<StorageDriveInfo>();
 
         try
         {
-            // 1. Get partition letters mapped to disk numbers via MSFT_Partition
-            var partitionLetters = new Dictionary<int, List<string>>();
-            try
-            {
-                using var partSearcher = new ManagementObjectSearcher(
-                    @"root\Microsoft\Windows\Storage",
-                    "SELECT DiskNumber, DriveLetter FROM MSFT_Partition WHERE DriveLetter IS NOT NULL", QueryOptions());
-                using var partResults = partSearcher.Get();
-                foreach (ManagementObject part in partResults)
-                {
-                    using (part)
-                    {
-                        if (part["DiskNumber"] != null && part["DriveLetter"] != null)
-                        {
-                            int diskNum = Convert.ToInt32(part["DiskNumber"]);
-                            char letterChar = '\0';
-                            if (part["DriveLetter"] is char c)
-                            {
-                                letterChar = c;
-                            }
-                            else if (part["DriveLetter"] is string s && s.Length > 0)
-                            {
-                                letterChar = s[0];
-                            }
-                            else
-                            {
-                                try { letterChar = Convert.ToChar(part["DriveLetter"]); } catch { }
-                            }
+            var partitionLetters = ReadPartitionLetters();
 
-                            if (char.IsLetter(letterChar) && letterChar != '\0')
-                            {
-                                string letter = char.ToUpperInvariant(letterChar).ToString();
-                                if (!partitionLetters.TryGetValue(diskNum, out var letters))
-                                {
-                                    letters = new List<string>();
-                                    partitionLetters[diskNum] = letters;
-                                }
-                                if (!letters.Contains(letter))
-                                {
-                                    letters.Add(letter);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            // Secondary partition mapping via Win32_LogicalDiskToPartition if MSFT_Partition had no results
-            if (partitionLetters.Count == 0)
-            {
-                try
-                {
-                    using var cimSearcher = new ManagementObjectSearcher(
-                        @"root\cimv2",
-                        "SELECT Antecedent, Dependent FROM Win32_LogicalDiskToPartition", QueryOptions());
-                    using var cimResults = cimSearcher.Get();
-                    foreach (ManagementObject rel in cimResults)
-                    {
-                        using (rel)
-                        {
-                            string? ant = rel["Antecedent"]?.ToString();
-                            string? dep = rel["Dependent"]?.ToString();
-                            if (!string.IsNullOrEmpty(ant) && !string.IsNullOrEmpty(dep))
-                            {
-                                var diskMatch = Regex.Match(ant, @"Disk #(\d+)");
-                                var letterMatch = Regex.Match(dep, @"DeviceID=""([A-Za-z]):""");
-                                if (diskMatch.Success && letterMatch.Success && int.TryParse(diskMatch.Groups[1].Value, out int diskIdx))
-                                {
-                                    string let = letterMatch.Groups[1].Value.ToUpperInvariant();
-                                    if (!partitionLetters.TryGetValue(diskIdx, out var letters))
-                                    {
-                                        letters = new List<string>();
-                                        partitionLetters[diskIdx] = letters;
-                                    }
-                                    if (!letters.Contains(let))
-                                    {
-                                        letters.Add(let);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            // 2. Query Storage Reliability Counters for genuine SMART wear percentage
+            // Storage Reliability Counters carry the genuine SMART wear percentage
             var wearMap = new Dictionary<int, int>();
             var tempMap = new Dictionary<int, int>();
             try
             {
-                using var relSearcher = new ManagementObjectSearcher(
-                    @"root\Microsoft\Windows\Storage",
-                    "SELECT DeviceId, Wear, Temperature FROM MSFT_StorageReliabilityCounter", QueryOptions());
-                using var relResults = relSearcher.Get();
-                foreach (ManagementObject rel in relResults)
+                foreach (var rel in WmiRows.Query(
+                             StorageScope,
+                             "SELECT DeviceId, Wear, Temperature FROM MSFT_StorageReliabilityCounter", QueryOptions()))
                 {
-                    using (rel)
+                    if (!TryDiskNumber(rel["DeviceId"]?.ToString(), out int id)) continue;
+
+                    if (rel["Wear"] != null) wearMap[id] = Convert.ToInt32(rel["Wear"]);
+                    if (rel["Temperature"] != null)
                     {
-                        string? devId = rel["DeviceId"]?.ToString();
-                        if (!string.IsNullOrEmpty(devId))
-                        {
-                            var match = Regex.Match(devId, @"\d+");
-                            if (match.Success && int.TryParse(match.Value, out int parsedId))
-                            {
-                                if (rel["Wear"] != null)
-                                {
-                                    wearMap[parsedId] = Convert.ToInt32(rel["Wear"]);
-                                }
-                                if (rel["Temperature"] != null)
-                                {
-                                    int t = Convert.ToInt32(rel["Temperature"]);
-                                    if (t > 0 && t < 120)
-                                    {
-                                        tempMap[parsedId] = t;
-                                    }
-                                }
-                            }
-                        }
+                        int t = Convert.ToInt32(rel["Temperature"]);
+                        if (IsPlausibleWmiTemperature(t)) tempMap[id] = t;
                     }
                 }
             }
             catch { }
 
-            // 3. Query physical disks via MSFT_PhysicalDisk
-            using var diskSearcher = new ManagementObjectSearcher(
-                @"root\Microsoft\Windows\Storage",
-                "SELECT * FROM MSFT_PhysicalDisk", QueryOptions());
-            using var diskResults = diskSearcher.Get();
-            foreach (ManagementObject disk in diskResults)
+            foreach (var disk in WmiRows.Query(StorageScope, "SELECT * FROM MSFT_PhysicalDisk", QueryOptions()))
             {
-                using (disk)
+                try
                 {
-                    try
+                    TryDiskNumber(disk["DeviceId"]?.ToString(), out int diskNum);
+                    string friendlyName = disk["FriendlyName"]?.ToString() ?? "NVMe SSD";
+                    string firmware = disk["FirmwareVersion"]?.ToString() ?? "";
+                    int health = Convert.ToInt32(disk["HealthStatus"] ?? StorageDriveInfo.HealthUnknown);
+                    long sizeBytes = Convert.ToInt64(disk["Size"] ?? 0);
+                    int busType = Convert.ToInt32(disk["BusType"] ?? 0);
+
+                    long mountedTotalBytes = 0;
+                    long mountedUsedBytes = 0;
+                    long mountedFreeBytes = 0;
+                    var resolvedLetters = new List<string>();
+                    if (partitionLetters.TryGetValue(diskNum, out var mappedLetters))
                     {
-                        // Robust DeviceId parsing: handles "0", "1", "PHYSICALDRIVE0", etc. without FormatException
-                        int diskNum = 0;
-                        string? devIdRaw = disk["DeviceId"]?.ToString();
-                        if (!string.IsNullOrEmpty(devIdRaw))
-                        {
-                            var numMatch = Regex.Match(devIdRaw, @"\d+");
-                            if (numMatch.Success && int.TryParse(numMatch.Value, out int parsedNum))
-                            {
-                                diskNum = parsedNum;
-                            }
-                        }
-
-                        string friendlyName = disk["FriendlyName"]?.ToString() ?? "NVMe SSD";
-                        string firmware = disk["FirmwareVersion"]?.ToString() ?? "";
-                        int health = Convert.ToInt32(disk["HealthStatus"] ?? StorageDriveInfo.HealthUnknown);
-                        long sizeBytes = Convert.ToInt64(disk["Size"] ?? 0);
-                        int busType = Convert.ToInt32(disk["BusType"] ?? 0);
-
-                        string busDesc = busType == 17 ? "NVMe" : (busType == 11 ? "SATA SSD" : "SSD");
-
-                        List<string> candidateLetters = new();
-                        if (partitionLetters.TryGetValue(diskNum, out var mappedLetters) && mappedLetters.Count > 0)
-                        {
-                            candidateLetters.AddRange(mappedLetters);
-                        }
-
-                        long mountedTotalBytes = 0;
-                        long mountedUsedBytes = 0;
-                        long mountedFreeBytes = 0;
-                        var resolvedLetters = new List<string>();
-
-                        foreach (var letter in candidateLetters)
+                        foreach (var letter in mappedLetters)
                         {
                             try
                             {
-                                string cleanLetter = letter.Trim().TrimEnd('\\', ':');
-                                if (cleanLetter.Length == 1 && char.IsLetter(cleanLetter[0]))
-                                {
-                                    var di = new DriveInfo(cleanLetter);
-                                    if (di.IsReady)
-                                    {
-                                        mountedTotalBytes += di.TotalSize;
-                                        mountedFreeBytes += di.AvailableFreeSpace;
-                                        mountedUsedBytes += Math.Max(0, di.TotalSize - di.AvailableFreeSpace);
-                                        resolvedLetters.Add(cleanLetter.ToUpperInvariant());
-                                    }
-                                }
+                                var di = new DriveInfo(letter);
+                                if (!di.IsReady) continue;
+                                mountedTotalBytes += di.TotalSize;
+                                mountedFreeBytes += di.AvailableFreeSpace;
+                                mountedUsedBytes += Math.Max(0, di.TotalSize - di.AvailableFreeSpace);
+                                resolvedLetters.Add(letter);
                             }
                             catch { }
                         }
+                    }
 
-                        // Physical size is the authoritative total capacity of the drive
-                        long totalBytes = sizeBytes > 0 ? sizeBytes : mountedTotalBytes;
-                        long usedBytes;
-                        long freeBytes;
+                    // Physical size is the authoritative total capacity of the drive. An unpartitioned or unmounted
+                    // drive has nothing used, so all of it is free: reporting 0 free made an empty disk look full.
+                    long totalBytes = sizeBytes > 0 ? sizeBytes : mountedTotalBytes;
+                    bool mounted = resolvedLetters.Count > 0;
+                    var drive = Describe(
+                        diskNum, friendlyName, string.Join(", ", resolvedLetters),
+                        busType == 17 ? "NVMe" : (busType == 11 ? "SATA SSD" : "SSD"),
+                        totalBytes, mounted ? mountedUsedBytes : 0, mounted ? mountedFreeBytes : totalBytes);
 
-                        if (resolvedLetters.Count > 0)
-                        {
-                            usedBytes = mountedUsedBytes;
-                            freeBytes = mountedFreeBytes;
-                        }
-                        else
-                        {
-                            // Unpartitioned or unmounted drive: nothing is used, so all of it is free. Reporting
-                            // 0 free made an empty disk look completely full.
-                            usedBytes = 0;
-                            freeBytes = totalBytes;
-                        }
+                    // Without a readable wear counter (it needs admin) the percentage stays unknown (-1), whatever the
+                    // status says: Windows reports a status, not a wear figure, and inventing 100 / 70 / 30 % made a
+                    // guess look like a measurement. The status text below carries the real information.
+                    int estHealth = wearMap.TryGetValue(diskNum, out int wear) && wear is >= 0 and <= 100 ? 100 - wear : -1;
 
-                        double totalGB = Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 1);
-                        double freeGB = Math.Round(freeBytes / (1024.0 * 1024.0 * 1024.0), 1);
-                        double usedGB = Math.Round(usedBytes / (1024.0 * 1024.0 * 1024.0), 1);
-                        double usedPercent = totalGB > 0 ? Math.Round((usedGB / totalGB) * 100.0, 1) : 0.0;
-                        string displayLetter = resolvedLetters.Count > 0
-                            ? string.Join(", ", resolvedLetters)
-                            : "";
-
-                        // Legitimate health status and endurance calculation
-                        int estHealth;
-                        if (wearMap.TryGetValue(diskNum, out int wearVal) && wearVal >= 0 && wearVal <= 100)
+                    int? driveTemp = null;
+                    if (tempMap.TryGetValue(diskNum, out int measuredTemp))
+                    {
+                        driveTemp = measuredTemp;
+                    }
+                    else
+                    {
+                        // Some storage providers expose counters only through the disk association.
+                        try
                         {
-                            estHealth = Math.Clamp(100 - wearVal, 0, 100);
-                        }
-                        else if (health == 0)
-                        {
-                            // Windows reports the drive healthy but the wear counter was not readable (needs admin):
-                            // "healthy" is shown as the status, the wear percentage stays unknown instead of a claimed 100 %.
-                            estHealth = -1;
-                        }
-                        else if (health == 1 || health == 2)
-                        {
-                            // Windows only reports a status here, not a wear figure. Inventing 70 % / 30 % made a
-                            // guess look like a measurement; the status text below carries the real information.
-                            estHealth = -1;
-                        }
-                        else
-                        {
-                            estHealth = -1; // Unknown: no wear counter and no health report
-                        }
-
-                        string healthDesc;
-                        if (health == 0)
-                        {
-                            healthDesc = estHealth >= 90 ? Loc.T("Sağlıklı (Nominal)") : Loc.T("Sağlıklı (Kondisyon İyi)");
-                        }
-                        else if (health == 1)
-                        {
-                            healthDesc = Loc.T("Uyarı (Sürücü Kontrolü Gerekli)");
-                        }
-                        else if (health == 2)
-                        {
-                            healthDesc = Loc.T("Kritik (Acil Yedekleme Önerilir)");
-                        }
-                        else
-                        {
-                            healthDesc = Loc.T("Bilinmiyor (Sürücü sağlık durumu bildirmiyor)");
-                        }
-
-                        int? driveTemp = null;
-                        if (tempMap.TryGetValue(diskNum, out int measuredTemp) && measuredTemp > 0 && measuredTemp < 120)
-                        {
-                            driveTemp = measuredTemp;
-                        }
-                        else
-                        {
-                            // Some storage providers expose counters only through the disk association.
-                            try
+                            using var counters = disk.GetRelated("MSFT_StorageReliabilityCounter",
+                                "MSFT_PhysicalDiskToStorageReliabilityCounter", null, null, null, null, false, QueryOptions());
+                            foreach (ManagementObject counter in counters)
                             {
-                                using var counters = disk.GetRelated("MSFT_StorageReliabilityCounter",
-                                    "MSFT_PhysicalDiskToStorageReliabilityCounter", null, null, null, null, false, QueryOptions());
-                                foreach (ManagementObject counter in counters)
+                                using (counter)
                                 {
-                                    using (counter)
-                                    {
-                                        int value = Convert.ToInt32(counter["Temperature"]);
-                                        if (value is <= 0 or >= 120) continue;
-                                        driveTemp = value;
-                                        break;
-                                    }
+                                    int value = Convert.ToInt32(counter["Temperature"]);
+                                    if (!IsPlausibleWmiTemperature(value)) continue;
+                                    driveTemp = value;
+                                    break;
                                 }
                             }
-                            catch (ManagementException) { }
-                            catch (UnauthorizedAccessException) { }
-                            catch (InvalidOperationException) { } // Provider returned a disk without an instance path.
-                            catch (System.Runtime.InteropServices.COMException) { }
                         }
-
-                        list.Add(new StorageDriveInfo
-                        {
-                            DiskNumber = diskNum,
-                            Model = friendlyName,
-                            DriveLetter = displayLetter,
-                            Firmware = firmware,
-                            BusType = busDesc,
-                            TotalCapacityGB = totalGB,
-                            UsedCapacityGB = usedGB,
-                            FreeCapacityGB = freeGB,
-                            UsedPercent = usedPercent,
-                            HealthStatus = health,
-                            HealthDesc = healthDesc,
-                            EstHealthPercent = estHealth,
-                            Temperature = driveTemp
-                        });
+                        catch (ManagementException) { }
+                        catch (UnauthorizedAccessException) { }
+                        catch (InvalidOperationException) { } // Provider returned a disk without an instance path.
+                        catch (System.Runtime.InteropServices.COMException) { }
                     }
-                    catch { }
+
+                    drive.Firmware = firmware;
+                    drive.HealthStatus = health;
+                    drive.HealthDesc = health switch
+                    {
+                        0 => estHealth >= 90 ? Loc.T("Sağlıklı (Nominal)") : Loc.T("Sağlıklı (Kondisyon İyi)"),
+                        1 => Loc.T("Uyarı (Sürücü Kontrolü Gerekli)"),
+                        2 => Loc.T("Kritik (Acil Yedekleme Önerilir)"),
+                        _ => Loc.T("Bilinmiyor (Sürücü sağlık durumu bildirmiyor)")
+                    };
+                    drive.EstHealthPercent = estHealth;
+                    drive.Temperature = driveTemp;
+                    list.Add(drive);
                 }
+                catch { }
             }
         }
         catch { }
@@ -438,104 +339,61 @@ public class StorageHealthService
         {
             try
             {
-                using var win32Searcher = new ManagementObjectSearcher(
-                    @"root\cimv2",
-                    "SELECT Index, Model, InterfaceType, Size FROM Win32_DiskDrive", QueryOptions());
-                using var win32Results = win32Searcher.Get();
-                foreach (ManagementObject disk in win32Results)
+                foreach (var disk in WmiRows.Query(
+                             CimScope, "SELECT Index, Model, InterfaceType, Size FROM Win32_DiskDrive", QueryOptions()))
                 {
-                    using (disk)
+                    try
                     {
+                        int index = Convert.ToInt32(disk["Index"] ?? 0);
+                        string model = disk["Model"]?.ToString() ?? $"Disk {index}";
+                        long sizeBytes = Convert.ToInt64(disk["Size"] ?? 0);
+                        // Win32_DiskDrive reports the interface, not the media type: map it instead of
+                        // claiming every disk is NVMe.
+                        string interfaceType = disk["InterfaceType"]?.ToString() ?? string.Empty;
+                        string busType = interfaceType.ToUpperInvariant() switch
+                        {
+                            "SCSI" or "IDE" => "SATA",
+                            "USB" => "USB",
+                            "1394" => "FireWire",
+                            _ => "Bilinmiyor"
+                        };
+
+                        // Dynamically map partition letters for this index
+                        var resolvedLetters = new List<string>();
+                        long mountedUsed = 0;
+                        long mountedFree = 0;
                         try
                         {
-                            int index = Convert.ToInt32(disk["Index"] ?? 0);
-                            string model = disk["Model"]?.ToString() ?? $"Disk {index}";
-                            long sizeBytes = Convert.ToInt64(disk["Size"] ?? 0);
-                            // Win32_DiskDrive reports the interface, not the media type: map it instead of
-                            // claiming every disk is NVMe.
-                            string interfaceType = disk["InterfaceType"]?.ToString() ?? string.Empty;
-                            string busType = interfaceType.ToUpperInvariant() switch
+                            foreach (var part in WmiRows.Query(
+                                         CimScope,
+                                         $"ASSOCIATORS OF {{Win32_DiskDrive.DeviceID='\\\\.\\\\PHYSICALDRIVE{index}'}} WHERE AssocClass = Win32_DiskDriveToDiskPartition", QueryOptions()))
                             {
-                                "SCSI" or "IDE" => "SATA",
-                                "USB" => "USB",
-                                "1394" => "FireWire",
-                                _ => "Bilinmiyor"
-                            };
+                                string? partId = part["DeviceID"]?.ToString();
+                                if (string.IsNullOrEmpty(partId)) continue;
 
-                            // Dynamically map partition letters for this index
-                            var resolvedLetters = new List<string>();
-                            long mountedUsed = 0;
-                            long mountedFree = 0;
-                            try
-                            {
-                                using var partSearcher = new ManagementObjectSearcher(
-                                    @"root\cimv2",
-                                    $"ASSOCIATORS OF {{Win32_DiskDrive.DeviceID='\\\\.\\\\PHYSICALDRIVE{index}'}} WHERE AssocClass = Win32_DiskDriveToDiskPartition", QueryOptions());
-                                using var partitions = partSearcher.Get();
-                                foreach (ManagementObject part in partitions)
+                                foreach (var logDisk in WmiRows.Query(
+                                             CimScope,
+                                             $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{partId}'}} WHERE AssocClass = Win32_LogicalDiskToPartition", QueryOptions()))
                                 {
-                                    using (part)
-                                    {
-                                        string? partId = part["DeviceID"]?.ToString();
-                                        if (!string.IsNullOrEmpty(partId))
-                                        {
-                                            using var logSearcher = new ManagementObjectSearcher(
-                                                @"root\cimv2",
-                                                $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{partId}'}} WHERE AssocClass = Win32_LogicalDiskToPartition", QueryOptions());
-                                            using var logDisks = logSearcher.Get();
-                                            foreach (ManagementObject logDisk in logDisks)
-                                            {
-                                                using (logDisk)
-                                                {
-                                                    string? devId = logDisk["DeviceID"]?.ToString();
-                                                    if (!string.IsNullOrEmpty(devId) && devId.Length >= 2 && char.IsLetter(devId[0]))
-                                                    {
-                                                        string let = devId.Substring(0, 1).ToUpperInvariant();
-                                                        var di = new DriveInfo(let);
-                                                        if (di.IsReady)
-                                                        {
-                                                            mountedFree += di.AvailableFreeSpace;
-                                                            mountedUsed += Math.Max(0, di.TotalSize - di.AvailableFreeSpace);
-                                                            if (!resolvedLetters.Contains(let))
-                                                                resolvedLetters.Add(let);
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    string? devId = logDisk["DeviceID"]?.ToString();
+                                    if (string.IsNullOrEmpty(devId) || devId.Length < 2 || !char.IsLetter(devId[0])) continue;
+
+                                    string let = devId.Substring(0, 1).ToUpperInvariant();
+                                    var di = new DriveInfo(let);
+                                    if (!di.IsReady) continue;
+                                    mountedFree += di.AvailableFreeSpace;
+                                    mountedUsed += Math.Max(0, di.TotalSize - di.AvailableFreeSpace);
+                                    if (!resolvedLetters.Contains(let)) resolvedLetters.Add(let);
                                 }
                             }
-                            catch { }
-
-                            long totalBytes = sizeBytes > 0 ? sizeBytes : (mountedUsed + mountedFree);
-                            long usedBytes = mountedUsed;
-                            long freeBytes = mountedFree;
-
-                            double totalGB = Math.Round(totalBytes / (1024.0 * 1024.0 * 1024.0), 1);
-                            double freeGB = Math.Round(freeBytes / (1024.0 * 1024.0 * 1024.0), 1);
-                            double usedGB = Math.Round(usedBytes / (1024.0 * 1024.0 * 1024.0), 1);
-                            double usedPercent = totalGB > 0 ? Math.Round((usedGB / totalGB) * 100.0, 1) : 0;
-                            string displayLetter = resolvedLetters.Count > 0 ? string.Join(", ", resolvedLetters) : "";
-
-                            list.Add(new StorageDriveInfo
-                            {
-                                DiskNumber = index,
-                                Model = model,
-                                DriveLetter = displayLetter,
-                                BusType = busType,
-                                TotalCapacityGB = totalGB,
-                                UsedCapacityGB = usedGB,
-                                FreeCapacityGB = freeGB,
-                                UsedPercent = usedPercent,
-                                HealthStatus = StorageDriveInfo.HealthUnknown,
-                                HealthDesc = Loc.T("Bilinmiyor (Sağlık verisi okunamadı)"),
-                                EstHealthPercent = -1,
-                                Temperature = null
-                            });
                         }
                         catch { }
+
+                        list.Add(Describe(
+                            index, model, string.Join(", ", resolvedLetters), busType,
+                            sizeBytes > 0 ? sizeBytes : mountedUsed + mountedFree, mountedUsed, mountedFree));
                     }
+                    catch { }
                 }
             }
             catch { }
@@ -552,29 +410,12 @@ public class StorageHealthService
             int index = 0;
             foreach (var di in DriveInfo.GetDrives())
             {
-                if (di.DriveType == DriveType.Fixed && di.IsReady)
-                {
-                    double totalGB = Math.Round(di.TotalSize / (1024.0 * 1024.0 * 1024.0), 1);
-                    double freeGB = Math.Round(di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 1);
-                    double usedGB = Math.Round(Math.Max(0, di.TotalSize - di.AvailableFreeSpace) / (1024.0 * 1024.0 * 1024.0), 1);
-                    string driveLetter = di.Name.Replace(":\\", "").Replace(":", "").Trim();
-                    int diskIndex = index++;
-                    list.Add(new StorageDriveInfo
-                    {
-                        DiskNumber = diskIndex,
-                        Model = Loc.T($"Sabit Sürücü ({driveLetter}:)"),
-                        DriveLetter = driveLetter,
-                        BusType = "Bilinmiyor",
-                        TotalCapacityGB = totalGB,
-                        UsedCapacityGB = usedGB,
-                        FreeCapacityGB = freeGB,
-                        UsedPercent = totalGB > 0 ? Math.Round((usedGB / totalGB) * 100.0, 1) : 0,
-                        HealthStatus = StorageDriveInfo.HealthUnknown,
-                        HealthDesc = Loc.T("Bilinmiyor (Sağlık verisi okunamadı)"),
-                        EstHealthPercent = -1,
-                        Temperature = null
-                    });
-                }
+                if (di.DriveType != DriveType.Fixed || !di.IsReady) continue;
+
+                string driveLetter = di.Name.Replace(":\\", "").Replace(":", "").Trim();
+                list.Add(Describe(
+                    index++, Loc.T($"Sabit Sürücü ({driveLetter}:)"), driveLetter, "Bilinmiyor",
+                    di.TotalSize, Math.Max(0, di.TotalSize - di.AvailableFreeSpace), di.AvailableFreeSpace));
             }
         }
 

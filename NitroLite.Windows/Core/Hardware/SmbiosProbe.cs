@@ -1,4 +1,5 @@
 using System.Management;
+using NitroLite.Windows.Core.Hardware;
 
 namespace NitroLite.Core.Hardware;
 
@@ -28,56 +29,17 @@ public static class SmbiosProbe
     /// <inheritdoc cref="Read()"/>
     internal static DeviceIdentity Read(SmbiosQuery query)
     {
-        string manufacturer = "", model = "", family = "", board = "", biosVersion = "", biosVendor = "";
-        string cpuManufacturer = "", cpuName = "";
-
         // Only the columns the identity is built from are asked for. Win32_BIOS.SerialNumber,
         // Win32_ComputerSystemProduct.UUID and Win32_ComputerSystem.UserName sit in the same classes and are left out
         // on purpose: the identity is pasted into a public bug report.
-        try
-        {
-            foreach (var row in query("SELECT Manufacturer, Model, SystemFamily FROM Win32_ComputerSystem"))
-            {
-                manufacturer = ReadString(row, "Manufacturer");
-                model = ReadString(row, "Model");
-                family = ReadString(row, "SystemFamily");
-                break;
-            }
-        }
-        catch { }
+        var system = First(query, "SELECT Manufacturer, Model, SystemFamily FROM Win32_ComputerSystem");
+        var baseBoard = First(query, "SELECT Product FROM Win32_BaseBoard");
+        var bios = First(query, "SELECT Manufacturer, SMBIOSBIOSVersion FROM Win32_BIOS");
+        var cpu = First(query, "SELECT Manufacturer, Name FROM Win32_Processor");
 
-        try
-        {
-            foreach (var row in query("SELECT Product FROM Win32_BaseBoard"))
-            {
-                board = ReadString(row, "Product");
-                break;
-            }
-        }
-        catch { }
-
-        try
-        {
-            foreach (var row in query("SELECT Manufacturer, SMBIOSBIOSVersion FROM Win32_BIOS"))
-            {
-                biosVendor = ReadString(row, "Manufacturer");
-                biosVersion = ReadString(row, "SMBIOSBIOSVersion");
-                break;
-            }
-        }
-        catch { }
-
-        try
-        {
-            foreach (var row in query("SELECT Manufacturer, Name FROM Win32_Processor"))
-            {
-                cpuManufacturer = ReadString(row, "Manufacturer");
-                cpuName = ReadString(row, "Name");
-                break;
-            }
-        }
-        catch { }
-
+        string manufacturer = ReadString(system, "Manufacturer");
+        string model = ReadString(system, "Model");
+        string family = ReadString(system, "SystemFamily");
         var modelCode = DeviceIdentity.ExtractModelCode(model);
         // The firmware's own SystemFamily wins; the code table only fills a gap, because it can fall behind new
         // models while the firmware string is always current for the machine it ships on.
@@ -89,28 +51,35 @@ public static class SmbiosProbe
             Model = model,
             ModelCode = modelCode,
             ModelFamily = family,
-            BoardProduct = board,
-            BiosVersion = DeviceIdentity.NormalizeBiosVersion(biosVersion),
-            BiosVendor = biosVendor,
-            CpuVendor = DeviceIdentity.ParseCpuVendor(cpuManufacturer),
-            CpuName = cpuName,
+            BoardProduct = ReadString(baseBoard, "Product"),
+            BiosVersion = DeviceIdentity.NormalizeBiosVersion(ReadString(bios, "SMBIOSBIOSVersion")),
+            BiosVendor = ReadString(bios, "Manufacturer"),
+            CpuVendor = DeviceIdentity.ParseCpuVendor(ReadString(cpu, "Manufacturer")),
+            CpuName = ReadString(cpu, "Name"),
             IsAcer = DeviceIdentity.IsAcerManufacturer(manufacturer)
         };
+    }
+
+    /// <summary>The first row of a query, or an empty one when it fails or answers nothing.</summary>
+    private static IReadOnlyDictionary<string, object?> First(SmbiosQuery query, string select)
+    {
+        try
+        {
+            foreach (var row in query(select)) return row;
+        }
+        catch { }
+
+        return new Dictionary<string, object?>();
     }
 
     /// <summary>Runs the query for real and returns its first row, the only one the probe reads.</summary>
     private static IReadOnlyList<IReadOnlyDictionary<string, object?>> WmiQuery(string select)
     {
-        using var searcher = new ManagementObjectSearcher(select);
-        using var results = searcher.Get();
-        foreach (ManagementObject o in results)
+        foreach (var o in WmiRows.Query(select))
         {
-            using (o)
-            {
-                var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-                foreach (PropertyData property in o.Properties) row[property.Name] = property.Value;
-                return new[] { row };
-            }
+            var row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (PropertyData property in o.Properties) row[property.Name] = property.Value;
+            return new[] { row };
         }
 
         return Array.Empty<IReadOnlyDictionary<string, object?>>();

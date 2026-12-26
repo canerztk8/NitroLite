@@ -21,10 +21,6 @@ public sealed class ShellLabels
     // ---------------------------------------------------------------- shell
     public string AppTitle => "NitroLite";
     public string Dashboard => Loc.T("Kontrol Paneli");
-    public string Lighting => Loc.T("Aydınlatma ve ekstralar");
-    public string Settings => Loc.T("Ayarlar");
-    public string Ready => Loc.T("Hazır");
-    public string NotConnected => Loc.T("Bağlı değil");
     public string NoBackend => Loc.T("Donanım arka ucu yok");
     public string NoBackendDetail => Loc.T("Donanım arka ucu yanıt vermedi. Linux'ta acer-wmi veya Linuwu-Sense modülünün yüklü olduğunu, Windows'ta uygulamanın yönetici olarak çalıştığını denetleyin.");
     public string NoAcerNodes => Loc.T("Bu makinede Acer donanım düğümü bulunamadı.");
@@ -47,15 +43,10 @@ public sealed class ShellLabels
     public string FanCustomHint => Loc.T("Hızı aşağıdaki eğri belirler; eğriyi sen çizersin.");
     public string FanCurve => Loc.T("FAN EĞRİSİ");
     public string ThermalFloorSummary => Loc.T("85 °C → %60 · 90 °C → %80 · 95 °C → %100");
-    public string Apply => Loc.T("Uygula");
 
     // ---------------------------------------------------------------- lighting
     public string KeyboardLighting => Loc.T("Klavye Aydınlatması");
-    public string Effect => Loc.T("Efekt");
     public string Brightness => Loc.T("Parlaklık");
-    public string Speed => Loc.T("Hız");
-    public string Direction => Loc.T("Yön");
-    public string ZoneColors => Loc.T("Bölge renkleri");
     public string Zone1 => Zone(1);
     public string Zone2 => Zone(2);
     public string Zone3 => Zone(3);
@@ -68,7 +59,6 @@ public sealed class ShellLabels
     public string BatteryLimitHint => Loc.T("Pil %80'e ulaştığında şarj durur; pil ömrünü uzatır.");
 
     // ---------------------------------------------------------------- settings
-    public string Device => Loc.T("Cihaz");
     public string Model => Loc.T("Model");
     public string Bios => Loc.T("BIOS");
     public string SerialNumber => Loc.T("Seri numarası");
@@ -230,10 +220,6 @@ public sealed class ShellLabels
 
     // ---------------------------------------------------------------- game profiles page
     public string GameProfiles => Loc.T("Oyun Profilleri");
-    public string NewGameExe => Loc.T("Süreç adı");
-    public string NewGameName => Loc.T("Görünen ad (isteğe bağlı)");
-    public string TargetMode => Loc.T("Hedef mod");
-    public string TargetFanMode => Loc.T("Hedef fan modu");
     public string GameExeRequired => Loc.T("Süreç adı gerekli.");
     public string GameAlreadyDefined => Loc.T("Bu süreç için zaten bir kural var.");
     public string GameAdded(string name) => Loc.T($"Oyun eklendi: {name}");
@@ -337,8 +323,6 @@ public sealed class ShellLabels
 
     // ---------------------------------------------------------------- fan curve presets
 
-    public string CurvePresets => Loc.T("ŞABLON");
-
     // ---------------------------------------------------------------- MUX and desktop restore
 
     public string GpuPendingDiscrete => Loc.T("Harici GPU seçildi. Değişiklik yeniden başlatmadan sonra etkin olur.");
@@ -372,14 +356,12 @@ public sealed class ShellLabels
     public string ProfileName => Loc.T("Profil adı");
     public string SaveProfile => Loc.T("Profili kaydet");
     public string DeleteProfile => Loc.T("Profili sil");
-    public string ApplyProfile => Loc.T("Profili uygula");
     public string ProfileNameRequired => Loc.T("Profil adı gerekli.");
     public string BuiltInProfileLocked => Loc.T("Fabrika profili silinemez.");
     public string Deleted => Loc.T("Silindi");
     public string DeleteFailed => Loc.T("Silinemedi");
 
     // ---------------------------------------------------------------- hardware report
-    public string HardwareReport => Loc.T("Donanım raporu");
     public string HardwareReportHint => Loc.T("Rapor, ayarları ve saklanan günlükleri içerir. Paylaşmadan önce kişisel bilgiler için dosyayı kontrol edin.");
     public string CopyReport => Loc.T("Sistem raporunu kopyala");
     public string ReportCopied => Loc.T("Donanım raporu panoya kopyalandı.");
@@ -442,9 +424,6 @@ public sealed class ShellLabels
 
     /// <summary>Raised when a fan is confirmed stopped while its die is hot.</summary>
     public string FanStallDetected => Loc.T("Fan durmuş görünüyor: sıcak bir çipte fan dönmüyor. Makineyi kapatıp fanı kontrol edin.");
-
-    /// <summary>"güvenlik tabanı %60" for an anchor that sits on or above a floor.</summary>
-    public string SafetyFloor(int percent) => Loc.T($"güvenlik tabanı %{percent}");
 
     /// <summary>"Sıcaklık 70 °C → fan %55" for the curve preview line.</summary>
     public string CurvePoint(int temperatureC, int percent) => Loc.T($"Sıcaklık {temperatureC} °C → fan %{percent}");
@@ -599,7 +578,6 @@ public sealed class ShellLabels
     public string SystemMemory => Loc.T("Sistem Belleği (RAM)");
 
     public string SystemTemperature => Loc.T("Sistem Sıcaklığı");
-    public string Cores => Loc.T("Çekirdek");
 
     // The row labels carry their colon, as the WPF page wrote them: a label and its figure sit on one line, and the
     // colon is what makes the figure read as the answer rather than as a second label.
@@ -686,7 +664,6 @@ public sealed class ShellLabels
     /// <summary>The same line while an automatic mode owns the deck: the bars are the keyboard, not the palette.</summary>
     public string ZonePreviewAutomatic => Loc.T("Bölgeler klavyenin şu anda gösterdiği rengi gösterir; bu rengi otomatik mod seçiyor, elle seçtiğiniz renk değil.");
     public string WinKeyLock => Loc.T("WinKey Kilidi");
-    public string OpenRgbStatus => Loc.T("OpenRGB durumu");
     public string BacklightTimeoutHint => Loc.T("30 saniye boşta kaldığında aydınlatmayı kapat");
 
     /// <summary>The temp-reactive keyboard card: the title, and the one line that explains what it does.</summary>
@@ -728,7 +705,6 @@ public sealed class ShellLabels
     public string ReactiveSplitEven => Loc.T("Yarı yarıya");
     public string ReactiveSplitBlend => Loc.T("Geçişli");
     public string ReactiveStops => Loc.T("Renk skalası");
-    public string Profile => Loc.T("Profil");
     public string ReactiveCustomHint => Loc.T("Her satır bir sıcaklık ve o sıcaklıktaki renk: klavye soğuktan sıcağa bu renkler arasında geçiş yapar.");
     public string AddReactiveStop => Loc.T("Sıcaklık noktası ekle");
 
@@ -790,12 +766,10 @@ public sealed class ShellLabels
     public string Wear => Loc.T("Aşınma");
     public string FullCharge => Loc.T("Tam Şarj");
     public string Voltage => Loc.T("Pil Gerilimi");
-    public string Chemistry => Loc.T("Kimya");
     public string WearTrend => Loc.T("Aşınma Trendi");
     public string ComponentTemperatures => Loc.T("Bileşen Sıcaklık Matrisi");
     public string Disk1 => Loc.T("Disk 1");
     public string Disk2 => Loc.T("Disk 2");
-    public string BusType => Loc.T("Veri yolu");
     public string StorageDrives => Loc.T("Depolama Sürücüleri");
     public string NoStorageDrives => Loc.T("Depolama bilgisi okunamadı.");
 
@@ -965,7 +939,6 @@ public sealed class ShellLabels
     public string HardwareIssue => Loc.T("Donanım sorunu (rapor hazırlar)");
     public string DiagnosticsGroup => Loc.T("Teşhis ve rapor");
     public string AutoUpdateCheck => Loc.T("Güncellemeleri otomatik denetle");
-    public string Version => Loc.T("Sürüm");
     public string CheckNow => Loc.T("Şimdi denetle");
     public string Update => Loc.T("Güncelle");
     public string ReleaseNotes => Loc.T("Sürüm Notları");
@@ -991,7 +964,6 @@ public sealed class ShellLabels
     public string ReportNotReady => Loc.T("Donanım raporu henüz hazır değil.");
     public string ReportExported(string name) => Loc.T($"Rapor kaydedildi: {name}");
     public string ReportExportFailed(string error) => Loc.T($"Rapor kaydedilemedi: {error}");
-    public string CreateBundle => Loc.T("Tanı paketi oluştur (.zip)");
     public string Backup => Loc.T("Yedekleme");
     public string CreateBackup => Loc.T("Yedekle");
     public string BackupSaved(string name) => Loc.T($"Yedek kaydedildi: {name}");

@@ -1,4 +1,4 @@
-﻿using System.Management;
+﻿using NitroLite.Windows.Core.Hardware;
 
 namespace NitroLite.Core;
 
@@ -116,18 +116,12 @@ public static class HardwareInfoService
 
         try
         {
-            using var s = new ManagementObjectSearcher("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed FROM Win32_Processor");
-            using var r = s.Get();
-            foreach (ManagementObject o in r)
+            foreach (var o in WmiRows.Query("SELECT Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed FROM Win32_Processor"))
             {
-                using (o)
-                {
-                    cpuName = (o["Name"]?.ToString() ?? "").Trim();
-                    cores += Convert.ToInt32(o["NumberOfCores"] ?? 0);
-                    threads += Convert.ToInt32(o["NumberOfLogicalProcessors"] ?? 0);
-                    int clock = Convert.ToInt32(o["MaxClockSpeed"] ?? 0);
-                    if (clock > maxClockMhz) maxClockMhz = clock;
-                }
+                cpuName = (o["Name"]?.ToString() ?? "").Trim();
+                cores += Convert.ToInt32(o["NumberOfCores"] ?? 0);
+                threads += Convert.ToInt32(o["NumberOfLogicalProcessors"] ?? 0);
+                maxClockMhz = Math.Max(maxClockMhz, Convert.ToInt32(o["MaxClockSpeed"] ?? 0));
             }
         }
         catch { }
@@ -135,31 +129,21 @@ public static class HardwareInfoService
         try
         {
             var names = new List<string>();
-            using var s = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController");
-            using var r = s.Get();
-            foreach (ManagementObject o in r)
-            {
-                using (o) names.Add(o["Name"]?.ToString() ?? "");
-            }
+            foreach (var o in WmiRows.Query("SELECT Name FROM Win32_VideoController")) names.Add(o["Name"]?.ToString() ?? "");
             gpu = PickDiscreteGpu(names);
         }
         catch { }
 
         try
         {
-            using var s = new ManagementObjectSearcher("SELECT Capacity, ConfiguredClockSpeed, Speed, SMBIOSMemoryType FROM Win32_PhysicalMemory");
-            using var r = s.Get();
-            foreach (ManagementObject o in r)
+            foreach (var o in WmiRows.Query("SELECT Capacity, ConfiguredClockSpeed, Speed, SMBIOSMemoryType FROM Win32_PhysicalMemory"))
             {
-                using (o)
-                {
-                    modules++;
-                    totalBytes += Convert.ToDouble(o["Capacity"] ?? 0);
-                    int configured = Convert.ToInt32(o["ConfiguredClockSpeed"] ?? 0);
-                    int rated = Convert.ToInt32(o["Speed"] ?? 0);
-                    speed = Math.Max(speed, configured > 0 ? configured : rated);
-                    if (smbiosType == 0) smbiosType = Convert.ToInt32(o["SMBIOSMemoryType"] ?? 0);
-                }
+                modules++;
+                totalBytes += Convert.ToDouble(o["Capacity"] ?? 0);
+                int configured = Convert.ToInt32(o["ConfiguredClockSpeed"] ?? 0);
+                int rated = Convert.ToInt32(o["Speed"] ?? 0);
+                speed = Math.Max(speed, configured > 0 ? configured : rated);
+                if (smbiosType == 0) smbiosType = Convert.ToInt32(o["SMBIOSMemoryType"] ?? 0);
             }
         }
         catch { }

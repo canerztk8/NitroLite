@@ -50,13 +50,6 @@ public sealed class SparklineHistory
         if (_count < _values.Length) _count++;
     }
 
-    /// <summary>Forgets every sample. Used when the backend changes under the window.</summary>
-    public void Clear()
-    {
-        _next = 0;
-        _count = 0;
-    }
-
     /// <summary>The samples, oldest first. A new array each call, so a binding sees a changed value.</summary>
     public IReadOnlyList<double> Snapshot()
     {

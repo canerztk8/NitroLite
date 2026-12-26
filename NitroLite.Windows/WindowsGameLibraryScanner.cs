@@ -102,41 +102,8 @@ public sealed class WindowsGameLibraryScanner : IGameLibraryScanner
     }
 
     /// <summary>The game folders inside each library root: its direct subfolders, minus the ones that are not games.</summary>
-    internal static List<string> ExpandLibraryRoots(IEnumerable<string> roots)
-    {
-        var games = new List<string>();
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = false,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
-        };
-
-        // A root nested in another root (X:\Games\SteamLibrary\...) is a library of its own, not a game of the outer one.
-        var rootList = roots.ToList();
-        var rootSet = new HashSet<string>(rootList.Select(r => r.TrimEnd('\\', '/')), StringComparer.OrdinalIgnoreCase);
-
-        foreach (var root in rootList)
-        {
-            try
-            {
-                foreach (var dir in Directory.EnumerateDirectories(root, "*", options))
-                {
-                    var name = Path.GetFileName(dir);
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    if (rootSet.Contains(dir.TrimEnd('\\', '/'))) continue;
-                    if (NotAGameFolders.Any(skip => name.Equals(skip, StringComparison.OrdinalIgnoreCase))) continue;
-                    games.Add(dir);
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("The game library could not be read", $"{root}: {ex.Message}");
-            }
-        }
-
-        return games.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
+    internal static List<string> ExpandLibraryRoots(IEnumerable<string> roots) =>
+        SteamLibraryPaths.GameFolders(roots, NotAGameFolders, path => path.TrimEnd('\\', '/'));
 
     /// <summary>
     /// The folders that hold many games, one per subfolder: Steam library <c>common</c> folders and the usual per-drive
@@ -216,40 +183,7 @@ public sealed class WindowsGameLibraryScanner : IGameLibraryScanner
     /// The <c>common</c> folder of every Steam library, read from <c>libraryfolders.vdf</c>. A second library on another
     /// drive is only recorded there, so the registry alone would miss it.
     /// </summary>
-    public static List<string> GetSteamLibraryCommonFolders()
-    {
-        var folders = new List<string>();
-
-        foreach (var root in GetSteamRoots())
-        {
-            var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
-            if (!File.Exists(vdf)) continue;
-
-            try
-            {
-                var text = BoundedTextFile.ReadAllText(vdf);
-                foreach (System.Text.RegularExpressions.Match match in
-                         System.Text.RegularExpressions.Regex.Matches(text, "\"(?:path|\\d+)\"\\s+\"([^\"]+)\""))
-                {
-                    var library = match.Groups[1].Value.Replace(@"\\", @"\");
-
-                    // The value is a path out of a text file the user can edit, so it is validated before it becomes
-                    // a directory probe: a relative path would resolve against the working directory, and a UNC path
-                    // would open an SMB session.
-                    if (!SteamLibraryPaths.TryNormalize(library, out var normalized)) continue;
-
-                    var common = Path.Combine(normalized, "steamapps", "common");
-                    if (Directory.Exists(common)) folders.Add(common);
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("The Steam library file could not be read", $"{vdf}: {ex.Message}");
-            }
-        }
-
-        return folders.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-    }
+    public static List<string> GetSteamLibraryCommonFolders() => SteamLibraryPaths.CommonFolders(GetSteamRoots());
 
     /// <summary>The install locations Epic recorded in its own manifests.</summary>
     public static List<string> GetEpicInstallLocations()

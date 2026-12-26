@@ -154,7 +154,7 @@ public sealed class OpenRgbClient : IDisposable
             LastError = null;
             return true;
         }
-        catch (SocketException ex)
+        catch (Exception ex) when (ex is SocketException or IOException)
         {
             LastError = ex.Message;
             Disconnect();
@@ -163,12 +163,6 @@ public sealed class OpenRgbClient : IDisposable
         catch (OperationCanceledException)
         {
             LastError = "OpenRGB bağlantısı zaman aşımına uğradı.";
-            Disconnect();
-            return false;
-        }
-        catch (IOException ex)
-        {
-            LastError = ex.Message;
             Disconnect();
             return false;
         }
@@ -321,13 +315,7 @@ public sealed class OpenRgbClient : IDisposable
             await SendAsync(deviceIndex, type, payload, ct).ConfigureAwait(false);
             return await ReadReplyAsync(type, ct).ConfigureAwait(false);
         }
-        catch (SocketException ex)
-        {
-            LastError = ex.Message;
-            Disconnect();
-            return null;
-        }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is SocketException or IOException)
         {
             LastError = ex.Message;
             Disconnect();
@@ -355,13 +343,7 @@ public sealed class OpenRgbClient : IDisposable
             await SendAsync(deviceIndex, type, payload, ct).ConfigureAwait(false);
             return true;
         }
-        catch (SocketException ex)
-        {
-            LastError = ex.Message;
-            Disconnect();
-            return false;
-        }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is SocketException or IOException)
         {
             LastError = ex.Message;
             Disconnect();
