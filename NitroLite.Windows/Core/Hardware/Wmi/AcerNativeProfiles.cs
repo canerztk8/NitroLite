@@ -56,9 +56,7 @@ internal static class AcerNativeProfiles
     // write path below logs every attempt.
     private static readonly NativeProfileLog.RepeatGate ReadFailures = new();
 
-    /// <summary>The service's current mode, for the host to hand to the hybrid controller. Read-only.</summary>
-    public static Task<OperatingMode?> ReadModeAsync() => ReadAsync();
-
+    /// <summary>The service's current mode. Read-only.</summary>
     internal static async Task<OperatingMode?> ReadAsync()
     {
         var reply = await ExchangeAsync(null).ConfigureAwait(false);

@@ -120,6 +120,29 @@ public partial class MainWindow : Window
     ];
 
     /// <summary>
+    /// Prepares the pages that were not visited yet, one small step per tick, while the window is on screen and the
+    /// user is not doing anything.
+    /// </summary>
+    /// <remarks>
+    /// The first visit used to pay for the whole page — build, bind, template, measure — between the click and the next
+    /// frame, and the window did not answer for that long. Runs only while the window is on screen: a start in the tray
+    /// still builds nothing but the open page.
+    /// </remarks>
+    private readonly DispatcherTimer _preparePagesTimer;
+
+    /// <summary>How long the pointer and the keyboard have to be quiet before a page is prepared.</summary>
+    private const int PrepareQuietMs = 300;
+
+    /// <summary>The pages that have been laid out at least once, by flag: visited, or prepared in the background.</summary>
+    private readonly HashSet<string> _laidOutPages = new(StringComparer.Ordinal);
+
+    /// <summary>True from the moment the controls are live until every page is prepared.</summary>
+    private bool _pagesToPrepare;
+
+    /// <summary>When the user last moved the pointer, turned the wheel or pressed something.</summary>
+    private long _lastInputMs;
+
+    /// <summary>
     /// The last size and position the window had while it was not maximised. Avalonia has no <c>RestoreBounds</c>, so
     /// the numbers are captured on every move and resize and written back when the window is restored.
     /// </summary>
@@ -140,6 +163,9 @@ public partial class MainWindow : Window
         _railSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _railSaveTimer.Tick += (_, _) => SaveRailWidth();
 
+        _preparePagesTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
+        _preparePagesTimer.Tick += (_, _) => PrepareNextPage();
+
         Opened += async (_, _) => await InitializeOnceAsync();
 
         // The header prints the lockup instead of the product name, so the one thing that has to follow a palette
@@ -152,6 +178,11 @@ public partial class MainWindow : Window
         // language or font picker silently changed the setting. The tunnel handler takes the wheel before the control
         // sees it and gives the delta to the page instead.
         AddHandler(PointerWheelChangedEvent, OnPreviewWheel, RoutingStrategies.Tunnel);
+
+        AddHandler(PointerMovedEvent, OnAnyInput, RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, OnAnyInput, RoutingStrategies.Tunnel);
+        AddHandler(PointerWheelChangedEvent, OnAnyInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnAnyInput, RoutingStrategies.Tunnel);
 
         // Minimising is a state change, not a visibility change: IsVisible stays true, so nothing else would notice.
         PropertyChanged += (_, e) =>
@@ -183,6 +214,7 @@ public partial class MainWindow : Window
         teardown.Add(_timer.Stop);
         teardown.Add(_toastTimer.Stop);
         teardown.Add(_railSaveTimer.Stop);
+        teardown.Add(_preparePagesTimer.Stop);
 
         teardown.Add(() =>
         {
@@ -302,6 +334,9 @@ public partial class MainWindow : Window
             var initialize = _viewModel.InitializeAsync();
             await Task.WhenAny(initialize, _viewModel.ControlsReady);
             _timer.Start();
+
+            _pagesToPrepare = true;
+            SyncPagePreparation();
             await initialize;
 
             // The overlay is a second window bound to the same view model, so the two can never disagree about a
@@ -319,24 +354,22 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Puts every scroller inside the page that just opened back at the top.
+    /// Opens the page behind <paramref name="flag"/>: builds it on the first visit and puts its scrollers at the top.
     /// </summary>
     /// <remarks>
-    /// Each page's <see cref="ScrollViewer"/> keeps its offset while it is hidden. That is where the user last left
-    /// it — and it is also why a page came back with its title cut off, because the offset outlived the layout it was
-    /// measured against. Only the visible page is touched, so the page being left keeps its place for the next return.
+    /// Each page's <see cref="ScrollViewer"/> keeps its offset while it is hidden, and that offset was measured against
+    /// a window the page may no longer fill, so a page left scrolled down came back with its title cut off. Only the
+    /// page being opened is touched.
     /// </remarks>
-    private void ResetPageScroll()
+    private void OpenPage(string flag)
     {
-        if (PageHostPages == null) return;
+        // Every navigation raises all five flags; four of them are about pages that are not open.
+        if (_viewModel == null || !Array.Exists(Pages, page => page.Flag == flag && page.IsOpen(_viewModel))) return;
 
-        foreach (var child in PageHostPages.Children)
-        {
-            if (child is not Control { IsEffectivelyVisible: true } page) continue;
+        EnsureCurrentPage();
+        if (!_pages.TryGetValue(flag, out var view)) return;
 
-            foreach (var scroller in page.GetVisualDescendants().OfType<ScrollViewer>())
-                scroller.Offset = default;
-        }
+        foreach (var scroller in view.GetVisualDescendants().OfType<ScrollViewer>()) scroller.Offset = default;
     }
 
     /// <summary>
@@ -344,25 +377,88 @@ public partial class MainWindow : Window
     /// </summary>
     /// <remarks>
     /// The five pages used to be declared in the XAML and built with the window, which meant every card on every page
-    /// was measured and themed at launch while four of the five were never seen. A page appears the first time it is
-    /// asked for and is then kept, and its <see cref="Visual.IsVisible"/> is bound to the same flag the XAML carried,
-    /// so the rest of the shell cannot tell the difference.
+    /// was measured and themed at launch while four of the five were never seen. A page now appears the first time it
+    /// is asked for, or once the window is idle (<see cref="PrepareNextPage"/>), and is then kept.
     /// </remarks>
     private void EnsureCurrentPage()
     {
         if (_viewModel == null || PageHostPages == null) return;
 
-        foreach (var page in Pages)
+        foreach (var (flag, isOpen, create) in Pages)
         {
-            if (!page.IsOpen(_viewModel)) continue;
-            if (_pages.ContainsKey(page.Flag)) return;
+            if (!isOpen(_viewModel)) continue;
 
-            var view = page.Create();
-            view.Bind(IsVisibleProperty, new Binding(page.Flag));
-            _pages[page.Flag] = view;
-            PageHostPages.Children.Add(view);
+            if (!_pages.ContainsKey(flag)) BuildPage(flag, create);
+            _laidOutPages.Add(flag);
             return;
         }
+    }
+
+    /// <summary>
+    /// Builds one page and binds its <see cref="Visual.IsVisible"/> to the flag that opens it, so a page that is not
+    /// open is added hidden.
+    /// </summary>
+    private void BuildPage(string flag, Func<Control> create)
+    {
+        var view = create();
+        view.Bind(IsVisibleProperty, new Binding(flag));
+        _pages[flag] = view;
+        PageHostPages.Children.Add(view);
+    }
+
+    private void OnAnyInput(object? sender, RoutedEventArgs e) => _lastInputMs = Environment.TickCount64;
+
+    /// <summary>Runs the page preparation only while there is a page left to prepare and the window is on screen.</summary>
+    private void SyncPagePreparation()
+    {
+        bool wanted = _pagesToPrepare && IsWindowOnScreen;
+        if (_preparePagesTimer.IsEnabled != wanted) _preparePagesTimer.IsEnabled = wanted;
+    }
+
+    /// <summary>
+    /// Takes one step towards having every page ready: builds the next missing page, or lays out one that was built.
+    /// </summary>
+    /// <remarks>
+    /// Two steps per page rather than one, because each holds the window's thread for its whole length. A failure here
+    /// ends the preparation and nothing else: a page that is not ready is still built by the visit to it.
+    /// </remarks>
+    private void PrepareNextPage()
+    {
+        if (Environment.TickCount64 - _lastInputMs < PrepareQuietMs) return;
+
+        try
+        {
+            foreach (var (flag, _, create) in Pages)
+            {
+                if (_laidOutPages.Contains(flag)) continue;
+
+                if (_pages.TryGetValue(flag, out var view)) LayOutHiddenPage(flag, view);
+                else BuildPage(flag, create);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("A page could not be prepared in the background", ex.Message);
+        }
+
+        _pagesToPrepare = false;
+        SyncPagePreparation();
+    }
+
+    /// <summary>
+    /// Applies the templates of a hidden page and measures it, which Avalonia skips for a control that is not visible.
+    /// </summary>
+    /// <remarks>
+    /// The page is visible only inside this method. The override sits above the binding and is taken off before the
+    /// thread is given back, so no frame is drawn with it and the binding decides again.
+    /// </remarks>
+    private void LayOutHiddenPage(string flag, Control view)
+    {
+        _laidOutPages.Add(flag);
+
+        using (view.SetValue(IsVisibleProperty, true, BindingPriority.Animation))
+            view.UpdateLayout();
     }
 
     /// <summary>
@@ -376,15 +472,11 @@ public partial class MainWindow : Window
     /// </remarks>
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        // A page that comes back keeps the scroll offset it was left at, and that offset was measured against a window
-        // the page no longer fills: returning to a page scrolled down a long card left it scrolled past its own title.
-        // The reset happens on the way in, so the page opens at its top.
         if (e.PropertyName is nameof(MainViewModel.IsModesPage) or nameof(MainViewModel.IsMonitoringPage)
             or nameof(MainViewModel.IsLightingPage) or nameof(MainViewModel.IsBatteryPage)
             or nameof(MainViewModel.IsToolsPage))
         {
-            EnsureCurrentPage();
-            ResetPageScroll();
+            OpenPage(e.PropertyName);
             return;
         }
 
@@ -806,10 +898,6 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Slows the loop down while the window is hidden or minimised. The curve still runs, so the fans still follow the
-    /// temperature; what changes is how often the sensors are read.
-    /// </summary>
-    /// <summary>
     /// Prints the header lockup on the ground the current palette gives it: the ink mark on the paper themes, the
     /// white mark under Dark, Midnight OLED and the rest of the dark set.
     /// </summary>
@@ -825,6 +913,10 @@ public partial class MainWindow : Window
         HeaderLogoPaper.IsVisible = dark;
     }
 
+    /// <summary>
+    /// Slows the loop down while the window is hidden or minimised. The curve still runs, so the fans still follow the
+    /// temperature; what changes is how often the sensors are read.
+    /// </summary>
     private void UpdateTelemetryPollingRate()
     {
         var wanted = PollingInterval(_viewModel?.OsdEnabled == true, IsWindowOnScreen);
@@ -866,6 +958,7 @@ public partial class MainWindow : Window
     {
         if (_viewModel == null) return;
         _viewModel.ChartVisible = IsWindowOnScreen;
+        SyncPagePreparation();
     }
 
     /// <summary>Remembers the size and position the window has while it is not maximised.</summary>

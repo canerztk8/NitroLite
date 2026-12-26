@@ -342,39 +342,4 @@ public sealed class LinuxPlatformSetup : IPlatformSetup
             _ => Loc.T("Kurulum tamamlanamadı; aşağıdaki komutu terminalde çalıştırın.")
         });
     }
-
-    /// <summary>The numeric id of <paramref name="name"/> in an <c>/etc/group</c> file, or null.</summary>
-    public static int? GroupId(string? groupFile, string name)
-    {
-        if (string.IsNullOrEmpty(groupFile)) return null;
-
-        foreach (var raw in groupFile.Split('\n'))
-        {
-            var fields = raw.Trim().Split(':');
-            if (fields.Length < 3 || fields[0] != name) continue;
-            return int.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var gid) ? gid : null;
-        }
-
-        return null;
-    }
-
-    /// <summary>The ids on the <c>Groups:</c> line of <c>/proc/self/status</c>.</summary>
-    public static IReadOnlySet<int> ProcessGroups(string? status)
-    {
-        var groups = new HashSet<int>();
-        if (string.IsNullOrEmpty(status)) return groups;
-
-        foreach (var raw in status.Split('\n'))
-        {
-            var line = raw.Trim();
-            if (!line.StartsWith("Groups:", StringComparison.Ordinal)) continue;
-
-            foreach (var token in line["Groups:".Length..].Split(' ', '\t'))
-            {
-                if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var gid)) groups.Add(gid);
-            }
-        }
-
-        return groups;
-    }
 }

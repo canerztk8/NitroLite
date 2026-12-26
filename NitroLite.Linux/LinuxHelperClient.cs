@@ -186,12 +186,6 @@ public sealed class LinuxHelperClient : IDisposable
         get { lock (_gate) return _lastWriteRefusal; }
     }
 
-    /// <summary>True when the last list answer named <paramref name="path"/>. Never asks the helper.</summary>
-    public bool KnowsPath(string path)
-    {
-        lock (_gate) return _allowed != null && _allowed.Contains(path);
-    }
-
     /// <summary>True when the helper's socket exists, which is when the package (or install.sh --system) set it up.</summary>
     public bool IsInstalled => File.Exists(_socketPath) || IsSocket(_socketPath);
 

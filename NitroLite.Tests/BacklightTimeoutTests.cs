@@ -273,6 +273,27 @@ public class BacklightTimeoutTests
         Assert.False(vm.HasStatus);
     }
 
+    [Fact]
+    public async Task OpeningThePageAgain_WithTheSameAnswer_DoesNotWriteTheSettingsFile()
+    {
+        // The write is flushed to the disk on the window's thread, so one per visit is a stall per visit.
+        var path = TempSettingsPath();
+        var hardware = new StubHardware { Timeout = true };
+        using var vm = await ReadyAsync(hardware, path: path);
+
+        await vm.RefreshBacklightTimeoutAsync();
+        Assert.True(SettingsManager.LoadSettings(path).Settings.BacklightTimeoutEnabled);
+
+        File.Delete(path);
+        await vm.RefreshBacklightTimeoutAsync();
+        Assert.False(File.Exists(path));
+
+        // An answer that did change is still stored.
+        hardware.Timeout = false;
+        await vm.RefreshBacklightTimeoutAsync();
+        Assert.False(SettingsManager.LoadSettings(path).Settings.BacklightTimeoutEnabled);
+    }
+
     // ---------------------------------------------------------------- the choice survives a restart
 
     [Fact]

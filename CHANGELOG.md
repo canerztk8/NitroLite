@@ -22,6 +22,9 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 - After an in-app update NitroLite reopens by itself, and keeps administrator rights when it was running with them.
 - Turning on automatic start without a UAC prompt while NitroLite runs as administrator no longer closes the app. The
   released package crashed while it registered the sign-in task.
+- Opening a page for the first time no longer freezes the window. The pages are prepared in the background once the
+  window is up and nobody is using it, so the first visit is as quick as the later ones.
+- Opening the lighting page no longer writes the settings file when nothing changed.
 
 ### Changed
 

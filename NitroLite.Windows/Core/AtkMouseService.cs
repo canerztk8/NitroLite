@@ -488,9 +488,6 @@ public class AtkMouseService
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CancelIoEx(IntPtr hFile, IntPtr lpOverlapped);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool CancelIo(SafeFileHandle hFile);
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateEvent(IntPtr lpEventAttributes, bool bManualReset, bool bInitialState, string? lpName);
 

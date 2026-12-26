@@ -5550,6 +5550,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             SyncControls(() => BacklightTimeoutOn = on);
 
+            // Read on every visit to the lighting page, and a save is flushed to the disk on this thread.
+            if (_settings.BacklightTimeoutEnabled == on) return;
             _settings.BacklightTimeoutEnabled = on;
             SaveSettings();
             return;

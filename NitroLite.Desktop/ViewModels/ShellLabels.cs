@@ -969,7 +969,6 @@ public sealed class ShellLabels
     public string CheckNow => Loc.T("Şimdi denetle");
     public string Update => Loc.T("Güncelle");
     public string ReleaseNotes => Loc.T("Sürüm Notları");
-    public string ReleaseNotesHint => Loc.T("Bu sürümün GitHub sayfasını tarayıcıda açar");
     public string UpdateCurrent => Loc.T("Sürüm güncel.");
     public string UpdateFound(string version) => Loc.T($"Yeni sürüm: {version}");
     public string UpdateManual => Loc.T("Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.");
@@ -993,9 +992,6 @@ public sealed class ShellLabels
     public string ReportExported(string name) => Loc.T($"Rapor kaydedildi: {name}");
     public string ReportExportFailed(string error) => Loc.T($"Rapor kaydedilemedi: {error}");
     public string CreateBundle => Loc.T("Tanı paketi oluştur (.zip)");
-    public string LastBundle(string name) => Loc.T($"Son paket: {name}");
-    public string BundleCreated(string name) => Loc.T($"Teşhis paketi oluşturuldu: {name}");
-    public string BundleFailed(string error) => Loc.T($"Teşhis paketi oluşturulamadı: {error}");
     public string Backup => Loc.T("Yedekleme");
     public string CreateBackup => Loc.T("Yedekle");
     public string BackupSaved(string name) => Loc.T($"Yedek kaydedildi: {name}");

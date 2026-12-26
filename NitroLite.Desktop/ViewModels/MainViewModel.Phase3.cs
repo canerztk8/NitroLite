@@ -1331,6 +1331,15 @@ public sealed partial class MainViewModel
         Raise(nameof(BatteryVoltageText));
         Raise(nameof(BatteryChemistryText));
         Raise(nameof(WatchdogAvailable));
+        RaiseWearTrendProperties();
+        Raise(nameof(SysTemperatureCardText));
+        Raise(nameof(Disk1TemperatureText));
+        Raise(nameof(Disk2TemperatureText));
+        Raise(nameof(BatteryTemperatureText));
+    }
+
+    private void RaiseWearTrendProperties()
+    {
         Raise(nameof(WearTrendPoints));
         Raise(nameof(WearTrendSummary));
         Raise(nameof(WearTrendNote));
@@ -1339,10 +1348,6 @@ public sealed partial class MainViewModel
         Raise(nameof(HasWearHistory));
         Raise(nameof(WearTrendFirstDate));
         Raise(nameof(WearTrendLastDate));
-        Raise(nameof(SysTemperatureCardText));
-        Raise(nameof(Disk1TemperatureText));
-        Raise(nameof(Disk2TemperatureText));
-        Raise(nameof(BatteryTemperatureText));
     }
 
     private async Task ClearWearHistoryAsync()
@@ -1363,14 +1368,7 @@ public sealed partial class MainViewModel
         }
 
         RefreshWearTrend();
-        Raise(nameof(WearTrendPoints));
-        Raise(nameof(WearTrendSummary));
-        Raise(nameof(WearTrendNote));
-        Raise(nameof(HasWearTrendNote));
-        Raise(nameof(ShowWearTrendChart));
-        Raise(nameof(HasWearHistory));
-        Raise(nameof(WearTrendFirstDate));
-        Raise(nameof(WearTrendLastDate));
+        RaiseWearTrendProperties();
         Status = Labels.ClearHistoryDone;
     }
 

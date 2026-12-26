@@ -81,7 +81,6 @@ public sealed class AppHost : IDisposable
     private readonly INitroKeyListener? _nitroKey;
     private readonly INitroSenseWatcher? _nitroSense;
     private readonly IBatteryHealthService? _batteryHealth;
-    private readonly Task _probeTask;
 
     /// <summary>
     /// The two <see cref="CpuPowerService"/> instances, held so they can be disposed.
@@ -117,7 +116,6 @@ public sealed class AppHost : IDisposable
     private AppHost(PlatformServices services, IDialogService? dialogs)
     {
         _hardware = services.Hardware;
-        _probeTask = services.ProbeTask;
         _nitroKey = services.NitroKey;
         _nitroSense = services.NitroSense;
         _batteryHealth = services.BatteryHealth;
@@ -365,16 +363,6 @@ public sealed class AppHost : IDisposable
     /// </summary>
     internal static AppHost Create(PlatformServices services, IDialogService? dialogs = null) =>
         new(services, dialogs);
-
-    /// <summary>
-    /// Completes when the capability probe has run, successfully or not.
-    /// </summary>
-    /// <remarks>
-    /// The probe starts on the thread pool from the composition root, so the window opens without waiting for it. The
-    /// window awaits this before its first hardware read, which is what keeps a slow probe off the UI thread; a test
-    /// awaits it instead of sleeping, which is what makes the hardware matrix deterministic.
-    /// </remarks>
-    public Task WhenReadyAsync() => _probeTask;
 
     /// <summary>
     /// Builds the platform half only. Used by the window and by the one-shot commands, so a <c>--cli</c> run talks to
