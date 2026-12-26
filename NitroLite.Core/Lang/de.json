@@ -303,6 +303,7 @@
   "Güncelleme indiriliyor… %{0}": "Update wird heruntergeladen… {0} %",
   "Güncelleme iptal edildi.": "Das Update wurde abgebrochen.",
   "Güncelleme kurulamadı: {0}": "Das Update konnte nicht installiert werden: {0}",
+  "Güncelleme kuruldu; NitroLite yeniden açılıyor.": "Das Update ist installiert. NitroLite wird neu gestartet.",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "Das Update ist installiert; starten Sie die App neu, um es zu verwenden.",
   "Güncelleme, Teşhis ve Yedekleme": "Update, Diagnose und Sicherung",
   "Güncellemeleri otomatik denetle": "Automatisch nach Updates suchen",
@@ -946,5 +947,14 @@
   "Windows'un önerdiği denge.": "Die von Windows empfohlene Balance.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Verbraucht mehr Strom; läuft schneller.",
   "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Der Windows-Energiemodus wurde nicht geändert. Wenn der aktive Energiesparplan nicht „Ausbalanciert“ ist, lehnt Windows diese Einstellung eventuell ab (Einstellungen › System › Ein/Aus & Energie).",
-  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Der Acer-Dienst antwortet wieder; die Moduskarten haben sich geändert und Ihre Auswahl wurde nicht übernommen. Wählen Sie den Modus erneut."
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Der Acer-Dienst antwortet wieder; die Moduskarten haben sich geändert und Ihre Auswahl wurde nicht übernommen. Wählen Sie den Modus erneut.",
+  "NitroLite Program Files'a kurulsun mu?": "NitroLite in „Programme“ installieren?",
+  "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.": "NitroLite wird in „Programme“ kopiert, und der automatische Start ohne UAC-Abfrage wird für diese Kopie eingeschaltet. Windows fragt einmal nach der Administratorfreigabe. Ihre Einstellungen bleiben erhalten, der bisherige Ordner wird nicht gelöscht, eine Verknüpfung wird auf dem Desktop angelegt und NitroLite wird neu geöffnet.",
+  "NitroLite Program Files'a kuruluyor…": "NitroLite wird in „Programme“ installiert…",
+  "NitroLite Program Files'a kuruldu; yeniden açılıyor.": "NitroLite wurde in „Programme“ installiert und wird neu geöffnet.",
+  "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.": "NitroLite wurde in „Programme“ installiert, der automatische Start konnte aber nicht eingeschaltet werden. Versuchen Sie den Schalter in der installierten Kopie erneut.",
+  "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite wurde in „Programme“ installiert. Beenden Sie diese Kopie und öffnen Sie NitroLite aus „Programme“.",
+  "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Die Administratorfreigabe wurde nicht erteilt. NitroLite wurde nicht installiert.",
+  "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Der NitroLite-Ordner in „Programme“ kann ohne Administratorrechte geändert werden oder ließ sich nicht prüfen. Der automatische Start wurde nicht eingeschaltet.",
+  "NitroLite Program Files'a kurulamadı.": "NitroLite konnte nicht in „Programme“ installiert werden."
 }

@@ -10,6 +10,19 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ## [Unreleased]
 
+### Added
+
+- When NitroLite runs from a folder your account can change and you turn on automatic start without a UAC prompt, it
+  offers to install itself into Program Files: one administrator approval copies it there, registers the sign-in task for
+  that copy and adds a desktop shortcut, then NitroLite reopens from there. Settings are kept and the old folder is not
+  deleted.
+
+### Fixed
+
+- After an in-app update NitroLite reopens by itself, and keeps administrator rights when it was running with them.
+- Turning on automatic start without a UAC prompt while NitroLite runs as administrator no longer closes the app. The
+  released package crashed while it registered the sign-in task.
+
 ### Changed
 
 - The on-screen display shows the GPU fan speed next to the CPU fan speed. Thanks to @vanes430 for the suggestion (#28).

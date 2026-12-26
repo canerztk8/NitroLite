@@ -841,6 +841,32 @@ public static class UpdateService
             throw new InvalidDataException("The staging folder is not a NitroLite staging folder.");
         }
 
+        return InstallPackage(staging, installDirectory, expectedDigests, awaitHealthyStart: true);
+    }
+
+    /// <summary>
+    /// Copies the package's own files from a running install into <paramref name="installDirectory"/>, with the same
+    /// two-phase commit as an update. Nothing else in the source folder is copied, and a package file the source does
+    /// not have is skipped; NitroLite.exe is required.
+    /// </summary>
+    /// <remarks>
+    /// No pending-update marker is left: the build being copied is the one that is running, so there is no unproven
+    /// build to roll back from.
+    /// </remarks>
+    public static string InstallCopy(string sourceDirectory, string installDirectory)
+    {
+        static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+        if (string.Equals(Normalize(sourceDirectory), Normalize(installDirectory), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The source and the install folder are the same.");
+
+        return InstallPackage(sourceDirectory, installDirectory, expectedDigests: null, awaitHealthyStart: false);
+    }
+
+    private static string InstallPackage(
+        string staging, string installDirectory, IReadOnlyDictionary<string, string>? expectedDigests,
+        bool awaitHealthyStart)
+    {
         var target = Path.Combine(installDirectory, "NitroLite.exe");
 
         // Only the package's own files, by their allowlisted names. Enumerating the folder instead copied whatever
@@ -960,7 +986,12 @@ public static class UpdateService
 
         // The previous executable is now the only build known to start on this machine. The marker keeps it from
         // being swept until the new one reports itself healthy; see RecordStartupAttempt.
-        if (IsUsable(target + ".old")) WritePendingAttempts(installDirectory, 0);
+        if (!awaitHealthyStart)
+        {
+            TryDelete(PendingMarkerPath(installDirectory));
+            TryDelete(target + ".old");
+        }
+        else if (IsUsable(target + ".old")) WritePendingAttempts(installDirectory, 0);
 
         return target;
     }

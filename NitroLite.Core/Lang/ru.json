@@ -303,6 +303,7 @@
   "Güncelleme indiriliyor… %{0}": "Загрузка обновления… {0} %",
   "Güncelleme iptal edildi.": "Обновление отменено.",
   "Güncelleme kurulamadı: {0}": "Не удалось установить обновление: {0}",
+  "Güncelleme kuruldu; NitroLite yeniden açılıyor.": "Обновление установлено. NitroLite перезапускается.",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "Обновление установлено; перезапустите приложение, чтобы его использовать.",
   "Güncelleme, Teşhis ve Yedekleme": "Обновление, диагностика и резервная копия",
   "Güncellemeleri otomatik denetle": "Проверять обновления автоматически",
@@ -946,5 +947,14 @@
   "Windows'un önerdiği denge.": "Баланс, рекомендованный Windows.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Потребляет больше энергии; работает быстрее.",
   "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Режим питания Windows не изменился. Если активная схема электропитания не «Сбалансированная», Windows может отклонить эту настройку (Параметры › Система › Питание).",
-  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Служба Acer снова отвечает; карточки режимов изменились, и ваш выбор не применён. Выберите режим ещё раз."
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Служба Acer снова отвечает; карточки режимов изменились, и ваш выбор не применён. Выберите режим ещё раз.",
+  "NitroLite Program Files'a kurulsun mu?": "Установить NitroLite в Program Files?",
+  "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.": "NitroLite будет скопирован в Program Files, и для этой копии включится автозапуск без запроса UAC. Windows один раз запросит подтверждение администратора. Настройки сохранятся, текущая папка не удаляется, на рабочий стол добавится ярлык, и NitroLite откроется заново.",
+  "NitroLite Program Files'a kuruluyor…": "Установка NitroLite в Program Files…",
+  "NitroLite Program Files'a kuruldu; yeniden açılıyor.": "NitroLite установлен в Program Files и открывается заново.",
+  "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.": "NitroLite установлен в Program Files, но включить автозапуск не удалось. Попробуйте переключатель ещё раз в установленной копии.",
+  "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite установлен в Program Files. Закройте эту копию и откройте NitroLite из Program Files.",
+  "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Подтверждение администратора не получено. NitroLite не установлен.",
+  "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Папку NitroLite в Program Files можно изменить без прав администратора, или её не удалось проверить. Автозапуск не включён.",
+  "NitroLite Program Files'a kurulamadı.": "Не удалось установить NitroLite в Program Files."
 }

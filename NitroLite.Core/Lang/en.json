@@ -303,6 +303,7 @@
   "Güncelleme indiriliyor… %{0}": "Downloading update… {0}%",
   "Güncelleme iptal edildi.": "The update was cancelled.",
   "Güncelleme kurulamadı: {0}": "The update could not be installed: {0}",
+  "Güncelleme kuruldu; NitroLite yeniden açılıyor.": "The update is installed. NitroLite is reopening.",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "The update is installed; restart the app to use it.",
   "Güncelleme, Teşhis ve Yedekleme": "Update, diagnostics and backup",
   "Güncellemeleri otomatik denetle": "Check for updates automatically",
@@ -946,5 +947,14 @@
   "Windows'un önerdiği denge.": "Windows' recommended balance.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Uses more power; runs faster.",
   "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "The Windows power mode did not change. If the active power plan is not Balanced, Windows may refuse this setting (Settings › System › Power).",
-  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "The Acer service is answering again; the mode cards changed and your choice was not applied. Pick the mode again."
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "The Acer service is answering again; the mode cards changed and your choice was not applied. Pick the mode again.",
+  "NitroLite Program Files'a kurulsun mu?": "Install NitroLite into Program Files?",
+  "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.": "NitroLite will be copied into Program Files and automatic start without a UAC prompt will be turned on for that copy. Windows will ask for administrator approval once. Your settings are kept, the current folder is not deleted, a shortcut is added to the desktop and NitroLite reopens.",
+  "NitroLite Program Files'a kuruluyor…": "Installing NitroLite into Program Files…",
+  "NitroLite Program Files'a kuruldu; yeniden açılıyor.": "NitroLite was installed into Program Files. It is reopening.",
+  "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.": "NitroLite was installed into Program Files, but automatic start could not be turned on. Try the switch again from the installed copy.",
+  "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite was installed into Program Files. Exit this copy and open NitroLite from Program Files.",
+  "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Administrator approval was not given. NitroLite was not installed.",
+  "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "The NitroLite folder in Program Files can be changed without administrator rights or could not be checked. Automatic start was not turned on.",
+  "NitroLite Program Files'a kurulamadı.": "NitroLite could not be installed into Program Files."
 }

@@ -303,6 +303,7 @@
   "Güncelleme indiriliyor… %{0}": "अपडेट डाउनलोड हो रहा है… {0}%",
   "Güncelleme iptal edildi.": "अपडेट रद्द कर दिया गया।",
   "Güncelleme kurulamadı: {0}": "अपडेट इंस्टॉल नहीं हो सका: {0}",
+  "Güncelleme kuruldu; NitroLite yeniden açılıyor.": "अपडेट इंस्टॉल हो गया। NitroLite फिर से खुल रहा है।",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "अपडेट इंस्टॉल हो गया; इसका उपयोग करने के लिए ऐप को पुनः आरंभ करें।",
   "Güncelleme, Teşhis ve Yedekleme": "अपडेट, निदान और बैकअप",
   "Güncellemeleri otomatik denetle": "अपडेट की जाँच स्वतः करें",
@@ -946,5 +947,14 @@
   "Windows'un önerdiği denge.": "Windows द्वारा सुझाया गया संतुलन।",
   "Daha çok güç kullanır; daha hızlı çalışır.": "अधिक बिजली लगती है; तेज़ चलता है।",
   "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Windows पावर मोड नहीं बदला। यदि सक्रिय पावर प्लान संतुलित नहीं है, तो Windows यह सेटिंग अस्वीकार कर सकता है (सेटिंग › सिस्टम › पावर)।",
-  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Acer सेवा फिर से जवाब दे रही है; मोड कार्ड बदल गए हैं और आपका चयन लागू नहीं हुआ। मोड फिर से चुनें।"
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Acer सेवा फिर से जवाब दे रही है; मोड कार्ड बदल गए हैं और आपका चयन लागू नहीं हुआ। मोड फिर से चुनें।",
+  "NitroLite Program Files'a kurulsun mu?": "NitroLite को Program Files में इंस्टॉल करें?",
+  "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.": "NitroLite को Program Files में कॉपी किया जाएगा और उस कॉपी के लिए बिना UAC संकेत वाला स्वतः प्रारंभ चालू किया जाएगा। Windows एक बार व्यवस्थापक अनुमति माँगेगा। आपकी सेटिंग बनी रहेंगी, मौजूदा फ़ोल्डर हटाया नहीं जाएगा, डेस्कटॉप पर एक शॉर्टकट जोड़ा जाएगा और NitroLite फिर से खुलेगा।",
+  "NitroLite Program Files'a kuruluyor…": "NitroLite को Program Files में इंस्टॉल किया जा रहा है…",
+  "NitroLite Program Files'a kuruldu; yeniden açılıyor.": "NitroLite को Program Files में इंस्टॉल कर दिया गया है। यह फिर से खुल रहा है।",
+  "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.": "NitroLite को Program Files में इंस्टॉल कर दिया गया, पर स्वतः प्रारंभ चालू नहीं हो सका। इंस्टॉल की गई कॉपी से स्विच फिर आज़माएँ।",
+  "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite को Program Files में इंस्टॉल कर दिया गया है। इस कॉपी को बंद करें और Program Files से NitroLite खोलें।",
+  "Yönetici onayı verilmedi; NitroLite kurulmadı.": "व्यवस्थापक अनुमति नहीं दी गई। NitroLite इंस्टॉल नहीं हुआ।",
+  "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Program Files का NitroLite फ़ोल्डर बिना व्यवस्थापक अधिकार के बदला जा सकता है या जाँचा नहीं जा सका। स्वतः प्रारंभ चालू नहीं किया गया।",
+  "NitroLite Program Files'a kurulamadı.": "NitroLite को Program Files में इंस्टॉल नहीं किया जा सका।"
 }

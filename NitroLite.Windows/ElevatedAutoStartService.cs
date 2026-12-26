@@ -20,9 +20,11 @@ public sealed class ElevatedAutoStartService : IAutoStartService
 {
     private readonly ElevatedStartupService _service;
     private readonly Func<bool> _repairLegacyRunEntry;
+    private readonly ProgramFilesInstaller? _installer;
 
     /// <summary>The real Task Scheduler entry.</summary>
-    public ElevatedAutoStartService() : this(new ElevatedStartupService())
+    public ElevatedAutoStartService()
+        : this(new ElevatedStartupService(), installer: new ProgramFilesInstaller())
     {
     }
 
@@ -31,8 +33,10 @@ public sealed class ElevatedAutoStartService : IAutoStartService
     /// <paramref name="repairLegacyRunEntry"/> replaces the one step that writes the Run key; a test passes a script
     /// so that neither the task store nor the registry is touched.
     /// </summary>
-    public ElevatedAutoStartService(ElevatedStartupService service, Func<bool>? repairLegacyRunEntry = null)
+    public ElevatedAutoStartService(ElevatedStartupService service, Func<bool>? repairLegacyRunEntry = null,
+        ProgramFilesInstaller? installer = null)
     {
+        _installer = installer;
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _repairLegacyRunEntry = repairLegacyRunEntry ?? RepairLegacyRunEntry;
 
@@ -103,4 +107,12 @@ public sealed class ElevatedAutoStartService : IAutoStartService
 
     /// <inheritdoc />
     public bool IsPlainFallbackSafe() => _service.IsPlainFallbackSafe();
+
+    /// <inheritdoc />
+    public bool CanInstallToProgramFiles => _installer?.CanInstall == true;
+
+    /// <inheritdoc />
+    public Task<ProgramFilesInstallResult> InstallToProgramFilesAsync(CancellationToken cancellationToken = default) =>
+        _installer?.InstallAsync(cancellationToken)
+        ?? Task.FromResult(new ProgramFilesInstallResult(ProgramFilesInstallOutcome.Failed, null));
 }

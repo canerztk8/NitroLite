@@ -310,6 +310,32 @@ public static class DirectoryTrust
     public static bool IsAdministratorOnly(string? executablePath, out string? reason) =>
         IsTrusted(executablePath, TrustLevel.AdministratorsOnly, FileSystemAccessReader.Instance, out reason);
 
+    /// <summary>
+    /// <see cref="IsAdministratorOnly(string)"/> asked of a folder about to receive an install: nobody but an
+    /// administrator may change it, add a file to it, or remove or re-permission it or anything above it.
+    /// </summary>
+    public static bool IsDirectoryAdministratorOnly(string directory, out string? reason) =>
+        IsDirectoryAdministratorOnly(directory, FileSystemAccessReader.Instance, out reason);
+
+    /// <summary>The rule with a scripted descriptor source, for the tests.</summary>
+    internal static bool IsDirectoryAdministratorOnly(string directory, IAccessReader reader, out string? reason) =>
+        WalkFolders(Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)), TrustLevel.AdministratorsOnly,
+            null, reader, out reason);
+
+    /// <summary>
+    /// <see cref="IsExecutableTrusted(string)"/> with <paramref name="userSid"/> as the user, for an elevated process
+    /// acting for someone else: a prompt answered with another account's password leaves the token's own SID useless.
+    /// </summary>
+    internal static bool IsExecutableTrustedFor(string executablePath, string userSid, IAccessReader? reader = null) =>
+        IsTrusted(executablePath, TrustLevel.UserOrSystem,
+            new ForUser(reader ?? FileSystemAccessReader.Instance, userSid), out _);
+
+    private sealed class ForUser(IAccessReader inner, string userSid) : IAccessReader
+    {
+        public string? CurrentUserSid => userSid;
+        public AccessSnapshot? Read(string path, bool directory) => inner.Read(path, directory);
+    }
+
     /// <summary>The rule with a scripted descriptor source, for the tests.</summary>
     internal static bool IsExecutableTrusted(string? executablePath, IAccessReader reader, out string? reason) =>
         IsTrusted(executablePath, TrustLevel.UserOrSystem, reader, out reason);
@@ -373,7 +399,14 @@ public static class DirectoryTrust
         // own folder for the right to add a file beside it. Every folder above is read for the rights that would
         // remove or re-permission the folder below it, and each folder below the root is also read for a right to
         // delete, rename or re-permission itself.
-        string? directory = Path.GetDirectoryName(full);
+        return WalkFolders(Path.GetDirectoryName(full), level, userSid, reader, out reason);
+    }
+
+    /// <summary>The folder half of the walk: <paramref name="directory"/>, then every folder above it.</summary>
+    private static bool WalkFolders(
+        string? directory, TrustLevel level, string? userSid, IAccessReader reader, out string? reason)
+    {
+        reason = null;
         bool immediate = true;
 
         while (directory != null)

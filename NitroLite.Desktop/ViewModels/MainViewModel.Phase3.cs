@@ -1758,9 +1758,10 @@ public sealed partial class MainViewModel
     /// <remarks>
     /// Every path that cannot install ends at the release page rather than at a dead button: a development build, a
     /// Linux build, a check that found nothing, and a release published without a digest all open the page the user
-    /// can act on. The new build is on disk when this succeeds, but this process is still running the old one, so the
-    /// card asks for a restart instead of relaunching — a relaunch would race the single-instance guard and the new
-    /// process would exit on finding the old one still holding it.
+    /// can act on. The new build is on disk when this succeeds, but this process is still running the old one, so a
+    /// successful install ends with <see cref="RestartRequest"/>: the replacement waits for the single-instance slot
+    /// this copy gives up on its way out, and one started by an elevated copy keeps the administrator token. Without a
+    /// hook, or when the app is still here afterwards, the card asks the user to restart.
     /// </remarks>
     private async Task UpdateNowAsync()
     {
@@ -1799,6 +1800,7 @@ public sealed partial class MainViewModel
         _updateCts = new CancellationTokenSource();
         IsUpdateInstalling = true;
         UpdateStatus = Labels.UpdateDownloading;
+        var installed = false;
 
         try
         {
@@ -1819,6 +1821,7 @@ public sealed partial class MainViewModel
             }
 
             UpdateStatus = Labels.UpdateInstalled;
+            installed = true;
         }
         catch (Exception ex)
         {
@@ -1833,6 +1836,31 @@ public sealed partial class MainViewModel
             IsUpdateInstalling = false;
             _updateBusy = false;
         }
+
+        // After the finally, so the exit never starts with an install still marked as running.
+        if (installed) await RestartAfterUpdateAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// Asks the shell for the restart that puts the installed build on screen. UpdateNowCommand stays disabled until
+    /// this returns, so the handover cannot be overtaken by a second install.
+    /// </summary>
+    private async Task RestartAfterUpdateAsync()
+    {
+        if (RestartRequest == null) return;
+
+        UpdateStatus = Labels.UpdateRestarting;
+        try
+        {
+            await RestartRequest().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The restart after the update could not be requested", ex.Message);
+        }
+
+        // Still running: either the replacement did not start, or the exit is already queued and nobody will read this.
+        UpdateStatus = Labels.UpdateInstalled;
     }
 
     private void OpenReleaseNotes()
@@ -2059,12 +2087,6 @@ public sealed partial class MainViewModel
             }
 
             if (BatteryLimitAvailable && !BatteryLimitOn) BatteryLimitOn = true;
-
-            if (OnboardingAutoStartAvailable && _onboardingAutoStartOn && _autoStart != null)
-            {
-                try { await _autoStart.EnableAsync().ConfigureAwait(true); }
-                catch (Exception ex) { AppLog.Warn("Autostart could not be enabled", ex.Message); }
-            }
         }
 
         _settings.OnboardingCompleted = true;
@@ -2072,6 +2094,10 @@ public sealed partial class MainViewModel
 
         _showOnboarding = false;
         RaiseOnboardingProperties();
+
+        // After the walkthrough is saved and closed, through the same path as the settings switch: a refusal for the
+        // location offers the same install, and the restart it ends with must find the walkthrough done.
+        if (applyRecommended && _onboardingAutoStartOn) await ApplyAutoStartAsync(true).ConfigureAwait(true);
     }
 
     private void RaiseOnboardingProperties()

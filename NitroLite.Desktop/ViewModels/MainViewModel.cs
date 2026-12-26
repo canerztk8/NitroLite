@@ -7594,6 +7594,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public Func<Task>? RestartRequest { get; set; }
 
     /// <summary>
+    /// Restarts as the executable at the given path. Set by the shell, like <see cref="RestartRequest"/>; used after an
+    /// install into Program Files.
+    /// </summary>
+    public Func<string, Task>? RelaunchRequest { get; set; }
+
+    /// <summary>
     /// The restart the last language change asked for.
     /// </summary>
     /// <remarks>
@@ -9639,17 +9645,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_autoStart == null) return;
 
+        // An install is under way and owns both the switch and the status line.
+        if (_programFilesInstallBusy)
+        {
+            SyncControls(() => AutoStartOn = false);
+            return;
+        }
+
         try
         {
             bool ok = enable
                 ? await _autoStart.EnableAsync().ConfigureAwait(true)
                 : await _autoStart.DisableAsync().ConfigureAwait(true);
+            if (_programFilesInstallBusy) return;
+
+            var refusal = _autoStart.LastRefusal;
 
             // A refusal the user can fix says how; the issue 11 owner ran the app out of Downloads and was told only
             // that autostart "could not be changed".
             AutoStartStatus = ok
                 ? (enable ? Labels.AutoStartEnabled : Labels.AutoStartDisabled)
-                : _autoStart.LastRefusal switch
+                : refusal switch
                 {
                     AutoStartRefusal.DownloadOrTempFolder => Labels.AutoStartRefusedDownloadFolder,
                     AutoStartRefusal.WritableFolder => Labels.AutoStartRefusedWritableFolder,
@@ -9665,17 +9681,94 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // The click itself can be what finds out (a service with no up-front check), so a location refusal also
             // opens the way to the plain sign-in row, but only where that entry is safe. After the refresh, which
             // recomputes the flag from the preflight.
-            if (!ok && _autoStart.LastRefusal is AutoStartRefusal.DownloadOrTempFolder
-                    or AutoStartRefusal.WritableFolder or AutoStartRefusal.UserWritableFolder
-                && _autoStart.IsPlainFallbackSafe())
+            bool refusedForLocation = !ok && refusal is AutoStartRefusal.DownloadOrTempFolder
+                or AutoStartRefusal.WritableFolder or AutoStartRefusal.UserWritableFolder;
+            if (refusedForLocation && _autoStart.IsPlainFallbackSafe())
             {
                 SetElevatedBlockedByLocation(true);
             }
+
+            if (refusedForLocation && enable) await OfferProgramFilesInstallAsync().ConfigureAwait(true);
         }
         catch (Exception ex)
         {
             AppLog.Warn("Autostart could not be changed", ex.ToString());
             AutoStartStatus = Labels.AutoStartFailed;
+        }
+    }
+
+    private bool _programFilesInstallBusy;
+
+    /// <summary>
+    /// The way out of a location refusal: asks, installs into Program Files behind one elevation prompt, and restarts
+    /// as that copy. A "no", or a copy that cannot install itself, leaves the refusal on screen.
+    /// </summary>
+    private async Task OfferProgramFilesInstallAsync()
+    {
+        if (_autoStart == null || _dialogs == null || _programFilesInstallBusy
+            || !_autoStart.CanInstallToProgramFiles)
+        {
+            return;
+        }
+
+        _programFilesInstallBusy = true;
+        try
+        {
+            if (!await _dialogs.ConfirmAsync(Labels.ProgramFilesInstallTitle, Labels.ProgramFilesInstallConfirm)
+                    .ConfigureAwait(true))
+            {
+                return;
+            }
+
+            AutoStartStatus = Labels.ProgramFilesInstalling;
+
+            ProgramFilesInstallResult result;
+            try
+            {
+                result = await _autoStart.InstallToProgramFilesAsync().ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The install into Program Files failed", ex.ToString());
+                result = new ProgramFilesInstallResult(ProgramFilesInstallOutcome.Failed, null);
+            }
+
+            // Read back first: the refresh writes its own status lines, and the outcome has to be the one that stays.
+            await RefreshAutoStartAsync().ConfigureAwait(true);
+            await RefreshRunAtStartupAsync().ConfigureAwait(true);
+
+            bool installed = result.Outcome is ProgramFilesInstallOutcome.Installed
+                or ProgramFilesInstallOutcome.InstalledWithoutAutoStart;
+            AutoStartStatus = result.Outcome switch
+            {
+                ProgramFilesInstallOutcome.Installed => Labels.ProgramFilesInstalled,
+                ProgramFilesInstallOutcome.InstalledWithoutAutoStart => Labels.ProgramFilesInstalledWithoutAutoStart,
+                ProgramFilesInstallOutcome.Cancelled => Labels.ProgramFilesCancelled,
+                ProgramFilesInstallOutcome.UnsafeFolder => Labels.ProgramFilesUnsafeFolder,
+                _ => Labels.ProgramFilesFailed
+            };
+            if (!installed) return;
+
+            if (RelaunchRequest != null && result.ExecutablePath is { } executable)
+            {
+                try
+                {
+                    await RelaunchRequest(executable).ConfigureAwait(true);
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("The installed copy could not be started", ex.Message);
+                }
+            }
+
+            // Still running: either the installed copy did not start, or the exit is queued and nobody will read this.
+            AutoStartStatus = result.Outcome == ProgramFilesInstallOutcome.Installed
+                ? Labels.ProgramFilesOpenInstalled
+                : Labels.ProgramFilesInstalledWithoutAutoStart;
+        }
+        finally
+        {
+            _programFilesInstallBusy = false;
         }
     }
 

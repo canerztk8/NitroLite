@@ -27,7 +27,7 @@ namespace NitroLite.Desktop;
 internal static class Program
 {
     /// <summary>
-    /// The flag the shell passes to the copy it starts when the user changes the language.
+    /// The flag the shell passes to the copy it starts for a restart: a language change or an installed update.
     /// </summary>
     /// <remarks>
     /// It changes one thing: the single-instance slot is waited for instead of being treated as a duplicate launch.
@@ -42,6 +42,17 @@ internal static class Program
         // First, before any file is opened: the helper and the one-shot commands below return early, and both write
         // the data folder and the log. Elevated, they would leave behind files the window cannot write.
         UserDataFileProtection.Current = new NitroLite.Windows.Core.WindowsUserDataFileProtection();
+
+        // The elevated half of "install into Program Files". No window and no single-instance slot: the copy that asked
+        // for it is still running and waits for the exit code.
+        if (args.Contains(NitroLite.Core.ProgramFilesInstaller.InstallArgument))
+        {
+            int code = NitroLite.Core.ProgramFilesInstaller.TryParseRequest(args, out var userSid)
+                ? new NitroLite.Core.ProgramFilesInstaller().RunElevatedStep(userSid)
+                : NitroLite.Core.ProgramFilesInstaller.ExitInvalidRequest;
+            AppLog.Flush();
+            return code;
+        }
 
         // The elevated WMI helper is a second process of this same executable, started with Verb = "runas". It is
         // decided before Avalonia is touched: a worker that started a window would put a second NitroLite on the
@@ -151,8 +162,11 @@ internal static class Program
         // path waits for the slot instead of treating the wait as a duplicate launch.
         var restarting = args.Any(a => string.Equals(a, RestartArgument, StringComparison.OrdinalIgnoreCase));
 
+        // The bound is well above a normal exit. The old copy still has to end a game session and hand the fans back, and
+        // a hardware call that hangs can hold that for many seconds; giving up while it is on its way out would leave the
+        // user with no NitroLite at all.
         using var guard = restarting
-            ? SingleInstanceGuard.AcquireWhenFree(TimeSpan.FromSeconds(20))
+            ? SingleInstanceGuard.AcquireWhenFree(TimeSpan.FromSeconds(60))
             : SingleInstanceGuard.Acquire();
 
         if (!guard.IsFirstInstance)

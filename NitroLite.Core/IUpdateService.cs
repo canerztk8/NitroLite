@@ -143,8 +143,8 @@ public interface IUpdateService
     /// </summary>
     /// <remarks>
     /// The new build is on disk when this returns success, but this process is still running the old one, so the
-    /// caller tells the user to restart rather than trying to relaunch itself. A relaunch would race the
-    /// single-instance guard: the new process would find the old one still holding it and exit.
+    /// caller restarts the app afterwards. The installer does not relaunch anything itself: the restart has to go
+    /// through the shell's clean exit, which hands the fans back and frees the single-instance slot.
     /// </remarks>
     Task<UpdateInstallResult> InstallAsync(
         UpdateCheckResult result, IProgress<double>? progress = null, CancellationToken cancellationToken = default);

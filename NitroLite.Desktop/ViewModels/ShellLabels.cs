@@ -158,6 +158,25 @@ public sealed class ShellLabels
     public string AutoStartRegistrationRemoved => Loc.T(
         "Oturum açılışında NitroLite'ı yönetici olarak başlatan bir kayıt kaldırıldı: hedefi güvenilir bulunmadı (yönetici olmayan biri tarafından değiştirilebiliyor ya da denetlenemedi). Otomatik başlatmayı yeniden açabilirsiniz; bu klasörden açılamıyorsa NitroLite'ı Program Files gibi yalnız yöneticilerin değiştirebileceği bir klasöre kurun.");
 
+    public string ProgramFilesInstallTitle => Loc.T(
+        "NitroLite Program Files'a kurulsun mu?");
+    public string ProgramFilesInstallConfirm => Loc.T(
+        "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.");
+    public string ProgramFilesInstalling => Loc.T(
+        "NitroLite Program Files'a kuruluyor…");
+    public string ProgramFilesInstalled => Loc.T(
+        "NitroLite Program Files'a kuruldu; yeniden açılıyor.");
+    public string ProgramFilesInstalledWithoutAutoStart => Loc.T(
+        "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.");
+    public string ProgramFilesOpenInstalled => Loc.T(
+        "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.");
+    public string ProgramFilesCancelled => Loc.T(
+        "Yönetici onayı verilmedi; NitroLite kurulmadı.");
+    public string ProgramFilesUnsafeFolder => Loc.T(
+        "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.");
+    public string ProgramFilesFailed => Loc.T(
+        "NitroLite Program Files'a kurulamadı.");
+
     public string AutoRefreshRate => Loc.T("Pilde otomatik 60 Hz'e düşür");
     public string RefreshRateLowered => Loc.T("Pil gücünde panel 60 Hz'e düşürüldü.");
     public string RefreshRateRestored => Loc.T("Prize takıldı, önceki yenileme hızı geri getirildi.");
@@ -958,6 +977,7 @@ public sealed class ShellLabels
     public string UpdateProgress(double fraction) =>
         Loc.T($"Güncelleme indiriliyor… %{Math.Round(fraction * 100)}");
     public string UpdateInstalled => Loc.T("Güncelleme kuruldu; uygulamayı yeniden başlatın.");
+    public string UpdateRestarting => Loc.T("Güncelleme kuruldu; NitroLite yeniden açılıyor.");
     /// <summary>The status after the user cancelled the install from the card.</summary>
     public string UpdateCancelled => Loc.T("Güncelleme iptal edildi.");
     /// <summary>The card's button that cancels the install in progress.</summary>

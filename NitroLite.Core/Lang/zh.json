@@ -303,6 +303,7 @@
   "Güncelleme indiriliyor… %{0}": "正在下载更新… {0}%",
   "Güncelleme iptal edildi.": "更新已取消。",
   "Güncelleme kurulamadı: {0}": "无法安装更新：{0}",
+  "Güncelleme kuruldu; NitroLite yeniden açılıyor.": "更新已安装。NitroLite 正在重新打开。",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "更新已安装；请重启应用以使用新版本。",
   "Güncelleme, Teşhis ve Yedekleme": "更新、诊断与备份",
   "Güncellemeleri otomatik denetle": "自动检查更新",
@@ -946,5 +947,14 @@
   "Windows'un önerdiği denge.": "Windows 推荐的平衡。",
   "Daha çok güç kullanır; daha hızlı çalışır.": "耗电更多，运行更快。",
   "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Windows 电源模式未更改。如果当前电源计划不是“平衡”，Windows 可能会拒绝此设置（设置 › 系统 › 电源）。",
-  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Acer 服务已恢复响应；模式卡片已更改，您的选择未应用。请重新选择模式。"
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Acer 服务已恢复响应；模式卡片已更改，您的选择未应用。请重新选择模式。",
+  "NitroLite Program Files'a kurulsun mu?": "将 NitroLite 安装到 Program Files？",
+  "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.": "NitroLite 将复制到 Program Files，并为该副本开启无 UAC 提示的自动启动。Windows 会请求一次管理员批准。您的设置会保留，当前文件夹不会被删除，桌面上会添加一个快捷方式，NitroLite 会重新打开。",
+  "NitroLite Program Files'a kuruluyor…": "正在将 NitroLite 安装到 Program Files…",
+  "NitroLite Program Files'a kuruldu; yeniden açılıyor.": "NitroLite 已安装到 Program Files，正在重新打开。",
+  "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.": "NitroLite 已安装到 Program Files，但无法开启自动启动。请在已安装的副本中再次尝试该开关。",
+  "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite 已安装到 Program Files。请退出此副本，并从 Program Files 打开 NitroLite。",
+  "Yönetici onayı verilmedi; NitroLite kurulmadı.": "未获得管理员批准。NitroLite 未安装。",
+  "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Program Files 中的 NitroLite 文件夹无需管理员权限即可更改，或无法检查。未开启自动启动。",
+  "NitroLite Program Files'a kurulamadı.": "无法将 NitroLite 安装到 Program Files。"
 }

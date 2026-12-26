@@ -16,6 +16,17 @@ protected your PC" prompt does not appear. `scoop update nitrolite` picks up new
    **[Releases](https://github.com/canerztk8/NitroLite/releases/latest)** page.
 2. Extract it to a **permanent folder**, for example `C:\Users\<you>\Programs\NitroLite`. Not Downloads: "start with
    Windows" remembers where the program lives.
+
+   **Start automatically with administrator rights** only works from a folder that administrators alone can change,
+   such as `C:\Program Files\NitroLite`. Extract the zip straight there, or copy the files there; do not move them,
+   because moved files keep their old owner and are refused. From that folder, the in-app update needs NitroLite to be
+   running with administrator rights.
+
+   You do not have to copy the files yourself: turning that switch on from a folder your account can change offers to
+   install NitroLite into `C:\Program Files\NitroLite` after one administrator approval, and adds a desktop shortcut.
+   The old folder stays; delete it yourself once the installed copy works. The offer is made only by the released
+   `NitroLite.exe`, not from a folder another account can write to.
+
 3. Open `NitroLite.exe`. There is no installer and nothing else to install; the .NET runtime is inside the program.
 4. If Windows says "**Windows protected your PC**", click **More info → Run anyway**. Why it says that, and how to check
    the file yourself: **[Why SmartScreen warns](https://github.com/canerztk8/NitroLite/wiki/Why-SmartScreen-warns)**.

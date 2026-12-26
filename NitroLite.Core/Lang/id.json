@@ -303,6 +303,7 @@
   "Güncelleme indiriliyor… %{0}": "Mengunduh pembaruan… {0}%",
   "Güncelleme iptal edildi.": "Pembaruan dibatalkan.",
   "Güncelleme kurulamadı: {0}": "Pembaruan tidak dapat dipasang: {0}",
+  "Güncelleme kuruldu; NitroLite yeniden açılıyor.": "Pembaruan sudah terpasang. NitroLite dibuka ulang.",
   "Güncelleme kuruldu; uygulamayı yeniden başlatın.": "Pembaruan sudah terpasang; mulai ulang aplikasi untuk menggunakannya.",
   "Güncelleme, Teşhis ve Yedekleme": "Pembaruan, diagnostik, dan cadangan",
   "Güncellemeleri otomatik denetle": "Periksa pembaruan secara otomatis",
@@ -946,5 +947,14 @@
   "Windows'un önerdiği denge.": "Keseimbangan yang direkomendasikan Windows.",
   "Daha çok güç kullanır; daha hızlı çalışır.": "Memakai lebih banyak daya; berjalan lebih cepat.",
   "Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).": "Mode daya Windows tidak berubah. Jika rencana daya aktif bukan Seimbang, Windows mungkin menolak pengaturan ini (Pengaturan › Sistem › Daya).",
-  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Layanan Acer merespons lagi; kartu mode berubah dan pilihan Anda tidak diterapkan. Pilih mode lagi."
+  "Acer servisi yeniden yanıt veriyor; mod kartları değişti ve seçimin uygulanmadı. Modu yeniden seç.": "Layanan Acer merespons lagi; kartu mode berubah dan pilihan Anda tidak diterapkan. Pilih mode lagi.",
+  "NitroLite Program Files'a kurulsun mu?": "Pasang NitroLite ke Program Files?",
+  "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.": "NitroLite akan disalin ke Program Files dan mulai otomatis tanpa permintaan UAC akan diaktifkan untuk salinan itu. Windows akan meminta persetujuan administrator satu kali. Pengaturan Anda tetap ada, folder saat ini tidak dihapus, pintasan ditambahkan ke desktop, dan NitroLite dibuka kembali.",
+  "NitroLite Program Files'a kuruluyor…": "Memasang NitroLite ke Program Files…",
+  "NitroLite Program Files'a kuruldu; yeniden açılıyor.": "NitroLite telah dipasang ke Program Files dan sedang dibuka kembali.",
+  "NitroLite Program Files'a kuruldu, ancak otomatik başlatma açılamadı. Kurulan kopyadan anahtarı tekrar açmayı deneyin.": "NitroLite telah dipasang ke Program Files, tetapi mulai otomatis tidak dapat diaktifkan. Coba sakelarnya lagi dari salinan yang terpasang.",
+  "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite telah dipasang ke Program Files. Keluar dari salinan ini dan buka NitroLite dari Program Files.",
+  "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Persetujuan administrator tidak diberikan. NitroLite tidak dipasang.",
+  "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Folder NitroLite di Program Files dapat diubah tanpa hak administrator atau tidak dapat diperiksa. Mulai otomatis tidak diaktifkan.",
+  "NitroLite Program Files'a kurulamadı.": "NitroLite tidak dapat dipasang ke Program Files."
 }

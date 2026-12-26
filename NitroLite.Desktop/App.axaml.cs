@@ -99,6 +99,7 @@ public partial class App : Application, IDisposable
                     desktop.Shutdown();
                 }));
             _host.ViewModel.RestartRequest = () => lifecycle.RestartAsync(StartReplacement);
+            _host.ViewModel.RelaunchRequest = path => lifecycle.RestartAsync(() => StartReplacement(path));
 
             // A copy started in a second user session (fast user switching) shares the fans and the EC with the copy in
             // the first session, which owns the machine-wide slot. This one shows the machine but does not write to it.
@@ -287,9 +288,11 @@ public partial class App : Application, IDisposable
     /// <remarks>
     /// Called before the exit and never after it: a process cannot start its successor once it has gone.
     /// </remarks>
-    private static bool StartReplacement()
+    private static bool StartReplacement() => StartReplacement(Environment.ProcessPath);
+
+    /// <summary>The same, starting the copy at <paramref name="exe"/>: the one just installed.</summary>
+    private static bool StartReplacement(string? exe)
     {
-        var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe))
         {
             AppLog.Warn("No executable was found to restart");
@@ -301,6 +304,7 @@ public partial class App : Application, IDisposable
             using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
             {
                 Arguments = Program.RestartArgument,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
                 UseShellExecute = true
             });
 

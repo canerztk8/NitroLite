@@ -223,52 +223,19 @@ public sealed class ElevatedStartupService
             serviceObject = Activator.CreateInstance(comType);
             if (serviceObject == null) return "the Task Scheduler COM server could not be created";
 
-            dynamic service = serviceObject;
-            service.Connect();
+            // Late-bound on purpose, not `dynamic`: see ComLateBinding for what `dynamic` does in the trimmed package.
+            ComLateBinding.Call(serviceObject, "Connect");
 
-            dynamic folder = service.GetFolder("\\");
-            dynamic definition = service.NewTask(0); // TASK_CREATE
-
-            definition.RegistrationInfo.Author = "NitroLite";
-            definition.RegistrationInfo.Description = "NitroLite elevated auto-start (optional)";
-
-            dynamic principal = definition.Principal;
-            principal.UserId = userId;
-            principal.LogonType = 3; // TASK_LOGON_INTERACTIVE_TOKEN
-            principal.RunLevel = 1;  // TASK_RUNLEVEL_HIGHEST
-
-            dynamic trigger = definition.Triggers.Create(9); // TASK_TRIGGER_LOGON
-            trigger.UserId = userId;
-            trigger.Enabled = true;
-
-            dynamic settings = definition.Settings;
-            settings.MultipleInstances = 2; // TASK_INSTANCES_IGNORE_NEW
-            settings.DisallowStartIfOnBatteries = false;
-            settings.StopIfGoingOnBatteries = false;
-            settings.AllowHardTerminate = true;
-            settings.StartWhenAvailable = false;
-            settings.RunOnlyIfNetworkAvailable = false;
-            settings.AllowDemandStart = true;
-            settings.Enabled = true;
-            settings.Hidden = false;
-            settings.RunOnlyIfIdle = false;
-            settings.WakeToRun = false;
-            // PT0S is "no limit". Without it Windows terminates the task after 72 hours of runtime.
-            settings.ExecutionTimeLimit = "PT0S";
-            settings.Priority = 7;
-            settings.IdleSettings.StopOnIdleEnd = false;
-            settings.IdleSettings.RestartOnIdle = false;
-
-            dynamic action = definition.Actions.Create(0); // TASK_ACTION_EXEC
-            action.Path = executablePath;
-            action.Arguments = arguments;
+            object folder = ComLateBinding.Call(serviceObject, "GetFolder", "\\")!;
+            object definition = BuildComDefinition(serviceObject, executablePath, arguments, userId);
 
             // 6 = TASK_CREATE_OR_UPDATE, 3 = TASK_LOGON_INTERACTIVE_TOKEN.
-            folder.RegisterTaskDefinition(taskName, definition, 6, userId, null, 3);
+            ComLateBinding.Call(folder, "RegisterTaskDefinition", taskName, definition, 6, userId, null, 3);
             return null;
         }
         catch (Exception ex)
         {
+            if (ex is System.Reflection.TargetInvocationException { InnerException: { } inner }) ex = inner;
             return $"{ex.GetType().Name}: {ex.Message}";
         }
         finally
@@ -278,6 +245,49 @@ public sealed class ElevatedStartupService
                 try { Marshal.FinalReleaseComObject(serviceObject); } catch { /* already released */ }
             }
         }
+    }
+
+    /// <summary>Fills in a new task definition on a connected Task Scheduler. Registers nothing.</summary>
+    internal static object BuildComDefinition(object service, string executablePath, string arguments, string userId)
+    {
+        object definition = ComLateBinding.Call(service, "NewTask", 0)!; // TASK_CREATE
+
+        object info = ComLateBinding.Get(definition, "RegistrationInfo");
+        ComLateBinding.Set(info, "Author", "NitroLite");
+        ComLateBinding.Set(info, "Description", "NitroLite elevated auto-start (optional)");
+
+        object principal = ComLateBinding.Get(definition, "Principal");
+        ComLateBinding.Set(principal, "UserId", userId);
+        ComLateBinding.Set(principal, "LogonType", 3); // TASK_LOGON_INTERACTIVE_TOKEN
+        ComLateBinding.Set(principal, "RunLevel", 1);  // TASK_RUNLEVEL_HIGHEST
+
+        object trigger = ComLateBinding.Call(ComLateBinding.Get(definition, "Triggers"), "Create", 9)!; // TASK_TRIGGER_LOGON
+        ComLateBinding.Set(trigger, "UserId", userId);
+        ComLateBinding.Set(trigger, "Enabled", true);
+
+        object settings = ComLateBinding.Get(definition, "Settings");
+        ComLateBinding.Set(settings, "MultipleInstances", 2); // TASK_INSTANCES_IGNORE_NEW
+        ComLateBinding.Set(settings, "DisallowStartIfOnBatteries", false);
+        ComLateBinding.Set(settings, "StopIfGoingOnBatteries", false);
+        ComLateBinding.Set(settings, "AllowHardTerminate", true);
+        ComLateBinding.Set(settings, "StartWhenAvailable", false);
+        ComLateBinding.Set(settings, "RunOnlyIfNetworkAvailable", false);
+        ComLateBinding.Set(settings, "AllowDemandStart", true);
+        ComLateBinding.Set(settings, "Enabled", true);
+        ComLateBinding.Set(settings, "Hidden", false);
+        ComLateBinding.Set(settings, "RunOnlyIfIdle", false);
+        ComLateBinding.Set(settings, "WakeToRun", false);
+        // PT0S is "no limit". Without it Windows terminates the task after 72 hours of runtime.
+        ComLateBinding.Set(settings, "ExecutionTimeLimit", "PT0S");
+        ComLateBinding.Set(settings, "Priority", 7);
+        object idle = ComLateBinding.Get(settings, "IdleSettings");
+        ComLateBinding.Set(idle, "StopOnIdleEnd", false);
+        ComLateBinding.Set(idle, "RestartOnIdle", false);
+
+        object action = ComLateBinding.Call(ComLateBinding.Get(definition, "Actions"), "Create", 0)!; // TASK_ACTION_EXEC
+        ComLateBinding.Set(action, "Path", executablePath);
+        ComLateBinding.Set(action, "Arguments", arguments);
+        return definition;
     }
 
     /// <summary>

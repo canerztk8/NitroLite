@@ -289,11 +289,18 @@ internal static class Phase3Fakes
         /// <summary>What the next install answers. Null means the refusal a non-packaged build gives.</summary>
         public UpdateInstallResult? InstallResult { get; set; }
 
+        /// <summary>When set, the install throws this instead of answering.</summary>
+        public Exception? InstallError { get; set; }
+
+        /// <summary>False for a test that reads the final status: a late progress callback would overwrite it.</summary>
+        public bool ReportsProgress { get; set; } = true;
+
         public Task<UpdateInstallResult> InstallAsync(
             UpdateCheckResult result, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
         {
             InstallAttempts++;
-            progress?.Report(1);
+            if (ReportsProgress) progress?.Report(1);
+            if (InstallError != null) return Task.FromException<UpdateInstallResult>(InstallError);
             return Task.FromResult(InstallResult ?? UpdateInstallResult.Fail("not packaged"));
         }
 

@@ -57,6 +57,28 @@ public enum AutoStartRegistration
     Removed = 3
 }
 
+/// <summary>How an install into Program Files ended.</summary>
+public enum ProgramFilesInstallOutcome
+{
+    /// <summary>The copy is in Program Files and the sign-in entry points at it.</summary>
+    Installed,
+
+    /// <summary>The copy is in Program Files, but the sign-in entry could not be registered.</summary>
+    InstalledWithoutAutoStart,
+
+    /// <summary>The user said No to the elevation prompt. Nothing was changed.</summary>
+    Cancelled,
+
+    /// <summary>The install folder can be changed without an administrator, so nothing was registered.</summary>
+    UnsafeFolder,
+
+    /// <summary>The install did not complete.</summary>
+    Failed
+}
+
+/// <summary>The outcome, and the installed executable when there is one to start.</summary>
+public sealed record ProgramFilesInstallResult(ProgramFilesInstallOutcome Outcome, string? ExecutablePath);
+
 public interface IAutoStartService
 {
     /// <summary>True when the sign-in entry is registered right now.</summary>
@@ -104,4 +126,13 @@ public interface IAutoStartService
     /// that account to this one. Answered without changing anything; false by default.
     /// </summary>
     bool IsPlainFallbackSafe() => false;
+
+    /// <summary>True when this copy can offer to install itself where the elevated entry is allowed.</summary>
+    bool CanInstallToProgramFiles => false;
+
+    /// <summary>
+    /// Copies NitroLite into Program Files behind one elevation prompt and registers the sign-in entry for that copy.
+    /// </summary>
+    Task<ProgramFilesInstallResult> InstallToProgramFilesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ProgramFilesInstallResult(ProgramFilesInstallOutcome.Failed, null));
 }
