@@ -187,7 +187,12 @@ public class ChaosAndConcurrencyTests
         var settings = new AppSettings();
 
         using var openRgb = new OpenRgbClient(port: 1);
-        using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
+
+        // The same controller Create builds, with the pause before each read-back a tenth as long. It stays a real
+        // timer wait rather than a completed task, because the commands have to overlap for this test to mean anything.
+        using var controller = new LinuxSysfsHardwareController(
+            fs, new LinuxCapabilityProbe(fs, Catalog()).Probe(),
+            new ReadBackPolicy(settings, interval => Task.Delay(interval / 10)), openRgb);
 
         const int Rounds = 50;
 

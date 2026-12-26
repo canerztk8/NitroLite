@@ -71,7 +71,7 @@ foreach ($p in 'NitroLite.Desktop\obj\Release\net10.0-windows\win-x64', 'NitroLi
 New-Item -ItemType Directory -Path $stage | Out-Null
 
 if (-not $SkipTests) {
-    Invoke-Step 'Tests' { dotnet test NitroLite.Tests/NitroLite.Tests.csproj -c Release --nologo -v q }
+    Invoke-Step 'Tests' { & (Join-Path $PSScriptRoot 'test.ps1') }
 }
 
 Invoke-Step "NitroLite (self-contained single file, runtime $RuntimeVersion)" {

@@ -914,7 +914,12 @@ public class HardwareMatrixAndChaosTests
         var settings = new AppSettings();
 
         using var openRgb = new OpenRgbClient(port: 1);
-        using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
+
+        // The same controller Create builds, except for the pause before each read-back: that pause gives a real EC
+        // time to apply a value, the fake tree applies it at once, and over a hundred cycles it was over a minute.
+        using var controller = new LinuxSysfsHardwareController(
+            fs, new LinuxCapabilityProbe(fs, Catalog()).Probe(),
+            new ReadBackPolicy(settings, _ => Task.CompletedTask), openRgb);
         using var chaos = new ChaosHardwareDecorator(controller, seed: 20261118);
         using var vm = CreateViewModel(settings, chaos, controller.Capabilities, TempSettingsPath(), rescan: null);
 
