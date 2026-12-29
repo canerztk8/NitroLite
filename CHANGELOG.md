@@ -8,10 +8,12 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
-## [Unreleased]
+## [1.4.24] - 2026-12-29
 
 ### Added
 
+- The log's fault records now say how busy the processor and graphics card were, and when a lost reading returns, which
+  commands went out just before it (#3).
 - When NitroLite runs from a folder your account can change and you turn on automatic start without a UAC prompt, it
   offers to install itself into Program Files: one administrator approval copies it there, registers the sign-in task for
   that copy and adds a desktop shortcut, then NitroLite reopens from there. Settings are kept and the old folder is not
@@ -19,12 +21,20 @@ Releases before 1.2.6 are described on the [Releases](https://github.com/canerzt
 
 ### Fixed
 
+- Operating modes on the Nitro V 16 ANV16-I31 (BIOS 1.05), whose firmware refuses the WMI mode command, are now written
+  to the embedded controller (issue #29). NitroLite asks the controller which modes it has, offers only those, and
+  counts a change only when the controller reports the new mode back. Not yet confirmed on that hardware. The hardware
+  report shows the controller's protocol version, mode capability and reported mode.
 - After an in-app update NitroLite reopens by itself, and keeps administrator rights when it was running with them.
 - Turning on automatic start without a UAC prompt while NitroLite runs as administrator no longer closes the app. The
   released package crashed while it registered the sign-in task.
+- The settings page now says when "Start in the tray at Windows startup" is on but no automatic start option is: that
+  switch alone never started NitroLite.
 - Opening a page for the first time no longer freezes the window. The pages are prepared in the background once the
   window is up and nobody is using it, so the first visit is as quick as the later ones.
 - Opening the lighting page no longer writes the settings file when nothing changed.
+- A fan the hardware reads as stopped is shown as `0 RPM`. `-- RPM` now means only that nothing read the fan, and a
+  speed worked out from a fan percentage is no longer shown as a reading (#3).
 
 ### Changed
 
