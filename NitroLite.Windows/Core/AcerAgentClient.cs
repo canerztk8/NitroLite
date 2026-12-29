@@ -1005,6 +1005,8 @@ public class AcerAgentClient : IDisposable
             CpuFanSpeed = ToInt(cpuRpm ?? 0),
             GpuFanSpeed = ToInt(gpuRpm ?? 0),
             IsFanRpmMeasured = cpuRpm is >= 0 and <= int.MaxValue && gpuRpm is >= 0 and <= int.MaxValue,
+            IsCpuFanRpmRead = cpuRpm is >= 0 and <= int.MaxValue,
+            IsGpuFanRpmRead = gpuRpm is >= 0 and <= int.MaxValue,
             SysFanSpeed = ReadInt(obj, "SYS1_FANSPEED"),
             CpuUsage = ReadDouble(obj, "CPU_USAGE"),
             GpuUsage = ReadDouble(obj, "GPU1_USAGE"),

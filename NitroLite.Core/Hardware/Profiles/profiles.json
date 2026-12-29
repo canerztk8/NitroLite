@@ -168,6 +168,29 @@
       "notes": "Nitro V chassis with a 16-inch panel. Sensor ids are the firmware-wide enum and are not measured on this model."
     },
     {
+      "id": "nitro-v-16-anv16-i31",
+      "match": {
+        "modelCodes": [
+          "ANV16-I31"
+        ]
+      },
+      "sensors": {
+        "supported": true,
+        "verified": false,
+        "cpuTempSensor": 1,
+        "cpuFanRpmSensor": 2,
+        "sys1TempSensor": 3,
+        "gpuFanRpmSensor": 6,
+        "gpuTempSensor": 10
+      },
+      "maxFanRpm": {
+        "cpu": 7000,
+        "gpu": 7000
+      },
+      "unsupportedMethods": [],
+      "notes": "Issue 29. Sensor ids are copied from the ANV16-41 and are not measured on this model. The fan ceilings are what this model showed before this entry existed; the report measured 6268 RPM at Max."
+    },
+    {
       "id": "nitro-v-16-anv16s-41",
       "match": {
         "modelCodes": [

@@ -348,9 +348,8 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     /// </para>
     /// <para>
     /// <see cref="MonitorData.IsFanRpmMeasured"/> is true only when <em>both</em> tachometers answered with status
-    /// zero. The stall watchdog judges the two fans together, so a sample with one real reading and one derived one
-    /// would compare a measurement against a guess; a half-measured sample therefore falls back to the derived
-    /// speeds for both and leaves the watchdog in standby.
+    /// zero, so a half-measured sample leaves the stall watchdog in standby. The page shows each fan on its own
+    /// (<see cref="MonitorData.CpuFanReading"/>).
     /// </para>
     /// </summary>
     public async Task<MonitorData?> GetMonitorDataAsync()
@@ -415,7 +414,9 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
 
         return BuildMonitorData(
             data, layout, snapshot?.MaxCpuFanRpm ?? 0, snapshot?.MaxGpuFanRpm ?? 0,
-            tachometerConfirmed: tachometerConfirmed);
+            tachometerConfirmed: tachometerConfirmed,
+            // The probe has finished and confirmed nothing: these ids were answered and found wrong.
+            probeRefuted: !tachometerConfirmed && _sensorProbeDone);
     }
 
     /// <summary>
@@ -470,13 +471,21 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     /// </para>
     /// </summary>
     public static MonitorData BuildMonitorData(
-        JsonObject data, SensorLayout layout, int maxCpuFanRpm, int maxGpuFanRpm, bool? tachometerConfirmed = null)
+        JsonObject data, SensorLayout layout, int maxCpuFanRpm, int maxGpuFanRpm, bool? tachometerConfirmed = null,
+        bool probeRefuted = false)
     {
         var sensors = data["sensors"] as JsonObject;
 
         int? cpuRpm = layout.Supported ? PlausibleRpm(ReadSensorValue(sensors, SensorDiscovery.CpuFanRpm)) : null;
         int? gpuRpm = layout.Supported ? PlausibleRpm(ReadSensorValue(sensors, SensorDiscovery.GpuFanRpm)) : null;
-        bool measured = (tachometerConfirmed ?? layout.Verified) && cpuRpm.HasValue && gpuRpm.HasValue;
+        bool confirmed = tachometerConfirmed ?? layout.Verified;
+        bool measured = confirmed && cpuRpm.HasValue && gpuRpm.HasValue;
+
+        // A parked fan cannot confirm its own sensor id, so while the probe is still undecided a 0 the firmware
+        // answered with a good status is shown as read. The watchdog still waits for the confirmation.
+        bool Read(int? rpm) => rpm.HasValue && (confirmed || (rpm == 0 && !probeRefuted));
+        bool cpuRead = Read(cpuRpm);
+        bool gpuRead = Read(gpuRpm);
 
         // The temperatures are still published on an unverified layout — an unlisted model's readings are useful, and
         // hiding them would leave the page blank on every machine the table does not name. What the flag carries is
@@ -498,10 +507,12 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
 
             IsTemperatureMeasured = temperaturesConfirmed,
 
-            CpuFanSpeed = measured ? cpuRpm!.Value : DeriveRpm(ReadInt(data, "cpuFanPercent") ?? 0, maxCpuFanRpm),
-            GpuFanSpeed = measured ? gpuRpm!.Value : DeriveRpm(ReadInt(data, "gpuFanPercent") ?? 0, maxGpuFanRpm),
+            CpuFanSpeed = cpuRead ? cpuRpm!.Value : DeriveRpm(ReadInt(data, "cpuFanPercent") ?? 0, maxCpuFanRpm),
+            GpuFanSpeed = gpuRead ? gpuRpm!.Value : DeriveRpm(ReadInt(data, "gpuFanPercent") ?? 0, maxGpuFanRpm),
 
-            IsFanRpmMeasured = measured
+            IsFanRpmMeasured = measured,
+            IsCpuFanRpmRead = cpuRead,
+            IsGpuFanRpmRead = gpuRead
         };
     }
 

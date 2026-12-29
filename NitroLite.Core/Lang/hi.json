@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "Windows डिफ़ॉल्ट",
   "Windows açılışında otomatik çalıştır": "Windows स्टार्टअप पर स्वचालित रूप से चलाएँ",
   "Windows açılışında tepside başlat": "Windows स्टार्टअप पर ट्रे में शुरू करें",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "NitroLite अभी साइन-इन पर शुरू नहीं होता। यह विकल्प केवल विंडो को ट्रे में खोलता है; इसे शुरू करने के लिए ऊपर कोई स्वचालित शुरुआत विकल्प भी चालू करें।",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Windows पावर प्लान में प्रोसेसर क्लॉक व्यवहार। आक्रामक उच्चतम आवृत्ति तक जाता है, कुशल boost चालू रखता है, अक्षम आधार क्लॉक पर रहता है।",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Windows फ़ोल्डर की फ़ाइलें गेम के रूप में नहीं जोड़ी जा सकतीं।",
   "Windows pil tasarrufu": "Windows बैटरी सेवर",

@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "Predefinição do Windows",
   "Windows açılışında otomatik çalıştır": "Executar automaticamente no arranque do Windows",
   "Windows açılışında tepside başlat": "Iniciar no tabuleiro do sistema com o Windows",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "O NitroLite não está a iniciar com a sessão. Esta opção apenas abre a janela no tabuleiro do sistema; para o iniciar, ative também uma opção de arranque automático acima.",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Comportamento do relógio do processador no plano de energia do Windows. Agressivo sobe até à frequência máxima, Eficiente mantém o Boost ativado, Desativado fica na frequência base.",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Os ficheiros da pasta Windows não podem ser adicionados como jogos.",
   "Windows pil tasarrufu": "Poupança de bateria do Windows",

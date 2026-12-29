@@ -182,7 +182,7 @@ public class DesktopViewModelTests
     }
 
     [Fact]
-    public async Task Telemetry_WithoutATachometer_ReportsDerivedRpm()
+    public async Task Telemetry_WithoutATachometer_ShowsNoRpm()
     {
         var (vm, controller) = Create(Nitro16WithoutTachometer());
         using var _ = vm;
@@ -194,11 +194,10 @@ public class DesktopViewModelTests
         Assert.False(vm.FanRpmMeasured);
         Assert.Equal(vm.Labels.Derived, vm.FanRpmSourceText);
 
-        // 60 % of the profile's 6200 RPM ceiling and 50 % of 6000, not a measurement.
-        Assert.Equal(LinuxSysfsHardwareController.DeriveRpm(60, 6200), vm.CpuFanRpm);
-        Assert.Equal(LinuxSysfsHardwareController.DeriveRpm(50, 6000), vm.GpuFanRpm);
-        Assert.Equal(3720, vm.CpuFanRpm);
-        Assert.Equal(3000, vm.GpuFanRpm);
+        // The backend still derives a figure from the percentage; nothing read a fan, so none is shown.
+        Assert.Null(vm.CpuFanRpm);
+        Assert.Null(vm.GpuFanRpm);
+        Assert.Equal("-- RPM", vm.CpuFanRpmText);
     }
 
     // ---------------------------------------------------------------- 2. operating modes
@@ -397,7 +396,7 @@ public class DesktopViewModelTests
         await vm.RefreshTelemetryAsync();
 
         Assert.Equal(0, vm.CpuTemperature);
-        Assert.Equal(0, vm.CpuFanRpm);
+        Assert.Null(vm.CpuFanRpm);
     }
 
     [Fact]

@@ -862,6 +862,8 @@ public sealed class ShellLabels
     public string StartupAndIntegration => Loc.T("Başlangıç ve Entegrasyon");
     public string RunAtStartup => Loc.T("Windows açılışında otomatik çalıştır");
     public string StartMinimized => Loc.T("Windows açılışında tepside başlat");
+    public string StartupNotRegisteredHint => Loc.T(
+        "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.");
     public string AtkMouseIntegration => Loc.T("ATK Fare Entegrasyonu");
 
     /// <summary>The one word the startup card adds to a row, in brackets after its title.</summary>

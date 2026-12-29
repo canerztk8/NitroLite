@@ -12,6 +12,9 @@ namespace NitroLite.Tests;
 /// </summary>
 public sealed class AcerEcModeTests
 {
+    /// <summary>The table of a board with all five modes.</summary>
+    private static readonly IReadOnlyList<OperatingMode> Five = AcerEcModeProtocol.ModesFor(5);
+
     // ---------------------------------------------------------------- the frames
 
     [Theory]
@@ -22,7 +25,7 @@ public sealed class AcerEcModeTests
     [InlineData(OperatingMode.Eco, 4)]
     public void EachMode_BuildsItsExactFrame(OperatingMode mode, byte ecMode)
     {
-        Assert.True(AcerEcModeProtocol.TryBuildSetMode(mode, out var report));
+        Assert.True(AcerEcModeProtocol.TryBuildSetMode(mode, Five, out var report));
 
         var expected = new byte[65];
         new byte[] { 0xA0, 0x00, 0xA0, 0x01, 0x00, 0x01, ecMode }.CopyTo(expected, 0);
@@ -37,7 +40,7 @@ public sealed class AcerEcModeTests
     [InlineData(255)]
     public void AModeOutsideTheTable_HasNoFrame(int value)
     {
-        Assert.False(AcerEcModeProtocol.TryBuildSetMode((OperatingMode)value, out var report));
+        Assert.False(AcerEcModeProtocol.TryBuildSetMode((OperatingMode)value, Five, out var report));
         Assert.Empty(report);
     }
 
@@ -64,7 +67,7 @@ public sealed class AcerEcModeTests
     [InlineData(4, OperatingMode.Eco)]
     public void AModeReply_IsRead(byte ecMode, OperatingMode expected)
     {
-        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(ecMode), out var mode, out var error), error);
+        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(ecMode), Five, out var mode, out var error), error);
         Assert.Equal(expected, mode);
     }
 
@@ -76,33 +79,33 @@ public sealed class AcerEcModeTests
     [Fact]
     public void TheNumbers_AreTheOnesARealControllerReported()
     {
-        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(2), out var afterPipeDefault, out _));
+        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(2), Five, out var afterPipeDefault, out _));
         Assert.Equal(OperatingMode.Default, afterPipeDefault);
-        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(0), out var atTheRaisedLimit, out _));
+        Assert.True(AcerEcModeProtocol.TryReadMode(Reply(0), Five, out var atTheRaisedLimit, out _));
         Assert.Equal(OperatingMode.Turbo, atTheRaisedLimit);
 
-        Assert.True(AcerEcModeProtocol.TryBuildSetMode(OperatingMode.Turbo, out var raisesTheLimit));
+        Assert.True(AcerEcModeProtocol.TryBuildSetMode(OperatingMode.Turbo, Five, out var raisesTheLimit));
         Assert.Equal(0, raisesTheLimit[6]);
     }
 
     [Fact]
     public void ABadReply_IsNotAMode()
     {
-        Assert.False(AcerEcModeProtocol.TryReadMode(null, out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(new byte[5], out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(new byte[65], out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, statusLow: 1), out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, statusHigh: 0xA0), out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, command: 0), out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(5), out _, out _));
-        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(6), out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(null, Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(new byte[5], Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(new byte[65], Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, statusLow: 1), Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, statusHigh: 0xA0), Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(4, command: 0), Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(5), Five, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(Reply(6), Five, out _, out _));
         var otherReport = Reply(4);
         otherReport[0] = 0xA4;
-        Assert.False(AcerEcModeProtocol.TryReadMode(otherReport, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(otherReport, Five, out _, out _));
         // The command is a 16-bit word: 0x0101 is another command, not this one.
         var wideCommand = Reply(4);
         wideCommand[4] = 1;
-        Assert.False(AcerEcModeProtocol.TryReadMode(wideCommand, out _, out _));
+        Assert.False(AcerEcModeProtocol.TryReadMode(wideCommand, Five, out _, out _));
     }
 
     [Theory]
@@ -130,7 +133,9 @@ public sealed class AcerEcModeTests
         /// <summary>How many questions after a set still answer with the old mode.</summary>
         public int LateBy { get; set; }
         public List<byte[]> Requests { get; } = new();
-        public int Sets => Requests.Count(r => r[5] == 0x01);
+        public int Sets => Requests.Count(r => r[3] == 0x01 && r[5] == 0x01);
+        /// <summary>The requests about the mode itself, without the version and capability questions.</summary>
+        public List<byte[]> ModeRequests => Requests.Where(r => r[3] == 0x01).ToList();
         /// <summary>How many questions are answered with "not ready" first.</summary>
         public int BusyFor { get; set; }
         private byte? _pending;
@@ -140,6 +145,14 @@ public sealed class AcerEcModeTests
             Requests.Add((byte[])request.Clone());
             error = Silent ? "no answer" : null;
             if (Silent) return null;
+            // Spec 1.6 and a capability of all five modes, like the AN16-61.
+            if (request[3] == 0x00)
+            {
+                var about = Reply(command: 0);
+                if (request[5] == 0x00) { about[5] = 1; about[6] = 6; }
+                else { about[5] = 5; about[7] = 5; }
+                return about;
+            }
             if (request[5] == 0x01)
             {
                 if (RefusesSet) return Reply(command: 0);
@@ -162,7 +175,8 @@ public sealed class AcerEcModeTests
         Assert.True(result.Confirmed, result.Detail);
         Assert.Equal(OperatingMode.Default, result.Before);
         Assert.Equal(OperatingMode.Turbo, result.After);
-        Assert.Equal(new byte[] { 2, 1, 2 }, ec.Requests.Select(r => r[5]).ToArray());
+        Assert.Equal(new byte[] { 2, 1, 2 }, ec.ModeRequests.Select(r => r[5]).ToArray());
+        Assert.Equal(new byte[] { 0x00, 0x05 }, ec.Requests.Take(2).Select(r => r[5]).ToArray());
     }
 
     [Fact]
@@ -173,7 +187,8 @@ public sealed class AcerEcModeTests
 
         Assert.False(result.Confirmed);
         Assert.Equal(0, ec.Sets);
-        Assert.Single(ec.Requests);
+        // The version twice, the mode once; without a version there is no capability question.
+        Assert.Equal(3, ec.Requests.Count);
     }
 
     [Fact]
@@ -232,7 +247,7 @@ public sealed class AcerEcModeTests
         Assert.False(result.Confirmed);
         Assert.Equal(OperatingMode.Default, result.After);
         Assert.Equal(1, ec.Sets);
-        Assert.Equal(1 + 1 + AcerEcModeExchange.ReadBackAttempts, ec.Requests.Count);
+        Assert.Equal(1 + 1 + AcerEcModeExchange.ReadBackAttempts, ec.ModeRequests.Count);
     }
 
     [Fact]

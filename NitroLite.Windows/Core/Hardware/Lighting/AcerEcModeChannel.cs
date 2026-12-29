@@ -5,7 +5,7 @@ using NitroLite.Core.Hardware.Lighting;
 namespace NitroLite.Windows.Core.Hardware.Lighting;
 
 /// <summary>
-/// The embedded controller's HID feature channel, opened for one operating-mode change and closed again.
+/// The embedded controller's HID feature channel, opened for one operating-mode change or query and closed again.
 /// </summary>
 /// <remarks>
 /// Acer's services share this channel, and an answer belongs to whoever asked last. Each request therefore holds the lock
@@ -26,18 +26,34 @@ public sealed class AcerEcModeChannel : IAcerEcTransport, IDisposable
     /// Asks, writes and reads back <paramref name="mode"/>. Blocks for up to a few seconds when the channel is busy, so
     /// it is called from the pool. Never throws. Whether this machine may be written at all is the caller's decision.
     /// </summary>
-    public static AcerEcModeResult Apply(OperatingMode mode)
+    public static AcerEcModeResult Apply(OperatingMode mode, byte? verifiedCapability)
     {
         try
         {
             var handle = HidLightingDevices.OpenEcModeChannel(out var error);
             if (handle == null) return new(false, false, null, null, $"nothing written: {error}");
             using var channel = new AcerEcModeChannel(handle);
-            return AcerEcModeExchange.Apply(mode, channel, Thread.Sleep);
+            return AcerEcModeExchange.Apply(mode, channel, Thread.Sleep, verifiedCapability);
         }
         catch (Exception ex)
         {
             return new(false, true, null, null, $"{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>The controller's version, capability and current mode. Questions only. Never throws; call from the pool.</summary>
+    public static AcerEcModeSupport Query(byte? verifiedCapability)
+    {
+        try
+        {
+            var handle = HidLightingDevices.OpenEcModeChannel(out var error);
+            if (handle == null) return AcerEcModeSupport.Unread(verifiedCapability, error);
+            using var channel = new AcerEcModeChannel(handle);
+            return AcerEcModeExchange.Query(channel, Thread.Sleep, verifiedCapability);
+        }
+        catch (Exception ex)
+        {
+            return AcerEcModeSupport.Unread(verifiedCapability, $"{ex.GetType().Name}: {ex.Message}");
         }
     }
 

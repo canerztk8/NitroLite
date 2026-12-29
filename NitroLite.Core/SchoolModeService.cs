@@ -231,15 +231,15 @@ public sealed class SchoolModeService : IDisposable
     /// <summary>The clock the recovery limits use. Replaceable so tests can move time.</summary>
     public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
 
-    public Func<OperatingMode>? GetCurrentOperatingMode { get; set; }
+    /// <summary>The machine's operating mode, or null when it cannot be read. Read once per undo record.</summary>
+    public Func<OperatingMode?>? GetCurrentOperatingMode { get; set; }
 
     /// <summary>
-    /// True when the machine's operating mode cannot be read at all (the keyboard-controller route: the firmware has no
-    /// read-back and nothing has been sent yet). Then there is no "before" to put back, so switching school mode off
-    /// sends no mode instead of assuming Balanced and sending that. Null for every other platform, which keeps the old
-    /// "unreadable means Default" rule.
+    /// True when a mode that could not be read is not known rather than Balanced (the keyboard-controller route: nothing
+    /// sent yet, or the embedded controller did not answer). Then there is no "before" to put back, so switching school
+    /// mode off sends no mode. Null for every other platform, which keeps the old "unreadable means Default" rule.
     /// </summary>
-    public Func<bool>? CurrentOperatingModeUnknown { get; set; }
+    public Func<bool>? UnreadModeStaysUnknown { get; set; }
     public Func<FanMode>? GetCurrentFanMode { get; set; }
 
     /// <summary>
@@ -350,15 +350,16 @@ public sealed class SchoolModeService : IDisposable
 
     private SchoolModeBackup BuildBackup(SchoolModeBackup? kept, OperatingMode? baselineMode, FanMode? baselineFan)
     {
+        // The mode and whether it is known come from one read: a second one could answer where the first did not, and
+        // the placeholder would then be recorded as the mode the machine was in.
+        bool keepMode = kept != null && !kept.ModeRestored;
+        OperatingMode? mode = keepMode ? null : baselineMode ?? GetCurrentOperatingMode?.Invoke();
+
         var state = new SchoolModeBackup
         {
             EnabledUtc = UtcNow(),
-            Mode = kept != null && !kept.ModeRestored
-                ? kept.Mode
-                : baselineMode ?? GetCurrentOperatingMode?.Invoke() ?? OperatingMode.Default,
-            ModeUnknown = kept != null && !kept.ModeRestored
-                ? kept.ModeUnknown
-                : baselineMode == null && CurrentOperatingModeUnknown?.Invoke() == true,
+            Mode = keepMode ? kept!.Mode : mode ?? OperatingMode.Default,
+            ModeUnknown = keepMode ? kept!.ModeUnknown : mode == null && UnreadModeStaysUnknown?.Invoke() == true,
             Fan = kept != null && !kept.FanRestored
                 ? kept.Fan
                 : baselineFan ?? GetCurrentFanMode?.Invoke() ?? FanMode.Auto,

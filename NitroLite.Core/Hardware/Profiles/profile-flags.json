@@ -9,7 +9,13 @@
     "nitro-16-an16-61": {
       "operatingModeViaKeyboardController": true,
       "operatingModeBiosVersion": "1.53",
-      "note": "AN16-61, BIOS 1.53: the firmware ignores SetGamingMiscSetting(0x0B), so the operating mode (Quiet, Default, Extreme, Turbo, Eco) is sent the way NitroSense sends it, as one 11-byte OPMODE feature report to the ENE KB5130 keyboard controller (HID 0CF2:5130). Frame and evidence: docs/NitroSense-REA-12-AN16-61-opmode-cercevesi.md. The firmware mode cannot be read back; limited to the BIOS the frames were recovered on."
+      "operatingModeEcCapability": 5,
+      "note": "AN16-61, BIOS 1.53: the firmware ignores SetGamingMiscSetting(0x0B), so the operating mode (Quiet, Default, Extreme, Turbo, Eco) is sent the way NitroSense sends it, as one 11-byte OPMODE feature report to the ENE KB5130 keyboard controller (HID 0CF2:5130). Frame and evidence: docs/NitroSense-REA-12-AN16-61-opmode-cercevesi.md. The firmware mode cannot be read back; limited to the BIOS the frames were recovered on. operatingModeEcCapability 5 is the numbering measured on this hardware (issue 3); it is used whether or not the embedded controller answers the capability question."
+    },
+    "nitro-v-16-anv16-i31": {
+      "operatingModeViaKeyboardController": true,
+      "operatingModeBiosVersion": "1.05",
+      "note": "Issue 29 (BIOS 1.05, board Picanto_RTH, Core 7 240H): SetGamingMiscSetting(0x0B) and the 0x0A/0x0B reads return status 1, and the 1025:174B FF05:0001 feature channel is present. The mode is written to the embedded controller and numbered by the capability it reports. Not confirmed on this hardware yet, so only a write the controller reports back counts."
     }
   }
 }

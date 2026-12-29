@@ -626,15 +626,15 @@ public class WmiControllerTests
     [Fact]
     public void WmiTelemetry_OneTachometerMissing_StaysInStandby()
     {
-        // Half a measurement is not a measurement: the watchdog judges both fans together, so a real CPU reading
-        // next to a derived GPU one would compare a measurement against a guess.
+        // Half a measurement leaves the watchdog in standby; the fan that answered still shows what it answered.
         var answer = MeasuredTelemetry();
         ((JsonObject)answer["sensors"]!).Remove("gpuFanRpm");
 
         var data = WmiHardwareController.BuildMonitorData(answer, MeasuredLayout(), 6200, 6000);
 
         Assert.False(data.IsFanRpmMeasured);
-        Assert.Equal(WmiHardwareController.DeriveRpm(34, 6200), data.CpuFanSpeed);
+        Assert.Equal(2436, data.CpuFanReading);
+        Assert.Null(data.GpuFanReading);
     }
 
     [Fact]
@@ -935,6 +935,7 @@ public class WmiControllerTests
         Assert.Equal(0, agent.SetOperatingModeCalls);
         Assert.Equal(0, wmi.SetOperatingModeCalls);
         Assert.NotNull(hybrid.ModeWriteRefusal);
+        Assert.True(hybrid.ModeRefusalNeedsHelper);
 
         // The route the one-shot command takes answers the same way.
         Assert.False(await hybrid.SetCommandModeAsync(OperatingMode.Default));

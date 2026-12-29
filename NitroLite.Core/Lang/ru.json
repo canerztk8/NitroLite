@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "По умолчанию в Windows",
   "Windows açılışında otomatik çalıştır": "Запускать автоматически при старте Windows",
   "Windows açılışında tepside başlat": "Запускать в трее при старте Windows",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "Сейчас NitroLite не запускается при входе в систему. Этот параметр только открывает окно в трее; чтобы программа запускалась, включите выше также автозапуск.",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Поведение тактовой частоты процессора в схеме электропитания Windows. Агрессивный выходит на максимальную частоту, Эффективный оставляет boost включённым, Отключено остаётся на базовой частоте.",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Файлы из папки Windows нельзя добавить как игры.",
   "Windows pil tasarrufu": "Экономия заряда Windows",

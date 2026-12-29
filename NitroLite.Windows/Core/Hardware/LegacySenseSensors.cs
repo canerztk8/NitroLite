@@ -69,8 +69,9 @@ public static class LegacySenseSensors
         {
             // A service can stop between replies. Keep only the readings it actually returned.
         }
-        data.IsFanRpmMeasured = data.Provenance.ContainsKey(nameof(data.CpuFanSpeed)) &&
-                                data.Provenance.ContainsKey(nameof(data.GpuFanSpeed));
+        data.IsCpuFanRpmRead = data.Provenance.ContainsKey(nameof(data.CpuFanSpeed));
+        data.IsGpuFanRpmRead = data.Provenance.ContainsKey(nameof(data.GpuFanSpeed));
+        data.IsFanRpmMeasured = data.IsCpuFanRpmRead.Value && data.IsGpuFanRpmRead.Value;
 
         // The service answers each sensor by its own id, so a temperature it returned is a measurement, not a guess
         // about which id means what. Left false, the fan curve, the manual floor and the 95 °C safety floor all refused

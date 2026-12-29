@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "Windows-Standard",
   "Windows açılışında otomatik çalıştır": "Automatisch beim Windows-Start ausführen",
   "Windows açılışında tepside başlat": "Beim Windows-Start im Infobereich starten",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "NitroLite startet derzeit nicht bei der Anmeldung. Diese Option öffnet das Fenster nur im Infobereich; aktivieren Sie zum Starten auch oben eine Autostart-Option.",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Taktverhalten des Prozessors im Windows-Energieplan. Aggressiv geht auf die höchste Frequenz, Effizient lässt Boost an, Deaktiviert bleibt beim Grundtakt.",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Dateien im Windows-Ordner können nicht als Spiele hinzugefügt werden.",
   "Windows pil tasarrufu": "Windows-Energiesparmodus",

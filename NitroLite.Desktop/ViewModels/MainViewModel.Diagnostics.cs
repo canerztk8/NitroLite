@@ -24,7 +24,10 @@ public sealed partial class MainViewModel
         if (history != null) recentCommands = utc => history.DescribeWritesBefore(utc, FaultRecorder.CommandWindow);
         var recorder = new FaultRecorder(readRaw, recentCommands,
             () => $"on the charger = {OnAcPower?.ToString() ?? "unknown"}, NitroSense open = {_nitroSenseAppProbe()}, " +
-                  $"mode last sent or read by NitroLite = {_knownMode?.ToString() ?? "unknown"}, fan mode selected in the window = {_selectedFanMode?.Mode.ToString() ?? "unknown"}, game active = {GameActive}",
+                  $"mode last sent or read by NitroLite = {_knownMode?.ToString() ?? "unknown"}, fan mode selected in the window = {_selectedFanMode?.Mode.ToString() ?? "unknown"}, game active = {GameActive}, " +
+                  // Whether a fan stopped on an idle laptop or under load is what tells the two apart (issue 3). From the last
+                  // sample, so nothing more is asked of the hardware; zero may mean unavailable.
+                  string.Create(CultureInfo.InvariantCulture, $"CPU load = {CpuUsage:F0}%, CPU power = {CpuPowerWatts:F0} W, GPU load = {GpuUsage:F0}%, GPU power = {GpuPowerWatts:F0} W"),
             coolingCommand: history == null ? null : utc => history.HasCoolingWriteBefore(utc, FaultRecorder.CommandWindow));
         if (history != null) history.Fault = recorder.CommandFault;
         return recorder;

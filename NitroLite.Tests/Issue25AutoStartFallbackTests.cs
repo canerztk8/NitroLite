@@ -71,8 +71,10 @@ public class Issue25AutoStartFallbackTests
         public bool IsSupported => true;
         public bool Enabled { get; set; }
         public int Writes { get; private set; }
+        public bool ReadFails { get; set; }
 
-        public Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default) => Task.FromResult(Enabled);
+        public Task<bool> IsEnabledAsync(CancellationToken cancellationToken = default) =>
+            ReadFails ? Task.FromException<bool>(new IOException("registry")) : Task.FromResult(Enabled);
 
         public Task<bool> SetEnabledAsync(bool enabled, bool startMinimized, CancellationToken cancellationToken = default)
         {
@@ -405,6 +407,108 @@ public class Issue25AutoStartFallbackTests
         Assert.False(vm.ShowRunAtStartupRow);
     }
 
+    // ---------------------------------------------------------------- "start in the tray" on its own starts nothing
+
+    [Fact]
+    public async Task StartInTrayAlone_SaysThatNothingStartsAtSignIn_UntilOneOfTheSwitchesIsOn()
+    {
+        var run = new FakeRun();
+        using var vm = Create(new FakeElevated(), run);
+        await vm.InitializeAsync();
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+
+        var raised = new List<string?>();
+        ((INotifyPropertyChanged)vm).PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        vm.StartMinimizedOn = true;
+        Assert.True(vm.ShowStartupNotRegisteredHint);
+        Assert.Contains(nameof(MainViewModel.ShowStartupNotRegisteredHint), raised);
+
+        raised.Clear();
+        vm.AutoStartOn = true;
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+        Assert.Contains(nameof(MainViewModel.ShowStartupNotRegisteredHint), raised);
+
+        raised.Clear();
+        vm.AutoStartOn = false;
+        Assert.True(vm.ShowStartupNotRegisteredHint);
+        Assert.Contains(nameof(MainViewModel.ShowStartupNotRegisteredHint), raised);
+
+        raised.Clear();
+        vm.RunAtStartupOn = true;
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+        Assert.Contains(nameof(MainViewModel.ShowStartupNotRegisteredHint), raised);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ARegistrationFoundAtStartup_KeepsTheHintHidden(bool task, bool plain)
+    {
+        var elevated = new FakeElevated
+        {
+            Registered = task ? AutoStartRegistration.Trusted : AutoStartRegistration.None,
+            Enabled = task
+        };
+        using var vm = Create(elevated, new FakeRun { Enabled = plain });
+        vm.StartMinimizedOn = true;
+
+        // Not read yet: the hint must not claim anything about a registration nobody has looked at.
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+
+        // What a bound view would be left showing: the value at the last notification.
+        bool shown = false;
+        ((INotifyPropertyChanged)vm).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.ShowStartupNotRegisteredHint))
+                shown = vm.ShowStartupNotRegisteredHint;
+        };
+
+        await vm.InitializeAsync();
+
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+        Assert.False(shown);
+    }
+
+    [Fact]
+    public async Task AStoredTrayPreference_WithNothingRegistered_IsSaidOnceTheStateIsRead()
+    {
+        using var vm = Create(new FakeElevated(), new FakeRun());
+        vm.StartMinimizedOn = true;
+        bool shown = false;
+        ((INotifyPropertyChanged)vm).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.ShowStartupNotRegisteredHint))
+                shown = vm.ShowStartupNotRegisteredHint;
+        };
+
+        await vm.InitializeAsync();
+
+        Assert.True(shown);
+    }
+
+    [Fact]
+    public async Task AStateThatCouldNotBeRead_IsNotReportedAsNotStarting()
+    {
+        using var vm = Create(new FakeElevated(), new FakeRun { ReadFails = true });
+        vm.StartMinimizedOn = true;
+
+        await vm.InitializeAsync();
+
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+    }
+
+    [Fact]
+    public async Task WithNoWayToStartWithTheSession_ThereIsNoHint()
+    {
+        using var vm = Create(autoStart: null, run: null);
+        await vm.InitializeAsync();
+
+        vm.StartMinimizedOn = true;
+
+        Assert.False(vm.ShowStartupNotRegisteredHint);
+    }
+
     // ---------------------------------------------------------------- the refusal texts
 
     [Fact]
@@ -442,7 +546,8 @@ public class Issue25AutoStartFallbackTests
             labels.AutoStartRefusedDownloadFolder,
             labels.AutoStartRefusedWritableFolder,
             labels.AutoStartRefusedUserWritableFolder,
-            labels.AutoStartRegistrationRemoved
+            labels.AutoStartRegistrationRemoved,
+            labels.StartupNotRegisteredHint
         };
 
         string langDir = Path.Combine(RepoRoot(), "NitroLite.Core", "Lang");

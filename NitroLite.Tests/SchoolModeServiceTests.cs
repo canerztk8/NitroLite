@@ -814,7 +814,8 @@ public class SchoolModeServiceTests
         // The keyboard-controller route has no mode read-back: with nothing sent yet there is no "before" to put back, and
         // guessing Balanced would send a mode nobody chose.
         var h = new Harness().WithPreviousValues();
-        h.Service.CurrentOperatingModeUnknown = () => true;
+        h.Service.GetCurrentOperatingMode = () => null;
+        h.Service.UnreadModeStaysUnknown = () => true;
 
         await h.Service.EnableAsync();
         Assert.Equal(new[] { OperatingMode.Eco }, h.Agent.Attempts);
@@ -824,6 +825,37 @@ public class SchoolModeServiceTests
 
         Assert.Equal(new[] { OperatingMode.Eco }, h.Agent.Attempts);
         Assert.DoesNotContain(Loc.T("Çalışma modu"), outcome.Failed);
+    }
+
+    [Fact]
+    public async Task EnableAsync_TakesTheModeAndWhetherItIsKnown_FromOneRead()
+    {
+        // A read that fails and would succeed a moment later: asked twice, the record held a made-up Balanced as if it
+        // had been read, and switching school mode off sent it.
+        var h = new Harness().WithPreviousValues();
+        var reads = 0;
+        h.Service.GetCurrentOperatingMode = () => reads++ == 0 ? null : OperatingMode.Turbo;
+        h.Service.UnreadModeStaysUnknown = () => true;
+
+        await h.Service.EnableAsync();
+
+        Assert.Equal(1, reads);
+        Assert.True(h.ReadBackup()!.ModeUnknown);
+        await h.Service.DisableAsync();
+        Assert.Equal(new[] { OperatingMode.Eco }, h.Agent.Attempts);
+    }
+
+    /// <summary>Everywhere but the controller route a mode that cannot be read is still Balanced, as before.</summary>
+    [Fact]
+    public async Task DisableAsync_WithAFailedRead_OnAnotherRoute_PutsBalancedBack()
+    {
+        var h = new Harness().WithPreviousValues();
+        h.Service.GetCurrentOperatingMode = () => null;
+
+        await h.Service.EnableAsync();
+        await h.Service.DisableAsync();
+
+        Assert.Equal(new[] { OperatingMode.Eco, OperatingMode.Default }, h.Agent.Attempts);
     }
 
     [Fact]

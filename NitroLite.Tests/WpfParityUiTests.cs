@@ -513,7 +513,7 @@ public class WpfParityUiTests
         Assert.Equal(6000, vm.GpuFanBarCeilingRpm);
         Assert.InRange(vm.CpuFanBarPercent, 0, 100);
         Assert.InRange(vm.GpuFanBarPercent, 0, 100);
-        Assert.Equal(vm.CpuFanRpm * 100.0 / vm.CpuFanBarCeilingRpm, vm.CpuFanBarPercent, 3);
+        Assert.Equal(vm.CpuFanRpm!.Value * 100.0 / vm.CpuFanBarCeilingRpm, vm.CpuFanBarPercent, 3);
     }
 
     // ---------------------------------------------------------------- 7. the header's battery pill

@@ -310,10 +310,9 @@ public class AuditG1Tests
     // ---------------------------------------------------------------- fans that answer zero after having answered a speed (issue 3)
 
     [Fact]
-    public async Task AFanThatAnswersZero_ShowsADash_NeverAStoppedFan()
+    public async Task AFanThatAnswersZero_ShowsZero()
     {
-        // An AN16-61 answers 0 RPM with a good status for both fans after a switch to Turbo. That is no proof of a
-        // standing fan, so the page must not claim one.
+        // An AN16-61 answers 0 RPM with a good status for both fans. That is what was read, so it is what is shown.
         static MonitorData Fans(int cpu, int gpu) => new()
         {
             CpuTemperature = 40, GpuTemperature = 38, CpuFanSpeed = cpu, GpuFanSpeed = gpu,
@@ -327,8 +326,8 @@ public class AuditG1Tests
 
         hardware.Sample = Fans(0, 0);
         await vm.RefreshTelemetryAsync();
-        Assert.Equal("-- RPM", vm.CpuFanRpmText);
-        Assert.Equal("-- RPM", vm.GpuFanRpmText);
+        Assert.Equal("0 RPM", vm.CpuFanRpmText);
+        Assert.Equal("0 RPM", vm.GpuFanRpmText);
         Assert.Contains("lost: CPU fan, GPU fan = 1", vm.Faults.Describe());
     }
 

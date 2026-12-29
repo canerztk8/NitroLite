@@ -153,8 +153,8 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
             Fan = fan,
             CpuTemperatureC = fromFallback ? null : cpuTemperature,
             GpuTemperatureC = sample?.GpuTemperature > 0 ? sample.GpuTemperature : null,
-            CpuFanRpm = sample?.CpuFanSpeed > 0 ? sample.CpuFanSpeed : null,
-            GpuFanRpm = sample?.GpuFanSpeed > 0 ? sample.GpuFanSpeed : null,
+            CpuFanRpm = sample?.CpuFanReading,
+            GpuFanRpm = sample?.GpuFanReading,
             WindowOwnsFans = windowOpen,
             Detail = capabilities.ServiceAvailable || hardware.IsAvailable
                 ? (windowOpen ? "NitroLite's window is open and can overwrite these settings." : null)
@@ -186,14 +186,17 @@ internal sealed class McpHardwareAdapter : IMcpHardware, IDisposable
 
 #if WINDOWS
         string? refusal = (hardware as HybridHardwareController)?.ModeWriteRefusal;
-        bool needsElevation = hardware is HybridHardwareController { IsElevated: var isElevated } && !isElevated();
+        bool needsElevation = hardware is HybridHardwareController { ModeRefusalNeedsHelper: true, IsElevated: var isElevated } && !isElevated();
+
+        // The helper's refusal means nothing was sent; the embedded controller's may follow a write.
+        string outcome = hardware is HybridHardwareController { ModeRefusalNeedsHelper: false } ? "confirmed" : "changed";
 
         if (refusal != null)
         {
             return McpWriteOutcome.Refused(
                 needsElevation
-                    ? $"The mode was not changed: {refusal}. Start NitroLite as administrator and try again."
-                    : $"The mode was not changed: {refusal}.");
+                    ? $"The mode was not {outcome}: {refusal}. Start NitroLite as administrator and try again."
+                    : $"The mode was not {outcome}: {refusal}.");
         }
 #endif
 

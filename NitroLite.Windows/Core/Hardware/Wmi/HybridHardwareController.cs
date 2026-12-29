@@ -444,17 +444,38 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         {
             _modeRoute = ScanRoute.Normal;
 
-            // The firmware ignores the mode command here, so the keyboard controller (or a collection that declares the
-            // mode report) is the only mode path. It is offered while a writable controller is there, and the modes are
-            // the five that have a frame.
-            capabilities = capabilities with
+            // Questions only; on a measured model the answer is for the report and changes nothing offered.
+            var support = await ReadEcSupportAsync().ConfigureAwait(false);
+            if (EcIsTheOnlyProof)
             {
-                UsesWindowsPowerMode = false,
-                OperatingModeControl = CollectModeWriters().Count > 0,
-                OperatingModeFromLastWrite = true,
-                SupportedOperatingModes = EneKb5130Protocol.OperatingModes,
-                SupportedModeMask = null
-            };
+                // The controller's own table says which cards exist. Unread or unknown means none: a card whose number
+                // is a guess could write another mode.
+                IReadOnlyList<OperatingMode> offered = support == null || EcModeWriter == null
+                    ? Array.Empty<OperatingMode>()
+                    : EneKb5130Protocol.OperatingModes.Where(support.Modes.Contains).ToArray();
+                capabilities = capabilities with
+                {
+                    UsesWindowsPowerMode = false,
+                    OperatingModeControl = offered.Count > 0,
+                    OperatingModeFromLastWrite = false,
+                    SupportedOperatingModes = offered,
+                    SupportedModeMask = null
+                };
+            }
+            else
+            {
+                // The firmware ignores the mode command here, so the keyboard controller (or a collection that declares
+                // the mode report) is the only mode path. It is offered while a writable controller is there, and the
+                // modes are the five that have a frame.
+                capabilities = capabilities with
+                {
+                    UsesWindowsPowerMode = false,
+                    OperatingModeControl = CollectModeWriters().Count > 0,
+                    OperatingModeFromLastWrite = true,
+                    SupportedOperatingModes = EneKb5130Protocol.OperatingModes,
+                    SupportedModeMask = null
+                };
+            }
         }
         else if (UseAcerNativeProfiles?.Invoke() == true)
         {
@@ -624,9 +645,13 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     private async Task<OperatingMode?> GetOperatingModeCoreAsync()
     {
-        // Not a firmware read: this controller cannot be asked. The last frame sent in this process is all there is.
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
         {
+            // Where only the embedded controller counts, it is also asked; its mode key changes the answer too.
+            if (EcIsTheOnlyProof && EcModeReader != null)
+                return (await ReadEcSupportAsync().ConfigureAwait(false))?.Mode;
+
+            // Otherwise not a firmware read: the last frame sent in this process is all there is.
             var last = Volatile.Read(ref _lastKeyboardMode);
             return last < 0 ? null : (OperatingMode)last;
         }
@@ -712,20 +737,28 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (backend == _agent && PreferModeAndTelemetryWmi)
         {
             ModeWriteRefusal = "on this model the mode is switched by the direct WMI helper, which is not running";
+            ModeRefusalNeedsHelper = true;
             AppLog.Warn("The operating mode was not sent", ModeWriteRefusal);
             return false;
         }
 
         ModeWriteRefusal = null;
+        ModeRefusalNeedsHelper = false;
         return await backend.SetOperatingModeAsync(mode).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Why the last operating-mode write was not sent to any backend, or null when it was sent (applied or not). The
-    /// one-shot <c>--mode</c> command prints it, because it is the one refusal with a way forward: the helper runs in a
-    /// process that was started as administrator.
+    /// Why the last operating-mode write was not sent to any backend or, where only the embedded controller counts, why
+    /// it did not confirm the mode. Null after a write that was sent (applied or not) or confirmed. The one-shot
+    /// <c>--mode</c> command and MCP print it.
     /// </summary>
     public string? ModeWriteRefusal { get; private set; }
+
+    /// <summary>
+    /// True when <see cref="ModeWriteRefusal"/> has a way forward in a process started as administrator: the helper that
+    /// switches the mode is not running.
+    /// </summary>
+    public bool ModeRefusalNeedsHelper { get; private set; }
 
     /// <summary>
     /// True when the matched profile (and BIOS) sends the operating mode through the keyboard controller. From the
@@ -758,7 +791,14 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// True when the operating mode goes out through the keyboard controller, so it cannot be read back. This is the
     /// same decision <see cref="GetCapabilitiesAsync"/> reports as <c>OperatingModeFromLastWrite</c>, without the full scan.
     /// </summary>
-    public Task<bool> ModeIsSentOnlyAsync() => ModeGoesThroughKeyboardControllerAsync();
+    public async Task<bool> ModeIsSentOnlyAsync() =>
+        await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false) && !EcIsTheOnlyProof;
+
+    /// <summary>
+    /// True when a null mode means "not known" rather than "nothing to keep": on the keyboard-controller route nothing may
+    /// have been sent yet, or the embedded controller did not answer.
+    /// </summary>
+    public Task<bool> ModeMayBeUnknownAsync() => ModeGoesThroughKeyboardControllerAsync();
 
     private async Task<bool> ModeGoesThroughKeyboardControllerAsync()
     {
@@ -788,6 +828,49 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// NitroSense's own service does (<see cref="AcerEcModeProtocol"/>).
     /// </remarks>
     public Func<OperatingMode, AcerEcModeResult>? EcModeWriter { get; set; }
+
+    /// <summary>
+    /// The embedded controller's version, capability and mode: questions only, and it may block. Null in every test that
+    /// does not set it; asked only for a model whose mode goes through the keyboard controller.
+    /// </summary>
+    public Func<AcerEcModeSupport>? EcModeReader { get; set; }
+
+    /// <summary>
+    /// True for a model whose numbering nobody measured on hardware: only a write the embedded controller confirms is a
+    /// mode change, and the key light follows it instead of standing for it. Null or false keeps the frame as the answer,
+    /// as on the AN16-61.
+    /// </summary>
+    public Func<bool>? OnlyEcConfirmsMode { get; init; }
+
+    private bool EcIsTheOnlyProof => OnlyEcConfirmsMode?.Invoke() == true;
+
+    private volatile AcerEcModeSupport? _ecSupport;
+    private string? _loggedEcSummary;
+
+    private async Task<AcerEcModeSupport?> ReadEcSupportAsync()
+    {
+        if (EcModeReader is not { } reader) return null;
+        try
+        {
+            var support = await Task.Run(reader).ConfigureAwait(false);
+            RememberEcSupport(support);
+            return support;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The embedded controller could not be asked about its modes", ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Keeps the last answer for the report and logs the version and capability when they change.</summary>
+    private void RememberEcSupport(AcerEcModeSupport support)
+    {
+        _ecSupport = support;
+        var summary = support.Summary();
+        if (Interlocked.Exchange(ref _loggedEcSummary, summary) != summary)
+            AppLog.Info("EC mode support", support.Describe());
+    }
 
     /// <summary>
     /// True only when Windows says the charger is connected. Unlike <see cref="OnBattery"/>, whose source takes an unknown
@@ -947,6 +1030,18 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                 : await Task.Run(() => writer(mode)).ConfigureAwait(false);
         }
         catch (Exception ex) { result = new(false, true, null, null, $"{ex.GetType().Name}: {ex.Message}"); }
+
+        if (result.Support is { } support)
+        {
+            // After a write the answer from before it is old: the report shows what the read-back saw.
+            RememberEcSupport(result.Written
+                ? support with
+                {
+                    Mode = result.After,
+                    ModeNumber = result.After is { } now ? AcerEcModeProtocol.NumberOf(now, support.Modes) : null
+                }
+                : support);
+        }
 
         _lastEcMode = $"{mode} {(result.Confirmed ? "confirmed" : "not confirmed")}: {result.Detail}";
         if (result.Confirmed) AppLog.Info("EC mode set", _lastEcMode);
@@ -1189,6 +1284,8 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     private async Task<bool> SetModeThroughKeyboardControllerAsync(OperatingMode mode)
     {
+        if (EcIsTheOnlyProof) return await SetModeThroughEmbeddedControllerAsync(mode).ConfigureAwait(false);
+
         if (!EneKb5130Protocol.TryBuildOperatingModeFrame(mode, out _))
         {
             AppLog.Warn("OPMODE frame not sent", $"{mode} has no operating-mode frame on this keyboard controller.");
@@ -1211,6 +1308,41 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             StartModeSteps();
             await MarkModeStepAsync($"{mode}: before").ConfigureAwait(false);
             return await WriteModeAsync(mode, writer).ConfigureAwait(false);
+        }
+        finally
+        {
+            FinishModeSteps(followUp: true);
+            Interlocked.Exchange(ref _lastModeWriteTicks, DateTime.UtcNow.Ticks);
+            Volatile.Write(ref _modeWriting, 0);
+            _modeGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// The mode change where nothing but the embedded controller counts: it is written and read back first, and only a
+    /// confirmed mode lights the key. No Acer pipe, Windows power mode or route discovery; true means the controller
+    /// reports the mode.
+    /// </summary>
+    private async Task<bool> SetModeThroughEmbeddedControllerAsync(OperatingMode mode)
+    {
+        await _modeGate.WaitAsync().ConfigureAwait(false);
+        Volatile.Write(ref _modeWriting, 1);
+        try
+        {
+            StartModeSteps();
+            await MarkModeStepAsync($"{mode}: before").ConfigureAwait(false);
+            var ec = await WriteEcModeAsync(mode).ConfigureAwait(false);
+            ModeWriteRefusal = ec.Confirmed ? null : ec.Detail ?? "there is no way to write to the embedded controller";
+            ModeRefusalNeedsHelper = false;
+            await MarkModeStepAsync(ec.Written ? "after the embedded controller write" : "embedded controller: nothing written").ConfigureAwait(false);
+            if (!ec.Confirmed) return false;
+
+            Volatile.Write(ref _lastKeyboardMode, (int)mode);
+            var writers = CollectModeWriters();
+            if (writers.Count > 0 && SendOperatingModeFrame(mode, writers))
+                await MarkModeStepAsync("after the OPMODE frame").ConfigureAwait(false);
+            PendingPowerLimitReport = Task.Run(() => ReportPowerLimitAsync(mode, routeProven: false, ecConfirmed: true));
+            return true;
         }
         finally
         {
@@ -1250,52 +1382,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             }
         }
 
-        // The frame goes to every controller that carries the report. One accepted write is enough for the call to
-        // count as sent; a controller that refuses is logged with its own reason and does not stop the others, because
-        // on the boards this route was built for the colour controller answers and the mode carrier is another one.
-        var reached = new List<string>(writers.Count);
-        var refused = new List<string>(writers.Count);
-        string? firstError = null;
-        foreach (var writer in writers)
-        {
-            try
-            {
-                if (writer.TryWriteOperatingMode(mode, out var writeError))
-                {
-                    reached.Add(writer.Description);
-                    continue;
-                }
-
-                refused.Add(writer.Description);
-                firstError ??= writeError;
-                AppLog.Warn(
-                    "OPMODE frame not sent",
-                    $"{mode}: {writer.Description}: {writeError ?? "the controller did not take the report"}");
-            }
-            catch (Exception ex)
-            {
-                refused.Add(writer.Description);
-                firstError ??= $"{ex.GetType().Name}: {ex.Message}";
-                AppLog.Warn("OPMODE frame not sent", $"{mode}: {writer.Description}: {ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        if (reached.Count == 0)
-        {
-            AppLog.Warn("OPMODE frame not sent", $"{mode}: {firstError ?? "the controller did not take the report"}");
-            return false;
-        }
-
-        if (reached.Count > 1)
-            AppLog.Info("OPMODE frame carriers", $"{mode}: {string.Join("; ", reached)}");
-
-        // A partial write is not a silent success: the frame reached some controllers and not others, and which ones
-        // answered is the whole diagnosis when the mode still does not change.
-        if (refused.Count > 0)
-            AppLog.Warn(
-                "OPMODE frame partially sent",
-                $"{mode}: {reached.Count} of {writers.Count} controllers took the report; refused: " +
-                string.Join("; ", refused));
+        if (!SendOperatingModeFrame(mode, writers)) return false;
 
         Volatile.Write(ref _lastKeyboardMode, (int)mode);
         await MarkModeStepAsync("after the OPMODE frame").ConfigureAwait(false);
@@ -1349,6 +1436,59 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         return true;
     }
 
+    /// <summary>Sends the OPMODE frame once to each writer; true when at least one took it.</summary>
+    private static bool SendOperatingModeFrame(OperatingMode mode, IReadOnlyList<IHidOperatingModeWriter> writers)
+    {
+        // The frame goes to every controller that carries the report. One accepted write is enough for the call to
+        // count as sent; a controller that refuses is logged with its own reason and does not stop the others, because
+        // on the boards this route was built for the colour controller answers and the mode carrier is another one.
+        var reached = new List<string>(writers.Count);
+        var refused = new List<string>(writers.Count);
+        string? firstError = null;
+        foreach (var writer in writers)
+        {
+            try
+            {
+                if (writer.TryWriteOperatingMode(mode, out var writeError))
+                {
+                    reached.Add(writer.Description);
+                    continue;
+                }
+
+                refused.Add(writer.Description);
+                firstError ??= writeError;
+                AppLog.Warn(
+                    "OPMODE frame not sent",
+                    $"{mode}: {writer.Description}: {writeError ?? "the controller did not take the report"}");
+            }
+            catch (Exception ex)
+            {
+                refused.Add(writer.Description);
+                firstError ??= $"{ex.GetType().Name}: {ex.Message}";
+                AppLog.Warn("OPMODE frame not sent", $"{mode}: {writer.Description}: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        if (reached.Count == 0)
+        {
+            AppLog.Warn("OPMODE frame not sent", $"{mode}: {firstError ?? "the controller did not take the report"}");
+            return false;
+        }
+
+        if (reached.Count > 1)
+            AppLog.Info("OPMODE frame carriers", $"{mode}: {string.Join("; ", reached)}");
+
+        // A partial write is not a silent success: the frame reached some controllers and not others, and which ones
+        // answered is the whole diagnosis when the mode still does not change.
+        if (refused.Count > 0)
+            AppLog.Warn(
+                "OPMODE frame partially sent",
+                $"{mode}: {reached.Count} of {writers.Count} controllers took the report; refused: " +
+                string.Join("; ", refused));
+
+        return true;
+    }
+
     /// <summary>Where the "discovery not run" note goes. The log by default; a test replaces it to read the wording.</summary>
     internal Action<string, string?> NoteLog { get; set; } = (title, detail) => AppLog.Info(title, detail);
 
@@ -1381,9 +1521,14 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         {
             bool viaKeyboardController = false;
             try { viaKeyboardController = OperatingModeViaKeyboardController?.Invoke() == true; } catch { /* unknown is "no" */ }
-            lines.Add(viaKeyboardController
+            var ecOnly = viaKeyboardController && EcIsTheOnlyProof;
+            lines.Add(ecOnly
+                ? "Mode path: embedded controller, confirmed by read-back (the OPMODE frame is only the key light)"
+                : viaKeyboardController
                 ? "Mode path: keyboard controller (OPMODE frame)"
                 : "Mode path: not the keyboard controller (Acer native / WMI / agent)");
+            if (viaKeyboardController)
+                lines.Add($"EC state: {_ecSupport?.Describe() ?? "not read this session"}");
 
             lines.Add($"EC mode write: {(!viaKeyboardController ? "not used on this model" : _lastEcMode ?? (EcModeWriter == null ? "not available" : "not tried this session"))}");
 
@@ -1405,7 +1550,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             var skip = ModeRouteDiscoveryGate.SkipReason(
                 key, route, ModeRouteStore != null, PipeModeWriter != null, GpuPowerLimitWatts != null)
                 ?? EchoSkipReason(key);
-            lines.Add(!viaKeyboardController
+            lines.Add(!viaKeyboardController || ecOnly
                 ? "Discovery: never runs on this mode path"
                 : skip == null
                     ? "Discovery: would run on the next Turbo or Extreme write (if the charger and an awake dGPU allow)"

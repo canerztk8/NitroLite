@@ -37,6 +37,25 @@ public static class ProfileRoutes
     }
 
     /// <summary>
+    /// The embedded controller's mode capability measured on this model, or null when none was, when the machine is not
+    /// identified yet or when the table cannot be read. Null is the strict side: only a confirmed write counts then.
+    /// </summary>
+    public static byte? VerifiedEcModeCapability(DeviceIdentity identity, Func<ProfileCatalog> loadCatalog)
+    {
+        if (identity.IsEmpty) return null;
+
+        try
+        {
+            return loadCatalog().Match(identity).OperatingModeEcCapability;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The profile table could not be read for the measured mode capability", ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Whether the matched profile sends operating modes and telemetry over the direct-WMI helper. Null while the
     /// machine is not identified yet (the caller must not remember that answer); false when the table cannot be read.
     /// </summary>

@@ -677,6 +677,18 @@ public sealed partial class MainViewModel
     public bool ShowRunAtStartupRow =>
         RunAtStartupAvailable && (!AutoStartAvailable || _runAtStartupOn || (_elevatedBlockedByLocation && !_autoStartOn));
 
+    /// <summary>
+    /// "Start in the tray" is on while neither sign-in entry is: that switch only says how a sign-in launch looks, it
+    /// registers nothing, and on its own it reads as if it did.
+    /// </summary>
+    public bool ShowStartupNotRegisteredHint =>
+        StartupAvailable && StartMinimizedOn && !_autoStartOn && !_runAtStartupOn
+        // Both entries have to have been read: until then "off" is only the field's default.
+        && (!AutoStartAvailable || _autoStartRead) && (!RunAtStartupAvailable || _runAtStartupRead);
+
+    private bool _autoStartRead;
+    private bool _runAtStartupRead;
+
     private bool _elevatedBlockedByLocation;
     private bool _skipRunReapply;
 
@@ -699,6 +711,7 @@ public sealed partial class MainViewModel
         {
             if (!Set(ref _runAtStartupOn, value)) return;
             Raise(nameof(ShowRunAtStartupRow));
+            Raise(nameof(ShowStartupNotRegisteredHint));
             _ = ApplyRunAtStartupAsync(value);
         }
     }
@@ -715,6 +728,7 @@ public sealed partial class MainViewModel
             if (_settings.StartMinimized == value) return;
             _settings.StartMinimized = value;
             Raise();
+            Raise(nameof(ShowStartupNotRegisteredHint));
             SaveSettings();
 
             // The flag lives in the registered command line, so an entry that is already there has to be rewritten.
@@ -1637,7 +1651,9 @@ public sealed partial class MainViewModel
         try
         {
             var enabled = await _runAtStartup.IsEnabledAsync().ConfigureAwait(true);
+            _runAtStartupRead = true;
             if (Set(ref _runAtStartupOn, enabled, nameof(RunAtStartupOn))) Raise(nameof(ShowRunAtStartupRow));
+            Raise(nameof(ShowStartupNotRegisteredHint));
         }
         catch (Exception ex)
         {

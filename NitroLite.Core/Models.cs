@@ -195,6 +195,26 @@ public class MonitorData
     public bool? IsGpuFanRpmMeasured { get; set; }
 
     /// <summary>
+    /// True when <see cref="CpuFanSpeed"/> is what the hardware answered, a 0 included. Null when the measured flags
+    /// say the same thing. Kept apart from them because those decide whether the stall watchdog may judge the sample,
+    /// and a reading can be shown without being trusted that far (an unverified service channel, one fan of two).
+    /// </summary>
+    [JsonIgnore]
+    public bool? IsCpuFanRpmRead { get; set; }
+
+    /// <summary>The same, for <see cref="GpuFanSpeed"/>.</summary>
+    [JsonIgnore]
+    public bool? IsGpuFanRpmRead { get; set; }
+
+    /// <summary>The CPU fan speed to show: null when nothing read it, so a derived number is never shown as one.</summary>
+    [JsonIgnore]
+    public int? CpuFanReading => (IsCpuFanRpmRead ?? IsCpuFanRpmMeasured ?? IsFanRpmMeasured) ? CpuFanSpeed : null;
+
+    /// <summary>The same, for the graphics fan.</summary>
+    [JsonIgnore]
+    public int? GpuFanReading => (IsGpuFanRpmRead ?? IsGpuFanRpmMeasured ?? IsFanRpmMeasured) ? GpuFanSpeed : null;
+
+    /// <summary>
     /// True when the sensor ids behind <see cref="CpuTemperature"/> were confirmed on this machine — by the profile
     /// table naming the model, or by the live probe answering plausibly.
     /// </summary>

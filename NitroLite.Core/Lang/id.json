@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "Default Windows",
   "Windows açılışında otomatik çalıştır": "Jalankan otomatis saat Windows dimulai",
   "Windows açılışında tepside başlat": "Mulai di baki saat Windows dimulai",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "NitroLite saat ini tidak dimulai saat masuk. Opsi ini hanya membuka jendela di baki; agar dimulai, aktifkan juga opsi mulai otomatis di atas.",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Perilaku clock prosesor pada rencana daya Windows. Agresif naik ke frekuensi tertinggi, Efisien menjaga boost tetap aktif, Nonaktif tetap pada clock dasar.",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Berkas di folder Windows tidak dapat ditambahkan sebagai game.",
   "Windows pil tasarrufu": "Penghemat baterai Windows",

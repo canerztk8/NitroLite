@@ -294,7 +294,8 @@ public sealed class ProfileCatalog
                         profiles[i] = profiles[i] with
                         {
                             OperatingModeViaKeyboardController = true,
-                            OperatingModeBiosVersion = shipped.OperatingModeBios
+                            OperatingModeBiosVersion = shipped.OperatingModeBios,
+                            OperatingModeEcCapability = shipped.EcCapability
                         };
                     }
                 }
@@ -308,7 +309,7 @@ public sealed class ProfileCatalog
     /// The profile ids this build flags as <c>modesAndTelemetryOverWmi</c>, from the embedded flag file only. A
     /// malformed file costs the flags, never the table.
     /// </summary>
-    private readonly record struct ShippedFlags(bool ModesOverWmi, string? WmiBios, string? OperatingModeBios);
+    private readonly record struct ShippedFlags(bool ModesOverWmi, string? WmiBios, string? OperatingModeBios, byte? EcCapability);
 
     private static Dictionary<string, ShippedFlags> ReadShippedFlags(List<string> rejections)
     {
@@ -355,7 +356,16 @@ public sealed class ProfileCatalog
                     }
                 }
 
-                if (overWmi || modeBios != null) result[id] = new ShippedFlags(overWmi, wmiBios, modeBios);
+                byte? ecCapability = null;
+                if (modeBios != null && flags.ContainsKey("operatingModeEcCapability"))
+                {
+                    if (ReadInt(flags, "operatingModeEcCapability") is int value and >= 0 and <= byte.MaxValue &&
+                        Lighting.AcerEcModeProtocol.ModesFor((byte)value).Count > 0)
+                        ecCapability = (byte)value;
+                    else rejections.Add($"profile-flags.json: {id}: invalid operatingModeEcCapability");
+                }
+
+                if (overWmi || modeBios != null) result[id] = new ShippedFlags(overWmi, wmiBios, modeBios, ecCapability);
             }
         }
         catch (JsonException ex)

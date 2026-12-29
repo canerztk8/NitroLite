@@ -523,17 +523,20 @@ internal static class Program
                 // A model whose service only pretends to switch the mode does not get the write at all (issue 17). The
                 // command then says why; every other failure stays the short line.
                 string? notSent = (hardware as HybridHardwareController)?.ModeWriteRefusal;
+                // The helper's refusal means nothing was sent; the embedded controller's may follow a write.
+                string outcome = hardware is HybridHardwareController { ModeRefusalNeedsHelper: false } ? "confirmed" : "changed";
 
-                // The way forward is elevation only for a process that does not hold it yet. An elevated one whose
-                // helper did not start has a different problem, and the log names it.
-                bool needsElevation = hardware is HybridHardwareController { IsElevated: var isElevated } && !isElevated();
+                // The way forward is elevation only for the helper's refusal, in a process that does not hold it yet. An
+                // elevated one whose helper did not start has a different problem, and the log names it.
+                bool needsElevation = hardware is HybridHardwareController { ModeRefusalNeedsHelper: true, IsElevated: var isElevated } && !isElevated();
 #else
                 string? notSent = null;
+                string outcome = "changed";
                 bool needsElevation = false;
 #endif
                 if (notSent != null)
                 {
-                    Console.Error.WriteLine($"Operating mode {mode} was not changed: {notSent}.");
+                    Console.Error.WriteLine($"Operating mode {mode} was not {outcome}: {notSent}.");
                     if (needsElevation)
                         Console.Error.WriteLine("Start NitroLite as administrator and run the command again.");
                 }

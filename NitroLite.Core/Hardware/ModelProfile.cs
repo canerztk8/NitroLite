@@ -126,6 +126,13 @@ public sealed record ModelProfile
     public string? OperatingModeBiosVersion { get; init; }
 
     /// <summary>
+    /// The embedded controller's mode capability as measured on this model's hardware, or null when nobody has measured
+    /// it. Shipped-only, like the route above. Without it the controller's own answer numbers the modes, and only a write
+    /// the controller confirms counts as a mode change.
+    /// </summary>
+    public byte? OperatingModeEcCapability { get; init; }
+
+    /// <summary>
     /// True when this model's firmware drives the operating mode through EC MMIO rather than through
     /// <c>SetGamingMiscSetting(0x0B)</c>. Writing the WMI selector on such a machine is accepted and then ignored, so
     /// the mode write reports not-supported instead of claiming a change that never happened. The Windows power plan

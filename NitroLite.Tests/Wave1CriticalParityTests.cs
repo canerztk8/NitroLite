@@ -146,7 +146,7 @@ public class Wave1CriticalParityTests
     }
 
     [Theory]
-    [InlineData(0, "-- RPM")]
+    [InlineData(0, "0 RPM")]
     [InlineData(-100, "-- RPM")]
     [InlineData(2436, "2436 RPM")]
     [InlineData(6000, "6000 RPM")]

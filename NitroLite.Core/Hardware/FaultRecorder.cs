@@ -131,7 +131,12 @@ public sealed class FaultRecorder : IDisposable
             if (readings.Count > 0) _previous = string.Create(CultureInfo.InvariantCulture, $"{utc:O} {now}");
         }
 
-        foreach (var line in back) Write(false, "Reading is back", line);
+        if (back.Count > 0)
+        {
+            // What brought a reading back is half the question: the commands and the last sampled load go with it.
+            var around = $"\nCommands in the minute before: {CommandsBefore(utc)}\nConditions: {Ask(_context)}";
+            foreach (var line in back) Write(false, "Reading is back", line + around);
+        }
         var samples = $"Sample before: {before}\nThis sample: {now}";
         var opened = sourceChange != null && Record("telemetry source changed", "telemetry source: " + sourceChange, utc, samples);
         if (lost.Count == 0) return opened;
@@ -216,12 +221,9 @@ public sealed class FaultRecorder : IDisposable
         bool follow;
         bool cooling = false;
         string commands;
-        try
-        {
-            commands = _recentCommands?.Invoke(utc) ?? "none from NitroLite";
-            cooling = _coolingCommand?.Invoke(utc) == true;
-        }
-        catch (Exception ex) { commands = $"unreadable ({ex.GetType().Name})"; }
+        commands = CommandsBefore(utc);
+        try { cooling = _coolingCommand?.Invoke(utc) == true; }
+        catch (Exception) { /* unknown is "no": the record is still written */ }
         if (samples != null && cooling) kind += " (within a minute of a mode or fan command)";
         lock (_gate)
         {
@@ -258,7 +260,7 @@ public sealed class FaultRecorder : IDisposable
                 await _delay(at - waited, _stop.Token).ConfigureAwait(false);
                 waited = at;
                 _log(false, string.Create(CultureInfo.InvariantCulture, $"Fault record {number}, {at.TotalSeconds:F0} s later"),
-                    "Raw firmware answers: " + await RawAsync().ConfigureAwait(false));
+                    $"Conditions: {Ask(_context)}\nRaw firmware answers: {await RawAsync().ConfigureAwait(false)}");
             }
         }
         catch (OperationCanceledException) { /* the window closed */ }
@@ -274,6 +276,12 @@ public sealed class FaultRecorder : IDisposable
         if (_readRaw == null) return "not available on this backend";
         try { return await _readRaw().ConfigureAwait(false) ?? "nothing could be asked"; }
         catch (Exception ex) { return $"failed ({ex.GetType().Name})"; }
+    }
+
+    private string CommandsBefore(DateTime utc)
+    {
+        try { return _recentCommands?.Invoke(utc) ?? "none from NitroLite"; }
+        catch (Exception ex) { return $"unreadable ({ex.GetType().Name})"; }
     }
 
     private static string Ask(Func<string?>? read)

@@ -77,8 +77,32 @@ public sealed class FaultRecorderTests
         Assert.Contains("still missing: CPU fan", rig.Recorder.Describe());
 
         Assert.False(rig.Recorder.Observe(Raw(1650, 0), T0.AddSeconds(15)));
-        Assert.Contains(rig.Log, l => l.Title == "Reading is back" && l.Body == "CPU fan: 1650 (status 0) after 12 s");
+        Assert.Contains(rig.Log, l => l.Title == "Reading is back" && l.Body.StartsWith("CPU fan: 1650 (status 0) after 12 s\n", StringComparison.Ordinal));
         Assert.DoesNotContain("still missing", rig.Recorder.Describe());
+    }
+
+    [Fact]
+    public async Task TheReturnAndTheLaterAnswers_SayWhatWasGoingOn()
+    {
+        var load = "CPU load = 3%";
+        var rig = new Rig(context: () => load);
+        rig.Recorder.Observe(Raw(2333, 2328), T0);
+        rig.Recorder.Observe(Raw(0, 0), T0.AddSeconds(5));
+        await rig.Recorder.Pending;
+        Assert.All(rig.Log.Skip(1), l => Assert.Contains("Conditions: CPU load = 3%", l.Body));
+
+        // What brought the fans back is the other half of the question (issue 3).
+        rig.Commands = "#644 SetGpuModeAsync mode=Optimus";
+        load = "CPU load = 41%";
+        rig.Recorder.Observe(Raw(2469, 2524), T0.AddSeconds(567));
+
+        var back = rig.Log.Where(l => l.Title == "Reading is back").ToList();
+        Assert.Equal(2, back.Count);
+        Assert.All(back, l =>
+        {
+            Assert.Contains("Commands in the minute before: #644 SetGpuModeAsync mode=Optimus", l.Body);
+            Assert.Contains("Conditions: CPU load = 41%", l.Body);
+        });
     }
 
     [Fact]

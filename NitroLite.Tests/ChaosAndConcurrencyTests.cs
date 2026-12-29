@@ -628,7 +628,7 @@ public class ChaosAndConcurrencyTests
         var catalog = Catalog();
         var profiles = catalog.Profiles;
 
-        Assert.Equal(60, profiles.Count);
+        Assert.Equal(61, profiles.Count);
         Assert.Empty(catalog.Rejections);
 
         var ids = new HashSet<string>(StringComparer.Ordinal);

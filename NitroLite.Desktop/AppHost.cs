@@ -865,6 +865,24 @@ public sealed class AppHost : IDisposable
             }
         }
 
+        // The capability measured on this model's hardware, from the same shipped flags. None means the embedded
+        // controller's own answer numbers the modes and only its read-back counts. Asked behind the gate above only.
+        var ecCapabilityGate = new object();
+        bool ecCapabilityRead = false;
+        byte? ecCapability = null;
+        byte? VerifiedEcCapability()
+        {
+            lock (ecCapabilityGate)
+            {
+                if (ecCapabilityRead) return ecCapability;
+
+                var current = CurrentIdentity();
+                ecCapability = ProfileRoutes.VerifiedEcModeCapability(current, ProfileCatalog.Load);
+                ecCapabilityRead = !current.IsEmpty;
+                return ecCapability;
+            }
+        }
+
         // A one-shot --mode command and the launch-time start reach the hybrid on the pool, possibly before the
         // identity read above has finished. They wait for it here (bounded, never throwing) so the first decision is
         // made against the machine rather than against "no profile yet".
@@ -908,8 +926,10 @@ public sealed class AppHost : IDisposable
             // own lighting service puts it and where the mode lives on boards whose colour controller only flashes.
             ExtraModeWriters = NitroLite.Windows.Core.Hardware.Lighting.HidLightingDevices.FindModeWriters,
             // The mode itself, written to the embedded controller the way NitroSense's service does it. Reached only
-            // behind OperatingModeViaKeyboardController below: the one model and BIOS it was read and reported on.
-            EcModeWriter = NitroLite.Windows.Core.Hardware.Lighting.AcerEcModeChannel.Apply,
+            // behind OperatingModeViaKeyboardController below: the models and BIOS versions the shipped flags name.
+            EcModeWriter = mode => NitroLite.Windows.Core.Hardware.Lighting.AcerEcModeChannel.Apply(mode, VerifiedEcCapability()),
+            EcModeReader = () => NitroLite.Windows.Core.Hardware.Lighting.AcerEcModeChannel.Query(VerifiedEcCapability()),
+            OnlyEcConfirmsMode = () => VerifiedEcCapability() == null,
             KnownOnCharger = WindowsPowerStatus.IsKnownOnCharger,
             // Only a profile that lists the firmware's mode setter as unsupported switches modes through Windows; every
             // other model keeps writing its mode to the laptop's firmware. Read once, on first use.
@@ -1060,13 +1080,12 @@ public sealed class AppHost : IDisposable
             settings,
             new WindowsPowerSchemeAccess())
         {
-            GetCurrentOperatingMode = () => hardware.GetOperatingModeAsync().GetAwaiter().GetResult() ?? OperatingMode.Default,
-            // The keyboard-controller route has no mode read-back: with nothing sent yet the mode is unknown, and school
-            // mode must not turn that into "Balanced" and send it on the way out.
-            CurrentOperatingModeUnknown = () =>
+            GetCurrentOperatingMode = () => hardware.GetOperatingModeAsync().GetAwaiter().GetResult(),
+            // On the keyboard-controller route a mode that cannot be read (nothing sent yet, or the embedded controller
+            // silent) is unknown, and school mode must not turn that into "Balanced" and send it on the way out.
+            UnreadModeStaysUnknown = () =>
                 hardware is HybridHardwareController { } sentOnly &&
-                sentOnly.ModeIsSentOnlyAsync().GetAwaiter().GetResult() &&
-                hardware.GetOperatingModeAsync().GetAwaiter().GetResult() == null,
+                sentOnly.ModeMayBeUnknownAsync().GetAwaiter().GetResult(),
             GetCurrentFanMode = () => hardware.GetFanModeAsync().GetAwaiter().GetResult() ?? FanMode.Auto,
             TurnLightingOffAsync = () => TurnSchoolLightingOffAsync(hardware),
             RestoreLightingAsync = () => RestoreSchoolLightingAsync(hardware, settings)

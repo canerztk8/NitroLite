@@ -146,11 +146,10 @@ public class HardwareMatrixAndChaosTests
     }
 
     /// <summary>
-    /// The old Nitro 5's GPU tachometer answers zero. Zero is a real reading for the stall watchdog and a dash for the
-    /// window, and the two must not be confused.
+    /// The old Nitro 5's GPU tachometer answers zero. Zero is a reading, for the stall watchdog and for the window.
     /// </summary>
     [Fact]
-    public async Task Nitro5Legacy_AGpuTachometerThatAnswersZeroReadsAsADash()
+    public async Task Nitro5Legacy_AGpuTachometerThatAnswersZeroReadsAsZero()
     {
         var (fs, _) = Build(Chassis.Nitro5Legacy);
         var settings = new AppSettings();
@@ -167,7 +166,7 @@ public class HardwareMatrixAndChaosTests
         Assert.NotNull(data);
         Assert.True(data!.IsFanRpmMeasured);
         Assert.Equal(0, data.GpuFanSpeed);
-        Assert.Equal("-- RPM", vm.GpuFanRpmText);
+        Assert.Equal("0 RPM", vm.GpuFanRpmText);
         Assert.Equal("2100 RPM", vm.CpuFanRpmText);
     }
 
@@ -311,7 +310,7 @@ public class HardwareMatrixAndChaosTests
                     CpuTemperatureText: "58 °C",
                     GpuTemperatureText: "-- °C",
                     CpuFanRpmText: "2100 RPM",
-                    GpuFanRpmText: "-- RPM"));
+                    GpuFanRpmText: "0 RPM"));
 
             case Chassis.NitroV15Restricted:
                 Dmi(fs, "Nitro V 15", "ANV15-52", "Acer", "V1.10");
@@ -334,9 +333,9 @@ public class HardwareMatrixAndChaosTests
                     CpuTemperatureText: "55 °C",
                     GpuTemperatureText: "-- °C",
                     CpuFanRpmText: "1800 RPM",
-                    // One tachometer. The graphics fan has none, so its speed is derived from the 50 % the module
-                    // reports and the window captions it as derived — it is not a measured zero reading as a dash.
-                    GpuFanRpmText: "2700 RPM"));
+                    // One tachometer. Nothing reads the graphics fan, so the 50 % the module reports is not turned
+                    // into a speed on the page.
+                    GpuFanRpmText: "-- RPM"));
 
             case Chassis.UnsupportedVm:
                 Dmi(fs, "VMware Virtual Platform", "440BX Desktop Reference Platform", "VMware, Inc.", "6.00");

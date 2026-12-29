@@ -46,17 +46,10 @@ public static class TelemetryFormatter
     }
 
     /// <summary>
-    /// Formats a tachometer reading, or the placeholder when the fan reported nothing.
+    /// Formats a fan reading: what the hardware answered, a 0 included, or the placeholder when nothing read the fan.
     /// </summary>
-    /// <remarks>
-    /// A fan that is not turning reports 0, and 0 is not a reading: showing "0 RPM" would claim the fan has stopped,
-    /// which is the one thing the number must never say by accident.
-    /// </remarks>
-    public static string FormatFanRpm(int rpm, string defaultText = "-- RPM")
-    {
-        if (rpm <= 0) return defaultText;
-        return $"{rpm} RPM";
-    }
+    public static string FormatFanRpm(int? rpm, string defaultText = "-- RPM") =>
+        rpm is >= 0 ? $"{rpm} RPM" : defaultText;
 
     /// <summary>
     /// Formats a load percentage, or the placeholder when the sensor reported nothing.

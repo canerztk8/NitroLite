@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "Windows 默认",
   "Windows açılışında otomatik çalıştır": "在 Windows 启动时自动运行",
   "Windows açılışında tepside başlat": "在 Windows 启动时在托盘中启动",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "NitroLite 当前不会在登录时启动。此选项只是让窗口在托盘中打开；要让它启动，请同时打开上方的自动启动选项。",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Windows 电源计划中的处理器时钟行为。激进会升到最高频率，高效会保持 Boost 开启，已禁用则停留在基础频率。",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Windows 文件夹中的文件不能添加为游戏。",
   "Windows pil tasarrufu": "Windows 节电模式",

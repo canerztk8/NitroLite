@@ -1071,8 +1071,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private int _cpuTemperature;
     private int _gpuTemperature;
     private int _sysTemperature;
-    private int _cpuFanRpm;
-    private int _gpuFanRpm;
+    private int? _cpuFanRpm;
+    private int? _gpuFanRpm;
     private bool _fanRpmMeasured;
 
     private ModeChoice? _selectedMode;
@@ -1949,9 +1949,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The fan bars. A tachometer reading has no natural ceiling, so the bar is scaled against a display ceiling rather
     /// than pretending to be a percentage of the fan's maximum: it is a shape, not a measurement.
     /// </summary>
-    public double CpuFanBarPercent => Math.Clamp(CpuFanRpm * 100.0 / CpuFanBarCeilingRpm, 0, 100);
+    public double CpuFanBarPercent => Math.Clamp((CpuFanRpm ?? 0) * 100.0 / CpuFanBarCeilingRpm, 0, 100);
 
-    public double GpuFanBarPercent => Math.Clamp(GpuFanRpm * 100.0 / GpuFanBarCeilingRpm, 0, 100);
+    public double GpuFanBarPercent => Math.Clamp((GpuFanRpm ?? 0) * 100.0 / GpuFanBarCeilingRpm, 0, 100);
 
     /// <summary>The lowest top of the fan bar's scale. Above the highest reading a Nitro 16 reports.</summary>
     public const int FanBarCeilingRpm = 6000;
@@ -2256,7 +2256,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public int CpuFanRpm
+    public int? CpuFanRpm
     {
         get => _cpuFanRpm;
         private set
@@ -2268,7 +2268,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public int GpuFanRpm
+    public int? GpuFanRpm
     {
         get => _gpuFanRpm;
         private set
@@ -2282,9 +2282,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // The unit is part of the text rather than a StringFormat in XAML: a format string in a compiled binding is one
     // more thing that can silently render nothing, and these five are read at a glance.
     //
-    // Every one of them goes through TelemetryFormatter, which is what makes "no reading" say so. A sensor that did
-    // not answer reports 0, and 0 °C / 0 RPM / 0.0 % are not readings: they are the absence of one, and printing them
-    // as figures claims the machine is at freezing point with its fans stopped.
+    // Every one of them goes through TelemetryFormatter, which is what makes "no reading" say so. A temperature or
+    // load sensor that did not answer reports 0, and 0 °C / 0.0 % are not readings. A fan can really be stopped, so
+    // the RPM is null when nothing read it and 0 is shown as 0.
     public string CpuTemperatureText => TelemetryFormatter.FormatCpuTemperature(CpuTemperature);
     public string GpuTemperatureText => TelemetryFormatter.FormatGpuTemperature(GpuTemperature);
     public string SysTemperatureText => TelemetryFormatter.FormatTemperature(SysTemperature);
@@ -5514,6 +5514,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _autoStartOn, value)) return;
             Raise(nameof(ShowRunAtStartupRow));
+            Raise(nameof(ShowStartupNotRegisteredHint));
 
             // Turning the elevated entry on also puts the app in the tray. The entry exists so the window does not
             // appear at sign-in, and a user who has to find a second switch to get that has been given half a feature.
@@ -8339,8 +8340,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 AppLog.Info("The fan curve was unlocked by the live sensors", _sensorTrust.Describe());
             }
 
-            CpuFanRpm = data.CpuFanSpeed;
-            GpuFanRpm = data.GpuFanSpeed;
+            CpuFanRpm = data.CpuFanReading;
+            GpuFanRpm = data.GpuFanReading;
             FanRpmMeasured = data.IsFanRpmMeasured;
 
             // CurvePreview is raised by the temperature setters, which are the only thing it depends on. Raising it
@@ -9673,6 +9674,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             SyncControls(() => AutoStartOn = enabled);
             SetElevatedBlockedByLocation(blocked);
+            _autoStartRead = true;
+            Raise(nameof(ShowStartupNotRegisteredHint));
 
             if (registration == AutoStartRegistration.Untrusted && enabled)
             {

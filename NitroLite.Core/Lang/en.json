@@ -681,6 +681,7 @@
   "Windows Varsayılanı": "Windows Default",
   "Windows açılışında otomatik çalıştır": "Run automatically at Windows startup",
   "Windows açılışında tepside başlat": "Start in the tray at Windows startup",
+  "NitroLite şu an açılışta başlamıyor. Bu seçenek yalnızca pencereyi tepside açar; başlaması için yukarıdaki otomatik başlatma seçeneğini de açın.": "NitroLite does not start at sign-in right now. This option only opens the window in the tray; to start it, also turn on an automatic start option above.",
   "Windows güç planındaki işlemci saat frekansı davranışı. Agresif en yüksek frekansa çıkar, Verimli boost'u açık tutar, Devre Dışı taban frekansta kalır.": "Processor clock behaviour in the Windows power plan. Aggressive climbs to the highest frequency, Efficient keeps boost on, Disabled stays at the base clock.",
   "Windows klasöründeki dosyalar oyun olarak eklenemez.": "Files in the Windows folder cannot be added as games.",
   "Windows pil tasarrufu": "Windows battery saver",

@@ -652,6 +652,10 @@ public class FanGateAndSensorWmiTests
         Assert.False(stopped!.IsFanRpmMeasured);
         Assert.Equal(63, stopped.CpuTemperature);
 
+        // Issue 3: the firmware answered 0 for both, so the page shows 0, confirmed ids or not.
+        Assert.Equal(0, stopped.CpuFanReading);
+        Assert.Equal(0, stopped.GpuFanReading);
+
         // The probe's answer is this sample's read: an unanswered probe must not cost a second firmware round trip.
         Assert.Equal(1, executor.TelemetryReads);
 
