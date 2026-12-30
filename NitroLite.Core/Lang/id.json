@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "Tidak ada memori siaga untuk dilepaskan.",
   "Boşaltılıyor…": "Membersihkan…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "Perangkat ini tidak memiliki sakelar MUX; pilihan dinonaktifkan.",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "Status MUX tidak dapat dibaca. Mulai dulu kontrol langsung dengan izin administrator.",
   "Bu derleme kendini güncelleyemez.": "Build ini tidak dapat memperbarui dirinya sendiri.",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "Build ini tidak dapat memperbarui sendiri; halaman rilis dibuka.",
   "Bu dosya bir NitroLite yedeği değil.": "Berkas ini bukan cadangan NitroLite.",

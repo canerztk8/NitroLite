@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "There was no standby memory to release.",
   "Boşaltılıyor…": "Cleaning…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "This device has no MUX switch; the selection is disabled.",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "The MUX state could not be read. Start direct control with administrator rights first.",
   "Bu derleme kendini güncelleyemez.": "This build cannot update itself.",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "This build cannot update itself; the release page was opened.",
   "Bu dosya bir NitroLite yedeği değil.": "This file is not a NitroLite backup.",

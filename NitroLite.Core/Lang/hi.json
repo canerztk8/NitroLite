@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "मुक्त करने के लिए कोई स्टैंडबाय मेमोरी नहीं थी।",
   "Boşaltılıyor…": "साफ़ किया जा रहा है…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "इस डिवाइस में MUX स्विच नहीं है; चयन अक्षम है।",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "MUX की स्थिति पढ़ी नहीं जा सकी। पहले व्यवस्थापक अनुमति के साथ सीधा नियंत्रण शुरू करें।",
   "Bu derleme kendini güncelleyemez.": "यह बिल्ड स्वयं को अपडेट नहीं कर सकता।",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "यह बिल्ड स्वयं अपडेट नहीं हो सकता; रिलीज़ पृष्ठ खोला गया।",
   "Bu dosya bir NitroLite yedeği değil.": "यह फ़ाइल NitroLite बैकअप नहीं है।",

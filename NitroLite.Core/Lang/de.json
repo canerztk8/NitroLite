@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "Es gab keinen Standbyspeicher zum Freigeben.",
   "Boşaltılıyor…": "Wird bereinigt…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "Dieses Gerät hat keinen MUX-Schalter; die Auswahl ist deaktiviert.",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "Der MUX-Status konnte nicht gelesen werden. Starte zuerst die direkte Steuerung mit Administratorrechten.",
   "Bu derleme kendini güncelleyemez.": "Diese Build kann sich nicht selbst aktualisieren.",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "Diese Version kann sich nicht selbst aktualisieren; die Release-Seite wurde geöffnet.",
   "Bu dosya bir NitroLite yedeği değil.": "Diese Datei ist keine NitroLite-Sicherung.",

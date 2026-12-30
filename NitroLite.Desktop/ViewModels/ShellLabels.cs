@@ -185,6 +185,7 @@ public sealed class ShellLabels
     /// disappearing: a feature that vanishes reads as a bug, one that is greyed out with a reason reads as an answer.
     /// </summary>
     public string MuxUnavailableNote => Loc.T("Bu cihazda MUX anahtarı yok; seçim devre dışı.");
+    public string MuxNotReadNote => Loc.T("MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.");
 
     // ---------------------------------------------------------------- school mode
     public string SchoolMode => Loc.T("Okul modu");

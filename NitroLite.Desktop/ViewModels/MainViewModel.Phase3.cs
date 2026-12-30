@@ -593,6 +593,7 @@ public sealed partial class MainViewModel
 
     private bool _helperFolderWarningShown;
     private bool _modeLockOfferShown;
+    private bool _hardwareOfferShown;
 
     /// <summary>Everything on the pages that depends on what this machine's hardware offers.</summary>
     private void RaiseCapabilityControls()
@@ -626,13 +627,17 @@ public sealed partial class MainViewModel
         Raise(nameof(CanOfferDirectWmiForModes));
         Raise(nameof(OfferDirectWmiBesideWindowsNote));
         Raise(nameof(ShowPlainModeLockNote));
+        _hardwareOfferShown = CanOfferDirectWmiForHardware;
+        Raise(nameof(CanOfferDirectWmiForHardware));
+        Raise(nameof(MuxNote));
     }
 
     /// <summary>Raises the warning only when it changes, so the per-tick check costs nothing.</summary>
     private void RefreshHelperFolderWarning()
     {
         // The helper can connect or drop between ticks, which flips the dashboard's start button.
-        if (CanOfferDirectWmiForModes != _modeLockOfferShown) RaiseModeLockOffer();
+        if (CanOfferDirectWmiForModes != _modeLockOfferShown || CanOfferDirectWmiForHardware != _hardwareOfferShown)
+            RaiseModeLockOffer();
 
         var now = ShowHelperFolderWarning;
         if (now == _helperFolderWarningShown) return;

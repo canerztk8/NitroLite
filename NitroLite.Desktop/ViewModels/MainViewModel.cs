@@ -2980,6 +2980,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>The plain lock note, shown when there is no direct-WMI way out to offer.</summary>
     public bool ShowPlainModeLockNote => HasModeLockNote && !ShowWindowsPowerModeNote && !CanOfferDirectWmiForModes;
 
+    /// <summary>
+    /// True when the Acer service did not answer the scan and the direct-WMI helper is not up, so the fans and the MUX
+    /// switch were never asked about. Issue 30: on a model whose mode is written to the embedded controller the mode
+    /// cards work without either, no lock note shows, and this is then the only way to them from the dashboard.
+    /// </summary>
+    public bool CanOfferDirectWmiForHardware =>
+        _hardwareReady && _directWmi != null && UseDirectWmiBackend && !_directWmi.IsAvailable &&
+        !_capabilities.ServiceAvailable && !FanControlAvailable && !CanOfferDirectWmiForModes;
+
+    /// <summary>Why the MUX row is disabled: "no switch" only when something was there to ask.</summary>
+    public string MuxNote => CanOfferDirectWmiForHardware || (CanOfferDirectWmiForModes && !MuxAvailable && !_capabilities.ServiceAvailable)
+        ? Labels.MuxNotReadNote
+        : Labels.MuxUnavailableNote;
+
     // ---------------------------------------------------------------- fan
 
     public ObservableCollection<FanModeChoice> FanModes { get; } = new();
@@ -7997,6 +8011,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _hardwareReady = true;
         Raise(nameof(IsHardwareBusy));
         Raise(nameof(IsHardwareReady));
+        RaiseModeLockOffer();
 
         // The mode cards are filtered by the power source, so the source has to be read before the list is built: a
         // window opened on battery would otherwise offer Turbo and hide Eco until the first telemetry tick.

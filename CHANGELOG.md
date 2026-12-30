@@ -8,6 +8,15 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [1.4.25] - 2026-12-30
+
+### Fixed
+
+- On the Nitro V 16 ANV16-I31, when the Acer service did not answer, the main page had no button to start the elevated
+  helper, so fan control, fan speed and the MUX switch stayed unavailable (issue #30). The fan card now offers it. Not
+  yet confirmed on that hardware.
+- The MUX row no longer says the machine has no MUX switch when its state could not be read.
+
 ## [1.4.24] - 2026-12-29
 
 ### Added

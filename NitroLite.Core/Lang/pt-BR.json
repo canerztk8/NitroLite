@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "Não havia memória em espera para liberar.",
   "Boşaltılıyor…": "Limpando…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "Este dispositivo não tem MUX Switch; a seleção está desativada.",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "Não foi possível ler o estado do MUX. Primeiro inicie o controle direto com permissão de administrador.",
   "Bu derleme kendini güncelleyemez.": "Esta compilação não pode se atualizar sozinha.",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "Esta compilação não pode se atualizar sozinha; a página de versões foi aberta.",
   "Bu dosya bir NitroLite yedeği değil.": "Este arquivo não é um backup do NitroLite.",

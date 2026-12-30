@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "没有可释放的待机内存。",
   "Boşaltılıyor…": "正在清理…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "此设备没有 MUX 切换开关；选择已禁用。",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "无法读取 MUX 状态。请先以管理员权限启动直接控制。",
   "Bu derleme kendini güncelleyemez.": "此版本无法自我更新。",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "此版本无法自我更新；已打开发布页面。",
   "Bu dosya bir NitroLite yedeği değil.": "此文件不是 NitroLite 备份。",

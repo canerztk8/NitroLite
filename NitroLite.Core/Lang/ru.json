@@ -98,6 +98,7 @@
   "Boşaltılacak bekleme belleği yoktu.": "Освобождать память из списка ожидания было нечего.",
   "Boşaltılıyor…": "Очистка…",
   "Bu cihazda MUX anahtarı yok; seçim devre dışı.": "На этом устройстве нет переключателя MUX; выбор отключён.",
+  "MUX durumu okunamadı. Önce yönetici izniyle doğrudan denetimi başlatın.": "Не удалось прочитать состояние MUX. Сначала запустите прямое управление с правами администратора.",
   "Bu derleme kendini güncelleyemez.": "Эта сборка не может обновить себя сама.",
   "Bu derleme kendini güncelleyemez; sürüm sayfası açıldı.": "Эта сборка не может обновиться сама; открыта страница релизов.",
   "Bu dosya bir NitroLite yedeği değil.": "Этот файл не является резервной копией NitroLite.",

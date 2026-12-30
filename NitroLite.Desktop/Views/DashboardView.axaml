@@ -168,7 +168,17 @@
       <!-- ============================================================ fan control -->
 
       <Border Classes="card" Margin="0,0,0,8">
-        <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+
+          <!-- The Acer service is silent and no helper is up, so the fans and the MUX switch were never asked about.
+               Where the mode cards work without it, no lock note above offers the helper, so this row does. -->
+          <Grid Grid.Row="5" Margin="0,8,0,0" ColumnDefinitions="*,Auto" IsVisible="{Binding CanOfferDirectWmiForHardware}">
+            <TextBlock Classes="hint" Text="{Binding Labels.ModeLockDirectWmiNote}" TextWrapping="Wrap"
+                       VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="primary" Margin="10,0,0,0" Padding="10,4" FontSize="11"
+                    Content="{Binding Labels.ModeLockDirectWmiButton}"
+                    Command="{Binding StartDirectWmiCommand}" />
+          </Grid>
 
           <Grid Grid.Row="0" Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto">
             <StackPanel Orientation="Horizontal">
@@ -382,7 +392,7 @@
             </StackPanel>
           </Grid>
 
-          <TextBlock Classes="hint" Text="{Binding Labels.MuxUnavailableNote}" Margin="0,6,0,0"
+          <TextBlock Classes="hint" Text="{Binding MuxNote}" Margin="0,6,0,0"
                      IsVisible="{Binding !MuxAvailable}" />
 
           <!-- A MUX write only takes effect after a reboot, so the card says so and keeps saying so until the
