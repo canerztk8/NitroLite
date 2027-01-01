@@ -163,6 +163,30 @@ public class Issue31JournalTests
         Assert.DoesNotContain("Celeste", rows.Single(r => r.Type == "Win32Exception").Message);
     }
 
+    private sealed class StatusException : Exception;
+
+    private enum Status { AccessDenied = 5 }
+
+    [Fact]
+    public void TheStatusCode_ThePlatformReads_IsKeptWithTheException()
+    {
+        var before = ExceptionJournal.PlatformStatus;
+        ExceptionJournal.PlatformStatus = e => e is StatusException ? Status.AccessDenied : before?.Invoke(e);
+        try
+        {
+            var journal = new ExceptionJournal();
+            journal.Observe(new StatusException());
+            journal.Drain();
+
+            var row = Assert.Single(journal.Rows(), r => r.Type == nameof(StatusException));
+            Assert.Contains("code AccessDenied", row.Message);
+        }
+        finally
+        {
+            ExceptionJournal.PlatformStatus = before;
+        }
+    }
+
     // ---------------------------------------------------------------- the way out
 
     [Fact]

@@ -55,6 +55,9 @@ internal static class Program
         // First, before any file is opened: the helper and the one-shot commands below return early, and both write
         // the data folder and the log. Elevated, they would leave behind files the window cannot write.
         UserDataFileProtection.Current = new NitroLite.Windows.Core.WindowsUserDataFileProtection();
+
+        // Before the recorder is attached, so the first WMI failure already carries its status.
+        ExceptionJournal.PlatformStatus = exception => (exception as System.Management.ManagementException)?.ErrorCode;
 #endif
 
         // For every process of this executable, the helpers included: what is thrown, caught or not, is written down.

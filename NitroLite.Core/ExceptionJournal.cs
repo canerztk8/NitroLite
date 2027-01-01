@@ -51,6 +51,12 @@ public sealed partial class ExceptionJournal
     /// <summary>The journal of this process.</summary>
     public static ExceptionJournal Shared { get; } = new();
 
+    /// <summary>
+    /// The status code of an exception type this assembly does not reference (WMI's), set by the Windows front end. A
+    /// delegate and not a property looked up by name: the trimmer cannot tell which property such a lookup needs.
+    /// </summary>
+    public static Func<Exception, Enum?>? PlatformStatus { get; set; }
+
     /// <summary>Which process wrote a line: they share one log.</summary>
     public string Role { get; set; } = "app";
 
@@ -139,8 +145,7 @@ public sealed partial class ExceptionJournal
         {
             if (exception is SocketException socket) codes += $", socket {socket.SocketErrorCode}";
             else if (exception is Win32Exception win32) codes += $", Win32 {win32.NativeErrorCode}";
-            // ManagementException's ErrorCode is the WMI status; Core does not reference its assembly.
-            else if (exception.GetType().GetProperty("ErrorCode")?.GetValue(exception) is Enum status) codes += $", code {status}";
+            else if (PlatformStatus?.Invoke(exception) is { } status) codes += $", code {status}";
             if (exception.InnerException is { } inner) codes += $", inner {inner.GetType().Name} 0x{inner.HResult:X8}";
             if (KnownText(exception) is { } known) codes += $": {known}";
         }
