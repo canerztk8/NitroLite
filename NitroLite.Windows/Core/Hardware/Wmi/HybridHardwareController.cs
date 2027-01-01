@@ -419,6 +419,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         await WaitForModelProfileOnceAsync().ConfigureAwait(false);
         var backend = await ResolveForScanAsync().ConfigureAwait(false);
         var capabilities = await backend.GetCapabilitiesAsync().ConfigureAwait(false);
+        NoteFirmwareHasNoModeSetter(capabilities);
+        // A lookup that failed this time does not take back what an earlier one proved, here or in the report.
+        if (_gamingInterfaceMissing) capabilities = capabilities with { GamingInterfaceMissing = true };
 
         // The service refuses the mode capability on these models; the connected helper answers it. Fan, charge-limit
         // and the rest keep the service's answer. The two branches below still win for the models that set them.
@@ -438,8 +441,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             }
         }
 
-        NoteFirmwareHasNoModeSetter(capabilities);
-
+        var awaitsService = false;
         if (await ModeGoesThroughKeyboardControllerAsync().ConfigureAwait(false))
         {
             _modeRoute = ScanRoute.Normal;
@@ -494,13 +496,15 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
             // backend's own), or a service that completes the handshake even though its capability read says nothing. One
             // handshake that timed out, or a service that is restarting, is not "silent": it is asked once more.
             var windowsOnly = UseWindowsModes;
-            var modeSourceAnswered = capabilities.ServiceAvailable || windowsOnly ||
+            var answered = capabilities.ServiceAvailable ||
                 (WindowsPowerMode != null && await ServiceAnswersAfterOneRetryAsync().ConfigureAwait(false));
 
             // Fixed here, for every read and write until the next scan: a service that answers again must not turn a
             // click on the Windows slider into an Acer write the page never offered. A model whose firmware has no mode
             // setter keeps its own route (UseWindowsModes) and is not "waiting for the helper", so no start is offered.
-            var silent = WindowsPowerMode != null && !modeSourceAnswered && !windowsOnly;
+            var silent = WindowsPowerMode != null && !answered && !windowsOnly;
+            // The mode does not depend on the service there, but the fans, the MUX switch and the lighting do.
+            awaitsService = windowsOnly && !answered;
             _modeRoute = silent ? ScanRoute.AgentSilent : ScanRoute.Normal;
 
             if (silent || windowsOnly)
@@ -512,11 +516,15 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
                     OperatingModeControl = WindowsPowerMode!.Read() != null,
                     UsesWindowsPowerMode = true,
                     AgentSilentFallback = silent,
+                    AwaitsAcerService = awaitsService,
                     SupportedOperatingModes = WindowsPowerModeMapping.Modes,
-                    SupportedModeMask = null
+                    // Kept where it is the evidence for this route, so the report shows what the firmware listed.
+                    SupportedModeMask = capabilities.PlatformProfileMissing ? capabilities.SupportedModeMask : null
                 };
             }
         }
+
+        _awaitsAcerService = awaitsService;
 
         if (capabilities.BatteryChargeLimit) return capabilities;
 
@@ -1854,22 +1862,76 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         }
     }
 
+    private static readonly int[] PowerModeReadAgainSeconds = [1, 5];
+
+    /// <summary>The last background write-up of the power mode. Nothing waits for it but a test.</summary>
+    internal Task PowerDiagnostics { get; private set; } = Task.CompletedTask;
+
+    internal Func<TimeSpan, Task> DiagnosticDelay { get; init; } = Task.Delay;
+
     /// <summary>Writes the Windows power mode and confirms it by reading it back, like every other mode write.</summary>
     private bool SetWindowsPowerMode(OperatingMode mode)
     {
         var target = WindowsPowerModeMapping.For(mode);
-        if (!WindowsPowerMode!.Write(target)) return false;
+        var power = WindowsPowerMode!;
+        if (!power.Write(target))
+        {
+            WriteUpWindowsPowerMode(power, target, took: false);
+            return false;
+        }
 
-        var observed = WindowsPowerMode.Read();
+        var observed = power.Read();
+        CommandHistory.NoteReadBack(
+            observed == null ? ReadBackState.Unreadable : observed == target ? ReadBackState.Confirmed : ReadBackState.Differs,
+            observed?.ToString() ?? "");
         if (observed != target)
         {
             AppLog.Warn("The Windows power mode did not change", $"asked for {target}, Windows reports {observed?.ToString() ?? "nothing"}");
+            WriteUpWindowsPowerMode(power, target, took: false);
             return false;
         }
 
         _lastWindowsMode = mode;
         AppLog.Info("Operating mode", $"{mode} was set through the Windows power mode ({target}).");
+        WriteUpWindowsPowerMode(power, target, took: true);
         return true;
+    }
+
+    /// <summary>
+    /// Writes what Windows reports into the log, off the caller's thread: the click does not wait for it and nothing
+    /// it throws reaches the write. A change that did not take is read again after 1 s and 5 s, to show whether it
+    /// settles late.
+    /// </summary>
+    private void WriteUpWindowsPowerMode(IWindowsPowerMode power, WindowsPowerSlider target, bool took)
+    {
+        PowerDiagnostics = Task.Run(async () =>
+        {
+            try
+            {
+                if (power.Diagnose() is not { } now) return;
+                if (took)
+                {
+                    AppLog.Info("Windows power mode snapshot", $"asked for {target}: {now.Summary}");
+                    return;
+                }
+
+                AppLog.Warn("Windows power mode snapshot", $"at once after asking for {target}\n{string.Join('\n', now.Lines)}");
+
+                var waited = 0;
+                foreach (var seconds in PowerModeReadAgainSeconds)
+                {
+                    await DiagnosticDelay(TimeSpan.FromSeconds(seconds - waited)).ConfigureAwait(false);
+                    waited = seconds;
+                    if (power.Diagnose() is { } later)
+                        AppLog.Info("Windows power mode snapshot",
+                            $"{seconds} s after asking for {target}\n{string.Join('\n', later.Lines)}");
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Warn("The Windows power mode diagnostics failed", $"{ex.GetType().Name}: {ex.Message}");
+            }
+        });
     }
 
     public Task<GpuOperatingMode?> GetGpuModeAsync() =>
@@ -1963,9 +2025,23 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     public event EventHandler? ModeRouteChanged;
 
+    /// <summary>The last scan's <see cref="HardwareCapabilities.AwaitsAcerService"/>.</summary>
+    private volatile bool _awaitsAcerService;
+
+    /// <summary>The last helper read proved there was no gaming class. One read is not final, so it is asked again.</summary>
+    private volatile bool _gamingInterfaceMissing;
+
     /// <inheritdoc />
-    public async Task<bool> SilentModeRouteIsStaleAsync() =>
-        _modeRoute == ScanRoute.AgentSilent && await AskServiceAsync().ConfigureAwait(false);
+    public async Task<bool> SilentModeRouteIsStaleAsync()
+    {
+        if ((_modeRoute == ScanRoute.AgentSilent || _awaitsAcerService || _gamingInterfaceMissing) &&
+            await AskServiceAsync().ConfigureAwait(false)) return true;
+        if (!_gamingInterfaceMissing || _wmi is not { IsAvailable: true } wmi) return false;
+
+        var capabilities = await wmi.GetCapabilitiesAsync().ConfigureAwait(false);
+        // Fan control is the class being there: a lookup that merely failed does not claim it.
+        return capabilities.ServiceAvailable && !capabilities.GamingInterfaceMissing && capabilities.FanControl;
+    }
 
     /// <summary>How long a scan waits before it asks a silent service once more; the client's first backoff is one second.</summary>
     public TimeSpan SilentRecheckDelay { get; init; } = TimeSpan.FromMilliseconds(1200);
@@ -2022,7 +2098,9 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
 
     /// <summary>
     /// True when the direct-WMI helper listed the firmware's methods and <c>SetGamingMiscSetting</c> is not among them
-    /// (the AN515-53, issue 24: every mode write is MethodNotImplemented). Learned from a capability read of the helper:
+    /// (the AN515-53, issue 24: every mode write is MethodNotImplemented), or when the setter is there but the firmware has
+    /// no platform profile (the AN515-56, issue 31: every write answers status 3), or when the firmware has no
+    /// <c>AcerGamingFunction</c> class at all. Learned from a capability read of the helper:
     /// the window's scan, or, for a one-shot <c>--mode</c> command and the CLI tasks that never scan, one read made by the
     /// mode path itself (<see cref="LearnModeSetterAsync"/>). It only counts while no Acer service answers, because a
     /// service that is up owns the mode. The keyboard-controller and native-profile routes are tested before
@@ -2030,7 +2108,7 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     /// </summary>
     private bool _firmwareHasNoModeSetter;
 
-    /// <summary>True once a helper answered a capability read, so the mode paths ask at most until then.</summary>
+    /// <summary>True once a helper answered a capability read with a gaming class, so the mode paths ask at most until then.</summary>
     private bool _modeSetterKnown;
 
     /// <summary>
@@ -2042,7 +2120,12 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
         if (!_activeIsWmi || Volatile.Read(ref _modeSetterKnown)) return;
         try
         {
+            var wasMissing = _gamingInterfaceMissing;
             NoteFirmwareHasNoModeSetter(await backend.GetCapabilitiesAsync().ConfigureAwait(false));
+
+            // The class is back after a scan that offered the Windows cards: the window is told to scan again.
+            if (wasMissing && !_gamingInterfaceMissing && _modeRoute != ScanRoute.Unscanned)
+                ModeRouteChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
@@ -2054,11 +2137,25 @@ public sealed class HybridHardwareController : IHardwareController, ILightingEle
     {
         // A scan that reached no helper says nothing and keeps what an earlier one learned; an Acer service that answers
         // clears it.
-        if (!_activeIsWmi) Volatile.Write(ref _firmwareHasNoModeSetter, false);
+        if (!_activeIsWmi)
+        {
+            Volatile.Write(ref _firmwareHasNoModeSetter, false);
+            _gamingInterfaceMissing = false;
+        }
         else if (capabilities.ServiceAvailable)
         {
-            Volatile.Write(ref _firmwareHasNoModeSetter, capabilities.ModeSetterMissing);
-            Volatile.Write(ref _modeSetterKnown, true);
+            // The helper's fan control is the gaming class being there. An answer with neither the class nor the proof
+            // that there is none (an access or provider error) does not undo a proven absence.
+            var classPresent = capabilities.FanControl;
+            if (_gamingInterfaceMissing && !classPresent && !capabilities.GamingInterfaceMissing) return;
+
+            Volatile.Write(ref _firmwareHasNoModeSetter,
+                capabilities.ModeSetterMissing || capabilities.PlatformProfileMissing ||
+                capabilities.GamingInterfaceMissing);
+            _gamingInterfaceMissing = capabilities.GamingInterfaceMissing;
+            // A method list is a fact about the firmware, and only a class that is there has one. An empty enumeration
+            // can be a provider that was not up yet, so the next mode path asks again.
+            Volatile.Write(ref _modeSetterKnown, classPresent);
         }
     }
 

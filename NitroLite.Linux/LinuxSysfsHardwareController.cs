@@ -844,7 +844,10 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
         try
         {
             using var writer = new LinuxHidrawKeyboardWriter(_caps.Nodes.HidrawKeyboard!);
-            if (writer.TryWrite(frame, out var error))
+            var sent = writer.TryWrite(frame, out var error);
+            CommandHistory.Note(
+                $"hidraw {_caps.Nodes.HidrawKeyboard} {effect} brightness={percent} speed={speed} -> {error ?? "ok"}");
+            if (sent)
             {
                 LastError = null;
                 return true;
@@ -1139,7 +1142,11 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
         {
             if (_disposed) return false;
             if (!await WriteNodeAsync(node, value ? "1" : "0").ConfigureAwait(false)) return false;
-            return ReadFlag(node) == value;
+            var observed = ReadFlag(node);
+            CommandHistory.NoteReadBack(
+                observed == null ? ReadBackState.Unreadable : observed == value ? ReadBackState.Confirmed : ReadBackState.Differs,
+                observed?.ToString() ?? "");
+            return observed == value;
         }
         finally
         {
@@ -1215,6 +1222,7 @@ public sealed class LinuxSysfsHardwareController : IHardwareController, IRescann
     private bool WriteNode(string path, string value)
     {
         var result = _fs.WriteAllText(path, value + "\n");
+        CommandHistory.Note($"sysfs write {path} = {value} -> {result.Status} {result.Detail}".TrimEnd());
         if (result.Ok)
         {
             LastError = null;

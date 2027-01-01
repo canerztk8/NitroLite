@@ -149,7 +149,7 @@
           </ItemsControl>
 
           <!-- Only where the cards drive the Windows power mode: they are not Acer modes, and the page says so. -->
-          <TextBlock Classes="hint" Text="{Binding Labels.WindowsPowerModeNote}" TextWrapping="Wrap"
+          <TextBlock Classes="hint" Text="{Binding WindowsPowerModeNote}" TextWrapping="Wrap"
                      Margin="0,8,0,0" IsVisible="{Binding ShowWindowsPowerModeNote}" />
 
           <!-- The Windows modes are only here because the Acer service is silent and no helper is up. The direct backend
@@ -179,6 +179,10 @@
                     Content="{Binding Labels.ModeLockDirectWmiButton}"
                     Command="{Binding StartDirectWmiCommand}" />
           </Grid>
+
+          <!-- Nothing answers for the fans and the direct backend is switched off: say which setting is needed. -->
+          <TextBlock Grid.Row="5" Classes="hint" Text="{Binding Labels.DirectWmiOffHint}" TextWrapping="Wrap"
+                     Margin="0,8,0,0" IsVisible="{Binding ShowDirectWmiOffHint}" />
 
           <Grid Grid.Row="0" Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto">
             <StackPanel Orientation="Horizontal">

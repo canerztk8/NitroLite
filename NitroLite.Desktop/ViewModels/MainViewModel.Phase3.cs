@@ -600,6 +600,7 @@ public sealed partial class MainViewModel
     {
         Raise(nameof(PowerModeHeading));
         Raise(nameof(ShowWindowsPowerModeNote));
+        Raise(nameof(WindowsPowerModeNote));
         // The rows name their target mode, and the Windows power mode names it differently.
         BuildGameProfileRows();
         Raise(nameof(ModeControlAvailable));
@@ -629,6 +630,7 @@ public sealed partial class MainViewModel
         Raise(nameof(ShowPlainModeLockNote));
         _hardwareOfferShown = CanOfferDirectWmiForHardware;
         Raise(nameof(CanOfferDirectWmiForHardware));
+        Raise(nameof(ShowDirectWmiOffHint));
         Raise(nameof(MuxNote));
     }
 
@@ -898,6 +900,38 @@ public sealed partial class MainViewModel
             CancelUpdateCommand.RaiseCanExecuteChanged();
         }
     }
+
+    private int _updateProgressPercent;
+    private string _headerUpdateStatus = "";
+
+    /// <summary>Download progress of the current install attempt, for the bar beside the header's Update button.</summary>
+    public int UpdateProgressPercent
+    {
+        get => _updateProgressPercent;
+        private set
+        {
+            if (!Set(ref _updateProgressPercent, value)) return;
+            Raise(nameof(UpdateProgressText));
+        }
+    }
+
+    public string UpdateProgressText => Loc.T($"%{UpdateProgressPercent}");
+
+    /// <summary>
+    /// How the last install attempt ended, for the header. Only an install writes it: the "new version" line of a check
+    /// stays on the settings page.
+    /// </summary>
+    public string HeaderUpdateStatus
+    {
+        get => _headerUpdateStatus;
+        private set
+        {
+            if (!Set(ref _headerUpdateStatus, value)) return;
+            Raise(nameof(HasHeaderUpdateStatus));
+        }
+    }
+
+    public bool HasHeaderUpdateStatus => _headerUpdateStatus.Length > 0;
 
     public string UpdateNowText => _pendingUpdate is { } pending
         ? Labels.UpdateTo(pending.DisplayVersion)
@@ -1797,13 +1831,19 @@ public sealed partial class MainViewModel
         // The token is the user's way out. Without one the install could only end by the download's own deadlines,
         // and the card's "Cancel" had nothing to cancel.
         _updateCts = new CancellationTokenSource();
+        UpdateProgressPercent = 0;
+        HeaderUpdateStatus = "";
         IsUpdateInstalling = true;
         UpdateStatus = Labels.UpdateDownloading;
         var installed = false;
 
         try
         {
-            var progress = new Progress<double>(fraction => UpdateStatus = Labels.UpdateProgress(fraction));
+            var progress = new Progress<double>(fraction =>
+            {
+                UpdateStatus = Labels.UpdateProgress(fraction);
+                UpdateProgressPercent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+            });
             var result = await _updates.InstallAsync(pending, progress, _updateCts.Token).ConfigureAwait(true);
 
             // The user cancelled: not installed, and not a failure to report either.
@@ -1815,17 +1855,17 @@ public sealed partial class MainViewModel
 
             if (!result.Success || result.ExecutablePath == null)
             {
-                UpdateStatus = Labels.UpdateFailed(result.Error ?? "");
+                UpdateStatus = HeaderUpdateStatus = Labels.UpdateFailed(result.Error ?? "");
                 return;
             }
 
-            UpdateStatus = Labels.UpdateInstalled;
+            UpdateStatus = HeaderUpdateStatus = Labels.UpdateInstalled;
             installed = true;
         }
         catch (Exception ex)
         {
             AppLog.Warn("Update could not be applied", ex.Message);
-            UpdateStatus = Labels.UpdateFailed(ex.Message);
+            UpdateStatus = HeaderUpdateStatus = Labels.UpdateFailed(ex.Message);
         }
         finally
         {
@@ -1848,7 +1888,7 @@ public sealed partial class MainViewModel
     {
         if (RestartRequest == null) return;
 
-        UpdateStatus = Labels.UpdateRestarting;
+        UpdateStatus = HeaderUpdateStatus = Labels.UpdateRestarting;
         try
         {
             await RestartRequest().ConfigureAwait(true);
@@ -1859,7 +1899,7 @@ public sealed partial class MainViewModel
         }
 
         // Still running: either the replacement did not start, or the exit is already queued and nobody will read this.
-        UpdateStatus = Labels.UpdateInstalled;
+        UpdateStatus = HeaderUpdateStatus = Labels.UpdateInstalled;
     }
 
     private void OpenReleaseNotes()
@@ -2097,6 +2137,9 @@ public sealed partial class MainViewModel
         // After the walkthrough is saved and closed, through the same path as the settings switch: a refusal for the
         // location offers the same install, and the restart it ends with must find the walkthrough done.
         if (applyRecommended && _onboardingAutoStartOn) await ApplyAutoStartAsync(true).ConfigureAwait(true);
+
+        // Held back while the walkthrough was open; does nothing when the switch above already asked.
+        await OfferInstallLocationAsync().ConfigureAwait(true);
     }
 
     private void RaiseOnboardingProperties()

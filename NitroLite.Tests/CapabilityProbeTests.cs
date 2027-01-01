@@ -51,7 +51,13 @@ public class CapabilityProbeTests
             {
                 "SetGamingFanSpeed", "SetGamingFanBehavior", "SetGamingRgbKb", "SetGamingKBBacklight",
                 "SetGamingMiscSetting"
-            }
+            },
+            // Linuwu-Sense PR #139 and Notebookcheck (the Acer profiles are the Windows ones).
+            ["nitro-5-an515-45"] = new[] { "SetGamingMiscSetting" },
+            // Issue 24: the firmware has no SetGamingMiscSetting.
+            ["nitro-5-an515-53"] = new[] { "SetGamingMiscSetting" },
+            // Linuwu-Sense #172 (AN515-55) and issue 31 (AN515-56).
+            ["nitro-5-an515-55-56"] = new[] { "SetGamingMiscSetting" }
         };
 
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
@@ -169,13 +175,13 @@ public class CapabilityProbeTests
     }
 
     [Fact]
-    public void OnlyTheNitroLite_MovesItsModesToWindows()
+    public void OnlyTheModelsWithEvidence_MoveTheirModesToWindows()
     {
         // Every other shipped profile keeps writing its operating mode to the laptop's own firmware.
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
         Assert.Equal(
-            new[] { "nitro-lite-16-nl16-71g" },
-            catalog.Profiles.Where(UnsupportedMethodGate.ModesThroughWindows).Select(p => p.Id));
+            new[] { "nitro-5-an515-55-56", "nitro-5-an515-53", "nitro-5-an515-45", "nitro-lite-16-nl16-71g" }.Order(),
+            catalog.Profiles.Where(UnsupportedMethodGate.ModesThroughWindows).Select(p => p.Id).Order());
     }
 
     [Fact]

@@ -168,9 +168,18 @@ public static class SettingsManager
         // an empty or corrupt primary must not push the last good copy out of the way. The read-and-write it used to
         // be was a second durable write of a file already on the platter, on every single save.
         bool keepPrevious = File.Exists(filePath) && IsKnownGoodOrValid(filePath);
+        var previous = ReadForTrail(filePath);
 
         AtomicFile.WriteAllText(filePath, json, keepPrevious ? filePath + ".bak" : null);
         RememberKnownGood(filePath);
+        DiagnosticTrail.Settings(previous, json);
+    }
+
+    /// <summary>The file as it is before a save, to say which settings the save changed. Null when there is none.</summary>
+    private static string? ReadForTrail(string path)
+    {
+        try { return File.Exists(path) ? BoundedTextFile.ReadAllText(path) : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
     }
 
     // Remembers the file this process last wrote successfully. Settings are saved on every change, and re-reading

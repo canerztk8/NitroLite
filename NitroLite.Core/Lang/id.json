@@ -942,5 +942,16 @@
   "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite telah dipasang ke Program Files. Keluar dari salinan ini dan buka NitroLite dari Program Files.",
   "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Persetujuan administrator tidak diberikan. NitroLite tidak dipasang.",
   "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Folder NitroLite di Program Files dapat diubah tanpa hak administrator atau tidak dapat diperiksa. Mulai otomatis tidak diaktifkan.",
-  "NitroLite Program Files'a kurulamadı.": "NitroLite tidak dapat dipasang ke Program Files."
+  "NitroLite Program Files'a kurulamadı.": "NitroLite tidak dapat dipasang ke Program Files.",
+  "Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Firmware komputer ini tidak menyediakan mode performa Acer. Tombol ini mengubah mode daya Windows (Pengaturan › Sistem › Daya).",
+  "Acer servisi yanıt vermiyor. Fan kontrolü için Ayarlar'dan doğrudan WMI arka ucunu açın.": "Layanan Acer tidak merespons. Untuk mengontrol kipas, aktifkan backend WMI langsung di Pengaturan.",
+  "%{0}": "{0}%",
+  "Kur": "Pasang",
+  "Şimdi değil": "Nanti saja",
+  "NitroLite'ı Program Files'a kurmak ister misiniz?": "Pasang NitroLite ke Program Files?",
+  "NitroLite kurulu olmadığı bir klasörden çalışıyor:\n{0}\n\nBu klasörden, açılışta yönetici onayı sormadan otomatik başlatma açılamaz. Tam çalışması için Program Files'a kurulabilir: bir kez yönetici onayı istenir, Windows açılışında onaysız otomatik başlatma açılır (Ayarlar'dan kapatabilirsiniz), ayarlarınız korunur, bu klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.\n\n\"Şimdi değil\" derseniz bu klasör için bir daha sorulmaz.": "NitroLite berjalan dari folder tempat ia tidak terpasang:\n{0}\n\nMulai otomatis tanpa permintaan administrator tidak dapat diaktifkan dari folder ini. Agar berfungsi penuh, NitroLite dapat dipasang ke Program Files: persetujuan administrator diminta satu kali, mulai otomatis bersama Windows tanpa permintaan diaktifkan (dapat dimatikan di Pengaturan), pengaturan Anda tetap tersimpan, folder ini tidak dihapus, pintasan ditambahkan ke desktop, dan NitroLite dibuka kembali.\n\nJika memilih \"Nanti saja\", Anda tidak akan ditanya lagi untuk folder ini.",
+  "NitroLite bu klasörde tam çalışamaz": "NitroLite tidak dapat berfungsi penuh dari folder ini",
+  "NitroLite, bu bilgisayardaki başka hesapların da değiştirebileceği bir klasörden çalışıyor:\n{0}\n\nGüvenlik için yönetici yardımcısı bu klasörden başlatılmaz; fan ve GPU modu gibi denetimler çalışmayabilir. NitroLite klasörünü Masaüstünüze kopyalayın (taşımayın). Sonra tepsi simgesinden \"{1}\" ile NitroLite'ı kapatın ve Masaüstündeki kopyayı açın; NitroLite o zaman Program Files'a kurmayı önerecek.": "NitroLite berjalan dari folder yang juga dapat diubah oleh akun lain di komputer ini:\n{0}\n\nDemi keamanan, pembantu administrator tidak dijalankan dari folder ini; kontrol seperti kipas dan mode GPU mungkin tidak berfungsi. Salin folder NitroLite ke Desktop Anda (salin, jangan pindahkan). Lalu tutup NitroLite dengan \"{1}\" pada ikon baki dan buka salinan di Desktop; NitroLite kemudian akan menawarkan pemasangan ke Program Files.",
+  "Tamam": "OK",
+  "Bir daha gösterme": "Jangan tampilkan lagi"
 }

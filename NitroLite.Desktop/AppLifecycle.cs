@@ -55,6 +55,7 @@ internal sealed class AppLifecycle : IDisposable
         // best-effort handback. Unsubscribed in Dispose, before the host they reach is disposed.
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        CrashLog.RunAfterHandlersAddedSoFar();
 
         // The runtime does not run ProcessExit for a signal: a session that is signed out, shut down or stopped
         // with kill ends this process without either handler above, and the fans stay where the curve left them.
@@ -118,8 +119,9 @@ internal sealed class AppLifecycle : IDisposable
     /// </summary>
     internal void OnUnhandledException(object? sender, UnhandledExceptionEventArgs e)
     {
-        AppLog.Error("Unhandled exception", (e.ExceptionObject as Exception)?.ToString() ?? "unknown");
+        // The fans first: writing the crash down takes the log's lock.
         HandBackFansBestEffort("unhandled exception");
+        CrashLog.Unhandled(e.ExceptionObject);
     }
 
     /// <summary>
@@ -146,6 +148,7 @@ internal sealed class AppLifecycle : IDisposable
         finally
         {
             // The process is going down: lines deferred while another process held the log lock would die with it.
+            ExceptionJournal.Shared.Drain();
             AppLog.Flush();
         }
     }

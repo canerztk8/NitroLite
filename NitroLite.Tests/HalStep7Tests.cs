@@ -856,7 +856,10 @@ public class HalStep7Tests
         // report (NL16-71G, issue 11) is marked unsupported; the ids stay, so the layout is still a valid record.
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
 
-        Assert.All(catalog.Profiles, p => Assert.Equal(p.Id != "nitro-lite-16-nl16-71g", p.Sensors.Supported));
+        // The AN515-53 record (issue 24) exists for its mode route and keeps the layout the family match gave that model:
+        // unsupported until the live probe confirms it.
+        Assert.All(catalog.Profiles, p => Assert.Equal(
+            p.Id is not ("nitro-lite-16-nl16-71g" or "nitro-5-an515-53"), p.Sensors.Supported));
         Assert.All(catalog.Profiles, p => Assert.Equal(1, p.Sensors.CpuTempSensor));
         Assert.All(catalog.Profiles, p => Assert.Equal(2, p.Sensors.CpuFanRpmSensor));
         Assert.All(catalog.Profiles, p => Assert.Equal(3, p.Sensors.Sys1TempSensor));

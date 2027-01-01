@@ -326,14 +326,14 @@ public static class AcerWmiProtocol
     // ---------------------------------------------------------------- MUX
 
     /// <summary>
-    /// <c>(firmwareMode &lt;&lt; 8) | 0x02</c>, where the firmware numbers the GPU modes from one: 1 is discrete only
-    /// (<c>0x0102</c>), 2 is hybrid / Optimus (<c>0x0202</c>), 3 is the firmware's own automatic choice
+    /// <c>(firmwareMode &lt;&lt; 8) | 0x02</c>, where the firmware numbers the GPU modes from one: 1 is hybrid / Optimus
+    /// (<c>0x0102</c>), 2 is the discrete GPU only (<c>0x0202</c>), 3 is the firmware's own automatic choice
     /// (<c>0x0302</c>).
     /// <para>
-    /// The polarity is measured, not inferred. <c>GetGamingMiscSetting(0x02)</c> on an AN16-41 sitting in hybrid
-    /// mode answers <c>0x0202</c>, and the Linux <c>acer-wmi</c> driver's <c>ACER_WMID_GPU_MODE_HYBRID</c> is 2.
-    /// The earlier encoder derived the value from the app's own enum index (<c>mode + 1</c>), which put Optimus at
-    /// 1 and discrete at 2 — exactly backwards, so a MUX write would have selected the opposite mode.
+    /// The evidence (issue 3): an AN16-41 whose NVIDIA GPU drove the internal panel, while the AMD GPU had no video
+    /// mode, answered <c>0x0200</c> to <c>GetGamingMiscSetting(0x02)</c> (measured 2027-01-01); an AN16-61 owner who
+    /// picked "Discrete" under the opposite numbering ended up in hybrid; and NitroSense 5.2.84 writes
+    /// <c>0x0102</c> for Optimus, <c>0x0202</c> for NVIDIA only and <c>0x0302</c> for Auto.
     /// </para>
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The mode is not one of the three the firmware knows.</exception>
@@ -344,8 +344,8 @@ public static class AcerWmiProtocol
     /// <exception cref="ArgumentOutOfRangeException">The mode is not one of the three the firmware knows.</exception>
     public static byte MuxModeValue(GpuOperatingMode mode) => mode switch
     {
-        GpuOperatingMode.DiscreteGpu => 1,
-        GpuOperatingMode.Optimus => 2,
+        GpuOperatingMode.Optimus => 1,
+        GpuOperatingMode.DiscreteGpu => 2,
         GpuOperatingMode.Automatic => 3,
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "unknown GPU mode")
     };
@@ -353,8 +353,8 @@ public static class AcerWmiProtocol
     /// <summary>The GPU mode out of a <c>GetGamingMiscSetting(0x02)</c> answer. Null when the value is out of range.</summary>
     public static GpuOperatingMode? DecodeMuxMode(ulong output) => (byte)((output >> 8) & 0xFF) switch
     {
-        1 => GpuOperatingMode.DiscreteGpu,
-        2 => GpuOperatingMode.Optimus,
+        1 => GpuOperatingMode.Optimus,
+        2 => GpuOperatingMode.DiscreteGpu,
         3 => GpuOperatingMode.Automatic,
         _ => null
     };

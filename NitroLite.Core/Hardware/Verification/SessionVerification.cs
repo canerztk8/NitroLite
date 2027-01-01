@@ -32,6 +32,14 @@ public sealed class SessionVerification
     {
         ArgumentNullException.ThrowIfNull(note);
 
+        if (note.Verdict != ControlVerdict.Confirmed)
+        {
+            // A write that was accepted and not seen to apply has to say so in the journal of that write.
+            if (note.Verdict == ControlVerdict.Mismatch) CommandHistory.NoteReadBack(ReadBackState.Differs, note.Observed);
+            else if (note.Verdict == ControlVerdict.Unverifiable) CommandHistory.NoteReadBack(ReadBackState.Unreadable, note.Detail);
+            CommandHistory.Note($"verification: {note.Control} {note.Verdict} {note.Detail}");
+        }
+
         bool changed;
         lock (_gate)
         {

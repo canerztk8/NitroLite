@@ -166,7 +166,13 @@ public partial class MainWindow : Window
         _preparePagesTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
         _preparePagesTimer.Tick += (_, _) => PrepareNextPage();
 
-        Opened += async (_, _) => await InitializeOnceAsync();
+        Opened += async (_, _) =>
+        {
+            await InitializeOnceAsync();
+
+            // Here and not in InitializeOnceAsync: a start in the tray runs that without a window to ask in.
+            if (_viewModel != null) await _viewModel.OfferInstallLocationAsync();
+        };
 
         // The header prints the lockup instead of the product name, so the one thing that has to follow a palette
         // change is which of the two marks is drawn. DesktopThemeManager derives RequestedThemeVariant from the

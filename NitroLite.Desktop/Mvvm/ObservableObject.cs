@@ -43,12 +43,15 @@ public sealed class AsyncCommand : ICommand
 {
     private readonly Func<Task> _execute;
     private readonly Func<bool>? _canExecute;
+    private readonly string? _name;
     private bool _running;
 
-    public AsyncCommand(Func<Task> execute, Func<bool>? canExecute = null)
+    public AsyncCommand(Func<Task> execute, Func<bool>? canExecute = null,
+        [CallerArgumentExpression(nameof(execute))] string? name = null)
     {
         _execute = execute ?? throw new ArgumentNullException(nameof(execute));
         _canExecute = canExecute;
+        _name = name;
     }
 
     public event EventHandler? CanExecuteChanged;
@@ -60,6 +63,7 @@ public sealed class AsyncCommand : ICommand
     public async Task ExecuteAsync(object? parameter)
     {
         if (!CanExecute(parameter)) return;
+        DiagnosticTrail.Command(_name, parameter);
 
         _running = true;
         RaiseCanExecuteChanged();
@@ -88,11 +92,14 @@ public sealed class RelayCommand : ICommand
 {
     private readonly Action _execute;
     private readonly Func<bool>? _canExecute;
+    private readonly string? _name;
 
-    public RelayCommand(Action execute, Func<bool>? canExecute = null)
+    public RelayCommand(Action execute, Func<bool>? canExecute = null,
+        [CallerArgumentExpression(nameof(execute))] string? name = null)
     {
         _execute = execute ?? throw new ArgumentNullException(nameof(execute));
         _canExecute = canExecute;
+        _name = name;
     }
 
     public event EventHandler? CanExecuteChanged;
@@ -101,7 +108,9 @@ public sealed class RelayCommand : ICommand
 
     public void Execute(object? parameter)
     {
-        if (CanExecute(parameter)) _execute();
+        if (!CanExecute(parameter)) return;
+        DiagnosticTrail.Command(_name, parameter);
+        _execute();
     }
 
     public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);

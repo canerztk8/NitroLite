@@ -708,6 +708,13 @@ public class AppSettings
     [JsonPropertyName("sidebar_width")]
     public double SidebarWidth { get; set; } = DefaultSidebarWidth;
 
+    /// <summary>
+    /// The folder whose install warning the user has answered with "no", as a hash: the path carries the account name
+    /// and this file travels in a diagnostics bundle.
+    /// </summary>
+    [JsonPropertyName("install_prompt_dismissed")]
+    public string? InstallPromptDismissed { get; set; }
+
     public const double DefaultSidebarWidth = 215;
     public const double MinSidebarWidth = 175;
     public const double MaxSidebarWidth = 290;

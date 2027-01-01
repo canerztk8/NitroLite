@@ -45,7 +45,13 @@ public static class AppLog
     // disappears without a trace. The count is kept apart for the two reasons a line waits, because they mean
     // different things: a lock another process holds for a moment, and a file that takes no write at all.
     internal const int MaxPendingLines = 64;
-    private static readonly Queue<string> _pending = new();
+    // ProblemKey is set for warnings and errors: they go into the second file too.
+    private static readonly Queue<(string Text, string? ProblemKey)> _pending = new();
+
+    // A warning that repeats is written to the errors file once in this long, so that it cannot rotate the file either.
+    private const long ProblemRepeatMs = 10 * 60 * 1000;
+    private const int MaxProblemKeys = 256;
+    private static readonly Dictionary<string, long> _problemsWritten = new(StringComparer.Ordinal);
     private static int _dropped;
     private static int _lostAfterWriteFailure;
 
@@ -100,6 +106,9 @@ public static class AppLog
     /// </summary>
     public static string LogFilePath => LogFile;
 
+    /// <summary>Warnings and errors again, in a file routine lines cannot rotate away.</summary>
+    public static string ErrorLogFilePath => LogFile + ".errors";
+
     public static void Info(string title, string? details = null) => Write("INFO", title, details);
     public static void Checkpoint(string title, string details) => Write("INFO", title, details, durable: true);
     public static void Warn(string title, string? details = null) => Write("WARN", title, details);
@@ -111,6 +120,7 @@ public static class AppLog
     /// </summary>
     public static void Flush()
     {
+        _ = LogFile; // before Gate, see Write
         lock (Gate)
         {
             if (_pending.Count == 0 && _dropped == 0 && _lostAfterWriteFailure == 0 && _writeFailures == 0) return;
@@ -143,11 +153,41 @@ public static class AppLog
         {
             // Scrubbed before the lock: the substitution is pure and does not need to hold the writer.
             var line = FormatLine(level, title, details);
-            lock (Gate) AppendLocked(line, durable, force: false);
+            var problem = level == "INFO" ? null : $"{level}|{title}|{Volatile(details)}";
+            // The path is found before Gate is taken. Finding it resolves the data folder under AppPaths' lock, and
+            // the resolver logs while it holds that lock: the order is always that lock, then Gate.
+            _ = LogFile;
+            lock (Gate) AppendLocked(line, durable, force: false, problem);
         }
         catch
         {
             // Diagnostics must not interrupt a hardware operation or a crash handler.
+        }
+    }
+
+    // Command numbers, times of day and durations differ on every repeat of the same fault.
+    private static string Volatile(string? details) => details == null ? "" : System.Text.RegularExpressions.Regex.Replace(
+        details, @"#\d+|\d{4}-\d\d-\d\dT[0-9:.+Z-]+|\d+(?:[.,]\d+)? ms", "#");
+
+    private static void AppendProblems(IEnumerable<(string Text, string? ProblemKey)> lines)
+    {
+        try
+        {
+            var now = Environment.TickCount64;
+            if (_problemsWritten.Count > MaxProblemKeys) _problemsWritten.Clear();
+            var text = new StringBuilder();
+            foreach (var (line, key) in lines)
+            {
+                if (key == null || (_problemsWritten.TryGetValue(key, out var at) && now - at < ProblemRepeatMs)) continue;
+                _problemsWritten[key] = now;
+                text.Append(line);
+            }
+
+            if (text.Length > 0) AppendToFile(ErrorLogFilePath, Encoding.UTF8.GetBytes(text.ToString()), durable: false);
+        }
+        catch
+        {
+            // The second copy is a convenience; the line is already in the log.
         }
     }
 
@@ -162,9 +202,9 @@ public static class AppLog
     /// other process, the file will not open, the disk is full — the line is still here for the next append, and
     /// only a successful write empties the queue.
     /// </remarks>
-    private static void AppendLocked(string? line, bool durable, bool force)
+    private static void AppendLocked(string? line, bool durable, bool force, string? problem = null)
     {
-        Defer(line);
+        Defer(line, problem);
 
         if (!force && Environment.TickCount64 < Interlocked.Read(ref _retryAfter)) return;
 
@@ -199,10 +239,11 @@ public static class AppLog
                     $"attempts={_writeFailures} lost={_lostAfterWriteFailure} last error: {LastWriteError}"));
             }
 
-            foreach (var queued in _pending) text.Append(queued);
+            foreach (var queued in _pending) text.Append(queued.Text);
             if (text.Length == 0) return;
 
             var protectionError = AppendToFile(path, Encoding.UTF8.GetBytes(text.ToString()), durable);
+            AppendProblems(_pending);
             _pending.Clear();
             _dropped = 0;
             _writeFailures = 0;
@@ -234,7 +275,7 @@ public static class AppLog
     /// Puts a line in the queue. Past <see cref="MaxPendingLines"/> the oldest line gives way, and which counter
     /// it is counted in says why the queue was full: a lock another process held, or a write that kept failing.
     /// </summary>
-    private static void Defer(string? line)
+    private static void Defer(string? line, string? problem = null)
     {
         if (line == null) return;
         if (_pending.Count >= MaxPendingLines)
@@ -243,7 +284,7 @@ public static class AppLog
             if (_writeFailures > 0) _lostAfterWriteFailure++;
             else _dropped++;
         }
-        _pending.Enqueue(line);
+        _pending.Enqueue((line, problem));
     }
 
     /// <summary>

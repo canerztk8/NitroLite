@@ -86,6 +86,12 @@ public sealed class LinuxDiagnosticsService : IDiagnosticsService
         // otherwise only in the half nobody sent.
         var previousLog = ReadIfExists(logPath + ".old");
         if (previousLog != null) Write(archive, LogFileName + ".old", Redaction.Scrub(previousLog));
+        // Warnings and errors again on their own, which routine lines cannot rotate away.
+        foreach (var suffix in new[] { ".errors", ".errors.old" })
+        {
+            var errors = ReadIfExists(logPath + suffix);
+            if (errors != null) Write(archive, LogFileName + suffix, Redaction.Scrub(errors));
+        }
 
         // The settings carry the full path of every game the user added and a profile folder names its owner, so they
         // are scrubbed like the log, as JSON so escaped names are matched too.

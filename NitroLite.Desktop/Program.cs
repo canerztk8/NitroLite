@@ -35,6 +35,19 @@ internal static class Program
     /// </remarks>
     public const string RestartArgument = "--restart";
 
+    /// <summary>Which kind of process this is, for the log the processes share.</summary>
+    private static string ProcessRole(string[] args)
+    {
+        if (McpHost.IsMcpCommand(args)) return "mcp";
+        if (CliTaskRunner.IsCliTask(args)) return "cli";
+        if (args.Any(a => string.Equals(a, "--linux-helper", StringComparison.Ordinal))) return "linux helper";
+#if WINDOWS
+        if (StartupMode.Parse(args).IsWmiWorker) return "wmi worker";
+        if (args is [NvmlWorker.Argument]) return "nvml worker";
+#endif
+        return "app";
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -42,6 +55,12 @@ internal static class Program
         // First, before any file is opened: the helper and the one-shot commands below return early, and both write
         // the data folder and the log. Elevated, they would leave behind files the window cannot write.
         UserDataFileProtection.Current = new NitroLite.Windows.Core.WindowsUserDataFileProtection();
+#endif
+
+        // For every process of this executable, the helpers included: what is thrown, caught or not, is written down.
+        CrashLog.Attach(ProcessRole(args));
+
+#if WINDOWS
 
         // The elevated half of "install into Program Files". No window and no single-instance slot: the copy that asked
         // for it is still running and waits for the exit code.

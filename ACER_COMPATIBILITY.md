@@ -323,6 +323,13 @@ there is no official source to prefer.
 These are recorded because they are the difference between "the method returned success" and "the
 hardware changed":
 
+- **AN515-45, -53, -55, -56** — no Acer performance mode; NitroLite's mode cards change the Windows power mode instead,
+  also while an Acer service answers (the shipped profile lists `SetGamingMiscSetting`). The profile switches no fan,
+  MUX or lighting control off; those still come from the Acer service or the direct-WMI helper. AN515-45: Linuwu-Sense PR
+  #139 (BIOS V1.08, the `platform_profile` write answers -EIO) and Notebookcheck (the performance profiles correspond
+  to the standard Windows 10 profiles). AN515-53: issue 24 (no `SetGamingMiscSetting` in the firmware). AN515-55:
+  Linuwu-Sense #172 (BIOS V2.09, the supported-profile query answers -5) and the owner's README. AN515-56: issue 31
+  (BIOS 1.11, `0x0A` = 0x0000, `0x0B` = 0xFF03, the write answers status 3). Not tried on hardware.
 - **AN515-58, BIOS V2.19** — the battery limiter is accepted and has no effect (S2 #57).
 - **PH16-72, PT14-51** — the Sense settings directory is not offered at all; fan control exists only
   through the upstream hwmon `pwm` interface, which is a different mechanism from the Sense

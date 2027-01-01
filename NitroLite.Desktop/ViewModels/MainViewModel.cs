@@ -1541,6 +1541,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (!Set(ref _selectedTab, value)) return;
+            if (value != null) DiagnosticTrail.User($"tab: {value.Key}");
             foreach (var tab in NavTabs) tab.IsSelected = ReferenceEquals(tab, value);
             Raise(nameof(IsModesPage));
             Raise(nameof(IsMonitoringPage));
@@ -2951,6 +2952,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// The page says so, because a card named "Performance" would otherwise read as an Acer mode.
     /// </summary>
     public bool ShowWindowsPowerModeNote => _capabilities.UsesWindowsPowerMode;
+
+    /// <summary>"Currently unavailable" only when the Acer service is what is missing; otherwise the firmware has none.</summary>
+    public string WindowsPowerModeNote => _capabilities.AgentSilentFallback
+        ? Labels.WindowsPowerModeNote
+        : Labels.WindowsPowerModeNoFirmwareNote;
+
+    /// <summary>
+    /// True when nothing answered for the fans and the user has the direct-WMI backend switched off, so the fan card can
+    /// name the setting (issue 31). Nothing is switched on or started by itself.
+    /// </summary>
+    public bool ShowDirectWmiOffHint =>
+        // Read, not merely ready: the controls are released before the capabilities are in.
+        _capabilitiesRead && _directWmi != null && !UseDirectWmiBackend &&
+        !_capabilities.ServiceAvailable && !FanControlAvailable && !FanWritesBlocked;
 
     public string PowerModeHeading => _capabilities.UsesWindowsPowerMode ? Labels.WindowsPowerModeHeading : Labels.PowerModes;
 
@@ -7382,6 +7397,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _settings.Language = value.Code;
             SaveSettings();
             Labels = new ShellLabels();
+            Raise(nameof(WindowsPowerModeNote));
+            Raise(nameof(UpdateProgressText));
             // The theme names are catalogue keys like every other label, so the picker is rebuilt with the window.
             BuildThemeChoices();
             // Moving into or out of Hindi adds or removes the Devanagari face from the typeface picker.
@@ -7960,6 +7977,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             RestoreStartupElevation();
+            _initializationDone.TrySetResult();
         }
     }
 
@@ -8413,7 +8431,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             // The mode cards name Windows positions only because the Acer service was silent at the last scan, and Windows
             // has no automatic rescan: a service that starts after NitroLite at sign-in is noticed here, and the page scans.
-            if (_capabilities.AgentSilentFallback && PeriodElapsed(ref _lastSilentRouteCheckMs, SilentRouteCheckPeriodMs))
+            if (ScanMayBeStale && PeriodElapsed(ref _lastSilentRouteCheckMs, SilentRouteCheckPeriodMs))
                 _ = RescanIfSilentRouteStaleAsync();
 
             // The refresh-rate policy is transition-driven, so after the first call this is a boolean comparison. It
@@ -9516,12 +9534,64 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private bool _programFilesInstallBusy;
+    private bool _installLocationAsked;
+    private readonly TaskCompletionSource _initializationDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Warns once that NitroLite runs from a folder it is not installed in, and offers the install where it can be
+    /// made. Called by the window while it is on screen: never by a start in the tray, which has nothing to show it in.
+    /// A walkthrough that is still open comes first, and asks again when it closes.
+    /// </summary>
+    public async Task OfferInstallLocationAsync()
+    {
+        if (_autoStart == null || _dialogs == null) return;
+
+        await _initializationDone.Task.ConfigureAwait(true);
+        if (_disposed || _showOnboarding || _installLocationAsked || _programFilesInstallBusy) return;
+        _installLocationAsked = true;
+
+        try
+        {
+            var advice = await Task.Run(_autoStart.AdviseInstallLocation).ConfigureAwait(true);
+            if (_disposed || advice.Kind == InstallLocationKind.None || advice.Folder is not { } folder) return;
+
+            var key = InstallPromptKey(folder);
+            if (_settings.InstallPromptDismissed == key) return;
+
+            if (advice.Kind == InstallLocationKind.OfferInstall)
+            {
+                await OfferProgramFilesInstallAsync(Labels.InstallLocationTitle,
+                    string.Format(System.Globalization.CultureInfo.CurrentCulture, Labels.InstallLocationOffer, folder), key).ConfigureAwait(true);
+                return;
+            }
+
+            var answer = await _dialogs.ChooseAsync(Labels.InstallLocationMoveTitle,
+                string.Format(System.Globalization.CultureInfo.CurrentCulture, Labels.InstallLocationMove, folder,
+                    Labels.TrayCleanExit),
+                Labels.InstallLocationDontShow, Labels.InstallLocationOk, unprompted: true).ConfigureAwait(true);
+
+            // Not shown (the window went to the tray meanwhile): ask when it is next opened.
+            if (answer == null) _installLocationAsked = false;
+            if (answer != true) return;
+            _settings.InstallPromptDismissed = key;
+            SaveSettings();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The install location warning failed", ex.ToString());
+        }
+    }
+
+    private static string InstallPromptKey(string folder) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(folder.ToUpperInvariant())));
 
     /// <summary>
     /// The way out of a location refusal: asks, installs into Program Files behind one elevation prompt, and restarts
     /// as that copy. A "no", or a copy that cannot install itself, leaves the refusal on screen.
     /// </summary>
-    private async Task OfferProgramFilesInstallAsync()
+    private async Task OfferProgramFilesInstallAsync(
+        string? title = null, string? message = null, string? dismissKey = null)
     {
         if (_autoStart == null || _dialogs == null || _programFilesInstallBusy
             || !_autoStart.CanInstallToProgramFiles)
@@ -9530,11 +9600,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _programFilesInstallBusy = true;
+        _installLocationAsked = true; // One question a session, whichever way it was reached.
         try
         {
-            if (!await _dialogs.ConfirmAsync(Labels.ProgramFilesInstallTitle, Labels.ProgramFilesInstallConfirm)
-                    .ConfigureAwait(true))
+            var answer = await _dialogs.ChooseAsync(title ?? Labels.ProgramFilesInstallTitle,
+                message ?? Labels.ProgramFilesInstallConfirm,
+                Labels.ProgramFilesInstallYes, Labels.ProgramFilesInstallNo,
+                unprompted: title != null).ConfigureAwait(true);
+            if (answer != true)
             {
+                if (answer == null) _installLocationAsked = false;
+                if (answer == false && dismissKey != null)
+                {
+                    _settings.InstallPromptDismissed = dismissKey;
+                    SaveSettings();
+                }
+
                 return;
             }
 
@@ -9565,7 +9646,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ProgramFilesInstallOutcome.UnsafeFolder => Labels.ProgramFilesUnsafeFolder,
                 _ => Labels.ProgramFilesFailed
             };
-            if (!installed) return;
+            if (!installed)
+            {
+                // Asked from the dashboard, where the settings page's status line is not on screen.
+                if (title != null) Status = AutoStartStatus;
+                return;
+            }
 
             if (RelaunchRequest != null && result.ExecutablePath is { } executable)
             {
@@ -9717,19 +9803,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Scans again when the mode route is the silent-service fallback and the service answers now. Returns true when it
-    /// scanned. Never writes anything.
+    /// True when the last scan answered without something that can turn up later: the Acer service (which the mode cards
+    /// or only the fans were waiting for), or the gaming class the helper did not find.
+    /// </summary>
+    private bool ScanMayBeStale =>
+        _capabilities.AgentSilentFallback || _capabilities.AwaitsAcerService ||
+        (_capabilities.UsesWindowsPowerMode && _capabilities.GamingInterfaceMissing);
+
+    /// <summary>
+    /// Scans again when <see cref="ScanMayBeStale"/> and the controller says a new scan would answer differently.
+    /// Returns true when it scanned. Never writes anything.
     /// </summary>
     private async Task<bool> RescanIfSilentRouteStaleAsync()
     {
-        if (_silentRouteCheckBusy || _disposed || !_capabilities.AgentSilentFallback) return false;
+        if (_silentRouteCheckBusy || _disposed || !ScanMayBeStale) return false;
         if (_hardware is not IModeRouteWatcher watcher) return false;
 
         _silentRouteCheckBusy = true;
         try
         {
             if (!await watcher.SilentModeRouteIsStaleAsync().ConfigureAwait(true)) return false;
-            AppLog.Info("The Acer service answers again", "the mode cards are scanned again");
+            AppLog.Info("The hardware answers differently now", "the capabilities are scanned again");
             await RefreshCapabilitiesAsync().ConfigureAwait(true);
             return true;
         }
@@ -9752,7 +9846,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // scans first and the click is dropped: the cards the user sees are now the Acer ones, and the same enum value
         // would otherwise reach the firmware as a different mode than the card named. Writes nobody clicked
         // (remember: false) are left to the controller, which leaves the stale route itself.
-        if (remember && await RescanIfSilentRouteStaleAsync().ConfigureAwait(true))
+        // Cards that are still the Windows ones after the scan (a model with no Acer mode) take the click as it is.
+        if (remember && await RescanIfSilentRouteStaleAsync().ConfigureAwait(true) &&
+            (!_capabilities.UsesWindowsPowerMode || _capabilities.AgentSilentFallback ||
+             (_capabilities.GamingInterfaceMissing && _capabilityRefreshBusy)))
         {
             await ShowObservedModeAsync().ConfigureAwait(true);
             Status = Labels.ModeCardsChangedPickAgain;
@@ -11143,8 +11240,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            var gated = UnsupportedMethodGate.Apply(capabilities, ResolveGateProfile(), out var disabled);
+            var profile = ResolveGateProfile();
+            var gated = UnsupportedMethodGate.Apply(capabilities, profile, out var disabled);
             foreach (var note in disabled) AppLog.Info("A control was switched off by the model profile", note);
+            DiagnosticTrail.Decide($"capabilities ({gated.Backend})", DiagnosticTrail.Describe(gated) +
+                $"; profile: {profile?.Id ?? "none"}; switched off by the profile: " +
+                (disabled.Count == 0 ? "nothing" : string.Join(", ", disabled)));
             return gated;
         }
         catch (Exception ex)

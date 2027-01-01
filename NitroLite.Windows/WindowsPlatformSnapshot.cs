@@ -149,6 +149,9 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
                 : DescribeKeyboardLighting(),
             ModeRoute = extras.ModeRoute.Count > 0 ? extras.ModeRoute : DescribeModeRoute(),
             MuxWord = extras.MuxWord ?? wmi?.LastMuxWord,
+            WindowsPowerMode = extras.WindowsPowerMode.Count > 0 ? extras.WindowsPowerMode : DescribeWindowsPowerMode(),
+            WorkerRefusals = extras.WorkerRefusals.Count > 0 ? extras.WorkerRefusals : CommandHistory.AllRefusals(),
+            Sections = extras.Sections.Count > 0 ? extras.Sections : DiagnosticTrail.Sections(),
             AcerChannelEncrypted = extras.AcerChannelEncrypted ?? _channelEncrypted?.Invoke()
         };
 
@@ -183,6 +186,12 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
     {
         try { return _modeRoute?.Invoke() ?? Array.Empty<string>(); }
         catch (Exception ex) { return [$"Mode route: unreadable: {ex.GetType().Name}: {ex.Message}"]; }
+    }
+
+    private static IReadOnlyList<string> DescribeWindowsPowerMode()
+    {
+        try { return new WindowsPowerModeService().Diagnose()?.Lines ?? Array.Empty<string>(); }
+        catch (Exception ex) { return [$"Windows power mode: unreadable: {ex.GetType().Name}: {ex.Message}"]; }
     }
 
     private static IReadOnlyList<string> DescribeKeyboardLighting()

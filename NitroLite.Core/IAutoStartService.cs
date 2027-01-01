@@ -79,6 +79,28 @@ public enum ProgramFilesInstallOutcome
 /// <summary>The outcome, and the installed executable when there is one to start.</summary>
 public sealed record ProgramFilesInstallResult(ProgramFilesInstallOutcome Outcome, string? ExecutablePath);
 
+/// <summary>What to tell the user about the folder NitroLite runs from.</summary>
+public enum InstallLocationKind
+{
+    /// <summary>Nothing to say.</summary>
+    None,
+
+    /// <summary>Not a folder NitroLite is installed in, and it can install itself into Program Files from here.</summary>
+    OfferInstall,
+
+    /// <summary>
+    /// Other accounts can change the folder, so neither the elevated helper nor an elevated install is started from
+    /// it. The folder has to be copied somewhere private first.
+    /// </summary>
+    MoveFirst
+}
+
+/// <summary>The advice, and the folder it is about.</summary>
+public sealed record InstallLocationAdvice(InstallLocationKind Kind, string? Folder)
+{
+    public static readonly InstallLocationAdvice None = new(InstallLocationKind.None, null);
+}
+
 public interface IAutoStartService
 {
     /// <summary>True when the sign-in entry is registered right now.</summary>
@@ -126,6 +148,12 @@ public interface IAutoStartService
     /// that account to this one. Answered without changing anything; false by default.
     /// </summary>
     bool IsPlainFallbackSafe() => false;
+
+    /// <summary>
+    /// What to say about where NitroLite sits, answered without changing anything. Reads folder permissions, so the
+    /// window asks it off the UI thread.
+    /// </summary>
+    InstallLocationAdvice AdviseInstallLocation() => InstallLocationAdvice.None;
 
     /// <summary>True when this copy can offer to install itself where the elevated entry is allowed.</summary>
     bool CanInstallToProgramFiles => false;

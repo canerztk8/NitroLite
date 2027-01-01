@@ -456,7 +456,8 @@ public sealed class WmiWorkerServer : IDisposable
             // A throw here would end the worker and leave the window with a dead pipe and no explanation. The
             // exception type and message stay in the log: they name internal types and paths, and the caller is a
             // pipe that may not be the window at all.
-            AppLog.Warn("--wmi-worker command failed", $"{ex.GetType().Name}: {ex.Message}");
+            AppLog.Warn("--wmi-worker command failed",
+                $"{request.Command}: {ex.GetType().Name} (HResult 0x{ex.HResult:X8}): {ex.Message}\n{ex.StackTrace}");
             return WmiWorkerResponse.Failure(WmiOperationResult.CodeWmiFailed, "the worker could not run the command");
         }
     }

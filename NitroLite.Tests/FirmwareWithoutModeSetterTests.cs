@@ -211,8 +211,8 @@ public class FirmwareWithoutModeSetterTests
             vm.Modes.Select(m => m.Label).ToArray());
         Assert.DoesNotContain(vm.Modes, m => m.Label == Loc.T("Turbo") || m.Label == Loc.T("Sessiz"));
         Assert.True(vm.ShowWindowsPowerModeNote);
-        Assert.Equal(vm.Labels.WindowsPowerModeNote, Loc.T(
-            "Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç)."));
+        Assert.Equal(vm.WindowsPowerModeNote, Loc.T(
+            "Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç)."));
         Assert.Equal(vm.Labels.WindowsPowerModeHeading, vm.PowerModeHeading);
         // The game profile form and the tray name the same three positions.
         Assert.Contains(vm.GameModeChoices, m => m.Label == Loc.T("En iyi performans"));

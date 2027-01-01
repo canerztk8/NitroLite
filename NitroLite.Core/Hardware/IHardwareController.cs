@@ -31,11 +31,37 @@ public sealed record HardwareCapabilities
     public bool AgentSilentFallback { get; init; }
 
     /// <summary>
+    /// True when the mode cards drive the Windows power mode whatever answers (no Acer mode on this machine) and the
+    /// scan found neither the Acer service nor the helper, so fans, MUX and lighting were never answered. The page asks
+    /// again until the service answers. Kept apart from <see cref="AgentSilentFallback"/>: the cards do not change.
+    /// </summary>
+    public bool AwaitsAcerService { get; init; }
+
+    /// <summary>
     /// True when the firmware's own method list was read and has no <c>SetGamingMiscSetting</c>, so no Acer mode write can
     /// work on this machine (the AN515-53, issue 24). False when the list has the setter and also when it could not be
     /// listed: an unreadable list is not evidence that the setter is missing.
     /// </summary>
     public bool ModeSetterMissing { get; init; }
+
+    /// <summary>
+    /// True when the firmware has the mode setter but no platform profile behind it: it lists no mode (or refuses the
+    /// list) and refuses to say which one is active (the AN515-56, issue 31). Kept apart from <see cref="ModeSetterMissing"/> so the report names
+    /// the reason that was actually found; the mode routes treat the two the same.
+    /// </summary>
+    public bool PlatformProfileMissing { get; init; }
+
+    /// <summary>
+    /// True when the elevated helper looked for <c>AcerGamingFunction</c> and proved the firmware does not have the class
+    /// at all. False when the lookup failed for any other reason: an access or provider error is not evidence. The mode
+    /// routes treat it like <see cref="ModeSetterMissing"/>.
+    /// </summary>
+    public bool GamingInterfaceMissing { get; init; }
+
+    /// <summary>The raw <c>GetGamingMiscSetting(0x0B)</c> answer of the capability read, or null when none was read.</summary>
+    public ulong? PlatformProfileAnswer { get; init; }
+
+    private string ProfileAnswerText => PlatformProfileAnswer is { } answer ? $" (0x{answer:X4})" : "";
 
     /// <summary>
     /// One English line for the report and the diagnostics: where the mode cards write, and why when it is the Windows
@@ -44,6 +70,10 @@ public sealed record HardwareCapabilities
     public string? DescribeModeRoute() => (UsesWindowsPowerMode, ModeSetterMissing, OperatingModeFromLastWrite) switch
     {
         (true, _, _) when AgentSilentFallback => "Windows power mode (the Acer service does not answer and direct WMI is not connected)",
+        (true, false, _) when GamingInterfaceMissing => "Windows power mode (the firmware has no AcerGamingFunction interface, so Acer modes cannot be written)",
+        (false, false, false) when GamingInterfaceMissing => "not via SetGamingMiscSetting (the firmware has no AcerGamingFunction interface)",
+        (true, false, _) when PlatformProfileMissing => $"Windows power mode (the firmware offers no platform profile: it lists no mode and refuses the 0x0B read{ProfileAnswerText}, so Acer modes cannot be written)",
+        (false, false, false) when PlatformProfileMissing => "not via SetGamingMiscSetting (the firmware offers no platform profile)",
         (true, true, _) => "Windows power mode (the firmware has no SetGamingMiscSetting, so Acer modes cannot be written)",
         (true, false, _) => "Windows power mode (the model profile lists SetGamingMiscSetting as unsupported)",
         // The mode is sent to the keyboard controller: the missing setter is not what carries it, so nothing is said.
@@ -219,15 +249,16 @@ public interface IHardwareController : IDisposable
 }
 
 /// <summary>
-/// A controller whose mode route is fixed by the last capability scan and can go stale: on Windows, the mode cards drive
-/// the Windows power mode while the Acer service is silent, and the service can come back later (it starts after
-/// NitroLite at sign-in, or restarts). Nothing else tells the window, because Windows has no automatic rescan.
+/// A controller whose last capability scan can go stale: the Acer service was silent and can come back later (it starts
+/// after NitroLite at sign-in, or restarts), or the helper's gaming class was not there at that moment. Nothing else
+/// tells the window, because Windows has no automatic rescan.
 /// </summary>
 public interface IModeRouteWatcher
 {
     /// <summary>
-    /// True when the route is the "Acer service is silent" fallback and the service answers now, so a new scan would
-    /// move the mode to it. Read-only: it changes nothing, so a caller can decide to scan first and write after.
+    /// True when a new scan would answer differently: the scan had no Acer service and it answers now, or the gaming
+    /// class it did not find answers now. Read-only: it changes nothing, so a caller can decide to scan first and write
+    /// after.
     /// </summary>
     Task<bool> SilentModeRouteIsStaleAsync();
 

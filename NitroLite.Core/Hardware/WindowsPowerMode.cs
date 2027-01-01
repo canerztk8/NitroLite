@@ -14,6 +14,13 @@ public enum WindowsPowerSlider
 }
 
 /// <summary>
+/// What Windows reports around the power mode, for the log and the hardware report. Nothing decides anything on it.
+/// </summary>
+/// <param name="Lines">The whole picture, one "label: value" per line.</param>
+/// <param name="Summary">The short form, one line.</param>
+public sealed record WindowsPowerDiagnostics(IReadOnlyList<string> Lines, string Summary);
+
+/// <summary>
 /// Reads and writes the Windows power mode. Windows hands it to the platform's own power policy — on recent Intel
 /// laptops the OEM ties it to the processor's power limits — so it is a real lever on a machine whose firmware refuses
 /// Acer's operating-mode command. It needs no elevation and the user can change it back in Settings at any time.
@@ -25,6 +32,9 @@ public interface IWindowsPowerMode
 
     /// <summary>Moves the power mode. False when Windows refused, for example under a non-Balanced power plan.</summary>
     bool Write(WindowsPowerSlider slider);
+
+    /// <summary>A diagnostic picture of the power mode, or null when the implementation has none. Reads only.</summary>
+    WindowsPowerDiagnostics? Diagnose() => null;
 }
 
 /// <summary>

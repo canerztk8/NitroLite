@@ -152,6 +152,18 @@ public sealed class ShellLabels
         "NitroLite Program Files'a kurulsun mu?");
     public string ProgramFilesInstallConfirm => Loc.T(
         "NitroLite, Program Files içine kopyalanacak ve UAC'siz otomatik başlatma o kopya için açılacak. Bir kez yönetici onayı istenecek. Ayarlarınız korunur, şu anki klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.");
+    public string ProgramFilesInstallYes => Loc.T("Kur");
+    public string ProgramFilesInstallNo => Loc.T("Şimdi değil");
+
+    public string InstallLocationTitle => Loc.T("NitroLite'ı Program Files'a kurmak ister misiniz?");
+    public string InstallLocationOffer => Loc.T(
+        "NitroLite kurulu olmadığı bir klasörden çalışıyor:\n{0}\n\nBu klasörden, açılışta yönetici onayı sormadan otomatik başlatma açılamaz. Tam çalışması için Program Files'a kurulabilir: bir kez yönetici onayı istenir, Windows açılışında onaysız otomatik başlatma açılır (Ayarlar'dan kapatabilirsiniz), ayarlarınız korunur, bu klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.\n\n\"Şimdi değil\" derseniz bu klasör için bir daha sorulmaz.");
+    public string InstallLocationMoveTitle => Loc.T("NitroLite bu klasörde tam çalışamaz");
+    public string InstallLocationMove => Loc.T(
+        "NitroLite, bu bilgisayardaki başka hesapların da değiştirebileceği bir klasörden çalışıyor:\n{0}\n\nGüvenlik için yönetici yardımcısı bu klasörden başlatılmaz; fan ve GPU modu gibi denetimler çalışmayabilir. NitroLite klasörünü Masaüstünüze kopyalayın (taşımayın). Sonra tepsi simgesinden \"{1}\" ile NitroLite'ı kapatın ve Masaüstündeki kopyayı açın; NitroLite o zaman Program Files'a kurmayı önerecek.");
+    public string InstallLocationOk => Loc.T("Tamam");
+    public string InstallLocationDontShow => Loc.T("Bir daha gösterme");
+
     public string ProgramFilesInstalling => Loc.T(
         "NitroLite Program Files'a kuruluyor…");
     public string ProgramFilesInstalled => Loc.T(
@@ -521,11 +533,19 @@ public sealed class ShellLabels
         Loc.T("Windows güç modu değişmedi. Etkin güç planı Dengeli değilse Windows bu ayarı kabul etmeyebilir (Ayarlar › Sistem › Güç).");
 
     /// <summary>
-    /// The line under the mode cards on a laptop that has no Acer performance mode: the cards change a Windows setting,
-    /// not the laptop's own mode, and the path says where Windows keeps it.
+    /// The line under the mode cards while the Acer service is silent: the cards change a Windows setting, not the
+    /// laptop's own mode, and the path says where Windows keeps it.
     /// </summary>
     public string WindowsPowerModeNote =>
         Loc.T("Acer performans modlarına şu anda erişilemiyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).");
+
+    /// <summary>The same line on a laptop whose firmware has no Acer performance mode: nothing will bring it back.</summary>
+    public string WindowsPowerModeNoFirmwareNote =>
+        Loc.T("Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).");
+
+    /// <summary>On the fan card when no Acer service answers and the direct-WMI setting is off.</summary>
+    public string DirectWmiOffHint =>
+        Loc.T("Acer servisi yanıt vermiyor. Fan kontrolü için Ayarlar'dan doğrudan WMI arka ucunu açın.");
 
     /// <summary>
     /// The line above the mode tiles when the backend cannot be reached. The page stays readable and the note says

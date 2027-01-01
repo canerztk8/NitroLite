@@ -62,8 +62,6 @@
       "match": {
         "modelCodes": [
           "AN515-54",
-          "AN515-55",
-          "AN515-56",
           "AN515-57"
         ],
         "familyPatterns": [
@@ -86,6 +84,54 @@
       "muxSwitch": false,
       "unsupportedMethods": [],
       "notes": "Single-zone or four-zone RGB depending on the SKU; the keyboard capability answer decides, not this file. The codes disagree, so fourZoneKeyboard is deliberately absent rather than false: acer-wmi-linuwu reports four-zone RGB working on AN515-55 and AN515-57 (the 55 needs a different lighting protocol), none on AN515-54, and says nothing about AN515-56. Sensor ids are the firmware-wide enum. unverified: no community report has confirmed this record yet."
+    },
+    {
+      "id": "nitro-5-an515-55-56",
+      "match": {
+        "modelCodes": [
+          "AN515-55",
+          "AN515-56"
+        ]
+      },
+      "sensors": {
+        "supported": true,
+        "verified": false,
+        "cpuTempSensor": 1,
+        "cpuFanRpmSensor": 2,
+        "sys1TempSensor": 3,
+        "gpuFanRpmSensor": 6,
+        "gpuTempSensor": 10
+      },
+      "maxFanRpm": {
+        "cpu": 5800,
+        "gpu": 5600
+      },
+      "muxSwitch": false,
+      "unsupportedMethods": [
+        "SetGamingMiscSetting"
+      ],
+      "notes": "No Acer performance mode, so the operating mode goes through the Windows power mode. AN515-55: Linuwu-Sense #172 (BIOS V2.09, the supported-profile query answers -5) and the owner's README. AN515-56: issue 31 (BIOS 1.11, 0x0A answers 0x0000, 0x0B answers 0xFF03, the write answers status 3). The keyboard capability answer decides the RGB layout (acer-wmi-linuwu reports four-zone on the 55, with a different lighting protocol). Sensor ids are the firmware-wide enum. unverified: no community report has confirmed the sensors yet."
+    },
+    {
+      "id": "nitro-5-an515-53",
+      "match": {
+        "modelCodes": [
+          "AN515-53"
+        ]
+      },
+      "sensors": {
+        "supported": false,
+        "verified": false,
+        "cpuTempSensor": 1,
+        "cpuFanRpmSensor": 2,
+        "sys1TempSensor": 3,
+        "gpuFanRpmSensor": 6,
+        "gpuTempSensor": 10
+      },
+      "unsupportedMethods": [
+        "SetGamingMiscSetting"
+      ],
+      "notes": "Issue 24: the firmware has no SetGamingMiscSetting, so the operating mode goes through the Windows power mode. The record changes nothing else: the sensor layout (unsupported until the live probe confirms it) and the fan ceilings are what the family match already gave this model. unverified: nothing else was measured for this record."
     },
     {
       "id": "nitro-5-an515-58",
@@ -412,8 +458,10 @@
       },
       "muxSwitch": false,
       "fourZoneKeyboard": true,
-      "unsupportedMethods": [],
-      "notes": "Four-zone keyboard on most SKUs; the keyboard capability answer decides, not this file. Sensor ids are the firmware-wide enum and are not measured on this model; a sensor that answers a non-zero status is discarded at runtime."
+      "unsupportedMethods": [
+        "SetGamingMiscSetting"
+      ],
+      "notes": "No Acer performance mode, so the operating mode goes through the Windows power mode: Linuwu-Sense PR #139 (BIOS V1.08, the platform_profile write answers -EIO) and Notebookcheck (the performance profiles correspond to the standard Windows 10 profiles). Four-zone keyboard on most SKUs; the keyboard capability answer decides, not this file. Sensor ids are the firmware-wide enum and are not measured on this model; a sensor that answers a non-zero status is discarded at runtime."
     },
     {
       "id": "nitro-5-an517-41",

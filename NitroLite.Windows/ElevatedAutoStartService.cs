@@ -109,6 +109,9 @@ public sealed class ElevatedAutoStartService : IAutoStartService
     public bool IsPlainFallbackSafe() => _service.IsPlainFallbackSafe();
 
     /// <inheritdoc />
+    public InstallLocationAdvice AdviseInstallLocation() => _installer?.Advise() ?? InstallLocationAdvice.None;
+
+    /// <inheritdoc />
     public bool CanInstallToProgramFiles => _installer?.CanInstall == true;
 
     /// <inheritdoc />

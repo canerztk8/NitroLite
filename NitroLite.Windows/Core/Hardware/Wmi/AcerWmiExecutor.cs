@@ -54,6 +54,7 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     private ManagementObject? _gaming;
     private ManagementObject? _battery;
     private ManagementObject? _apge;
+    private bool _gamingClassAbsent;
     private bool _batteryLookupDone;
     private bool _apgeLookupDone;
     private bool _disposed;
@@ -116,23 +117,9 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
             // The mode bitmask and the WMI MUX signal are read here rather than in the window: both need elevation,
             // and both are cheap once the instance is already open.
-            var supportedModes = new JsonArray();
-            ulong? supportedModeMask = null;
             bool wmiMux = false;
             if (gaming != null)
             {
-                try
-                {
-                    var mask = InvokeGetter(gaming, "GetGamingMiscSetting", AcerWmiProtocol.MiscIndexSupportedModes);
-                    if (mask.HasValue)
-                    {
-                        supportedModeMask = mask.Value;
-                        foreach (var mode in AcerWmiProtocol.DecodeSupportedModes(mask.Value))
-                            supportedModes.Add(mode.ToString());
-                    }
-                }
-                catch { }
-
                 try
                 {
                     var support = InvokeGetter(gaming, "GetGamingMiscSetting", AcerWmiProtocol.MiscIndexGpuModeSupport);
@@ -151,14 +138,6 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                 ["apgeClass"] = apge != null,
                 ["methods"] = methods,
                 ["fanControl"] = gaming != null,
-                // Only a class that has the setter can switch the mode: the AN515-53 has no SetGamingMiscSetting, and
-                // advertising a card whose every write ends in MethodNotImplemented is a control that cannot work.
-                // Routes that write the mode some other way (native profiles, keyboard controller, Windows power
-                // mode) set their own flag in the hybrid controller and do not read this one.
-                ["operatingMode"] = GamingStateReader.CanWriteOperatingMode(gaming != null, methodNames),
-                // The firmware's own list was read and has no setter: the client moves the mode to the Windows power mode
-                // when nothing else owns it. False for a list that could not be read, which is not a finding.
-                ["modeSetterMissing"] = GamingStateReader.ModeSetterMissing(gaming != null, methodNames),
                 // Only what SetMuxMode will actually write. It refuses without the Acer registry mask (and must keep
                 // refusing: the mask is what says which modes exist), so advertising the switch from the WMI signal
                 // alone offered a control whose every write came back not-supported. The signal is still reported on
@@ -177,11 +156,11 @@ public sealed class AcerWmiExecutor : IWmiExecutor
                 // worked. The controller logs it, because it is the one fact that says which selector a board uses.
                 ["backlightTimeoutDetail"] = timeout is { Ok: false } ? timeout.Error : null,
                 ["winKeyLock"] = gaming != null,
-                ["supportedModes"] = supportedModes,
-                ["supportedModeMask"] = supportedModeMask.HasValue ? supportedModeMask.Value : null,
                 ["dgpuModeCapability"] = registry.DgpuModeCapability,
                 ["keyboardArea"] = registry.KeyboardArea
             };
+            GamingStateReader.ReadModeCapabilities(data, gaming != null, _gamingClassAbsent, methodNames,
+                (method, input) => InvokeGetter(gaming!, method, input));
             batteryReading.AddCapability(data, registered: battery != null);
             return WmiOperationResult.Success(data);
         }
@@ -502,100 +481,118 @@ public sealed class AcerWmiExecutor : IWmiExecutor
 
         return WithGaming(gaming =>
         {
-            // 1. Poll the gaming system info. The zones stay disabled on some models until this has run.
-            InvokeGetter(gaming, "GetGamingSysInfo", 0);
-
-            // 2. Switch all four zones on. Only the models whose zones start disabled need this, and the ones
-            //    that do not need it reject the call outright: an AN16-41 answers WBEM_E_INVALID_PARAMETER and
-            //    its LED getters all report status 0x02. A refusal here is therefore not a failure of the write,
-            //    so it is logged and the zone colours are sent anyway.
-            string? armError = null;
+            // Which call is running, so that a failure can say where the sequence stopped.
+            var running = "GetGamingSysInfo(0)";
             try
             {
-                var arm = InvokeArraySetter(gaming, "SetGamingLED",
-                    AcerWmiProtocol.ToLittleEndianBytes(AcerWmiProtocol.LedArmValue));
-                if (arm.HasValue && arm.Value != AcerWmiProtocol.StatusOk)
-                    armError = $"SetGamingLED status 0x{arm.Value:X2}";
+                // 1. Poll the gaming system info. The zones stay disabled on some models until this has run.
+                var sysInfo = InvokeGetter(gaming, "GetGamingSysInfo", 0);
+
+                // 2. Switch all four zones on. Only the models whose zones start disabled need this, and the ones
+                //    that do not need it reject the call outright: an AN16-41 answers WBEM_E_INVALID_PARAMETER and
+                //    its LED getters all report status 0x02. A refusal here is therefore not a failure of the write,
+                //    so it is logged and the zone colours are sent anyway.
+                string? armError = null;
+                running = "SetGamingLED";
+                try
+                {
+                    var arm = InvokeArraySetter(gaming, "SetGamingLED",
+                        AcerWmiProtocol.ToLittleEndianBytes(AcerWmiProtocol.LedArmValue));
+                    if (arm.HasValue && arm.Value != AcerWmiProtocol.StatusOk)
+                        armError = $"SetGamingLED status 0x{arm.Value:X2}";
+                }
+                catch (Exception ex)
+                {
+                    armError = Describe(ex);
+                }
+
+                // 3. One brightness-scaled colour per zone, held per zone for the report and for the commit below.
+                var scaled = new (byte Red, byte Green, byte Blue)[AcerWmiProtocol.LedZoneCount];
+                for (int i = 0; i < scaled.Length; i++)
+                {
+                    int packed = request.Zones[i];
+                    scaled[i] = AcerWmiProtocol.ScaleColor(
+                        (byte)((packed >> 16) & 0xFF),
+                        (byte)((packed >> 8) & 0xFF),
+                        (byte)(packed & 0xFF),
+                        request.Brightness);
+                }
+
+                // 3a. Write them back one zone per call with the single-bit mask, not with the combined masks the mask
+                //     field would allow: 0x03 and 0x0C answer status 0 on the reference AN16-41 and paint the whole
+                //     keyboard in the first run's colour, so a halves split came out entirely in the left half's. The
+                //     single-bit masks are the ones the capture measured.
+                //
+                //     The plan states every run twice, with the gaming info polled again and a gap of ZoneRunGapMs
+                //     between the calls. The poll is what the EC treats as the start of a new frame on the models whose
+                //     arm step is refused (the AN16-41 answers WBEM_E_INVALID_PARAMETER to SetGamingLED), and the gap
+                //     keeps the next mask out of the window in which the previous run is still being applied — the
+                //     window in which a run is accepted with status 0 and dropped, which is exactly a keyboard that
+                //     keeps the first half's colour across all four zones.
+                var plan = AcerWmiProtocol.BuildZoneWritePlan(request.Zones);
+                int runs = 0;
+                for (int step = 0; step < plan.Count; step++)
+                {
+                    var write = plan[step];
+                    if (write.Pass > 0 || step > 0)
+                    {
+                        running = "GetGamingSysInfo(0)";
+                        InvokeGetter(gaming, "GetGamingSysInfo", 0);
+                        if (ZoneRunGapMs > 0) System.Threading.Thread.Sleep(ZoneRunGapMs);
+                    }
+
+                    var color = AcerWmiProtocol.ScaleColor(
+                        (byte)((write.Color >> 16) & 0xFF),
+                        (byte)((write.Color >> 8) & 0xFF),
+                        (byte)(write.Color & 0xFF),
+                        request.Brightness);
+
+                    running = $"SetGamingRgbKb (mask 0x{write.Mask:X2})";
+                    var error = WriteZoneRun(input => InvokeSetter(gaming, "SetGamingRgbKb", input), write.Mask, color);
+                    if (error != null)
+                    {
+                        var polled = sysInfo.HasValue ? $"0x{sysInfo.Value:X}" : "nothing";
+                        return WmiOperationResult.StatusError(
+                            $"{error}; GetGamingSysInfo(0) answered {polled}; SetGamingLED: {armError ?? "ok"}");
+                    }
+                    if (write.Pass == 0) runs++;
+                }
+
+                // The report keeps one entry per zone, in zone order, whatever the writes were grouped as.
+                var reported = new JsonArray();
+                foreach (var zone in scaled)
+                    reported.Add(AcerWmiProtocol.FormatHexColor(zone.Red, zone.Green, zone.Blue));
+
+                // 4. Commit. The static lock carries no colour; an effect carries the first zone's colour.
+                var payload = mode.Value == AcerWmiProtocol.KbModeStatic
+                    ? AcerWmiProtocol.EncodeKbStaticLock(request.Brightness)
+                    : AcerWmiProtocol.EncodeKbEffect(
+                        mode.Value, request.Speed, request.Brightness, request.Direction,
+                        scaled[0].Red, scaled[0].Green, scaled[0].Blue);
+
+                running = "SetGamingKBBacklight (commit)";
+                var commit = InvokeArraySetter(gaming, "SetGamingKBBacklight", payload);
+                int commitStatus = commit.HasValue ? (int)commit.Value : -1;
+
+                return WmiOperationResult.Success(new JsonObject
+                {
+                    ["effect"] = request.Effect,
+                    ["mode"] = mode.Value,
+                    ["brightness"] = request.Brightness,
+                    ["speed"] = request.Speed,
+                    ["direction"] = request.Direction,
+                    ["zones"] = reported,
+                    ["zoneWrites"] = runs,
+                    ["zoneCalls"] = plan.Count,
+                    ["armError"] = armError,
+                    ["commitStatus"] = commitStatus,
+                    ["commitApplied"] = commitStatus == AcerWmiProtocol.StatusOk
+                });
             }
             catch (Exception ex)
             {
-                armError = Describe(ex);
+                return KeyboardStepFailure(running, Failed(ex));
             }
-
-            // 3. One brightness-scaled colour per zone, held per zone for the report and for the commit below.
-            var scaled = new (byte Red, byte Green, byte Blue)[AcerWmiProtocol.LedZoneCount];
-            for (int i = 0; i < scaled.Length; i++)
-            {
-                int packed = request.Zones[i];
-                scaled[i] = AcerWmiProtocol.ScaleColor(
-                    (byte)((packed >> 16) & 0xFF),
-                    (byte)((packed >> 8) & 0xFF),
-                    (byte)(packed & 0xFF),
-                    request.Brightness);
-            }
-
-            // 3a. Write them back one zone per call with the single-bit mask, not with the combined masks the mask
-            //     field would allow: 0x03 and 0x0C answer status 0 on the reference AN16-41 and paint the whole
-            //     keyboard in the first run's colour, so a halves split came out entirely in the left half's. The
-            //     single-bit masks are the ones the capture measured.
-            //
-            //     The plan states every run twice, with the gaming info polled again and a gap of ZoneRunGapMs
-            //     between the calls. The poll is what the EC treats as the start of a new frame on the models whose
-            //     arm step is refused (the AN16-41 answers WBEM_E_INVALID_PARAMETER to SetGamingLED), and the gap
-            //     keeps the next mask out of the window in which the previous run is still being applied — the
-            //     window in which a run is accepted with status 0 and dropped, which is exactly a keyboard that
-            //     keeps the first half's colour across all four zones.
-            var plan = AcerWmiProtocol.BuildZoneWritePlan(request.Zones);
-            int runs = 0;
-            for (int step = 0; step < plan.Count; step++)
-            {
-                var write = plan[step];
-                if (write.Pass > 0 || step > 0)
-                {
-                    InvokeGetter(gaming, "GetGamingSysInfo", 0);
-                    if (ZoneRunGapMs > 0) System.Threading.Thread.Sleep(ZoneRunGapMs);
-                }
-
-                var color = AcerWmiProtocol.ScaleColor(
-                    (byte)((write.Color >> 16) & 0xFF),
-                    (byte)((write.Color >> 8) & 0xFF),
-                    (byte)(write.Color & 0xFF),
-                    request.Brightness);
-
-                var error = WriteZoneRun(gaming, write.Mask, color);
-                if (error != null) return WmiOperationResult.StatusError(error);
-                if (write.Pass == 0) runs++;
-            }
-
-            // The report keeps one entry per zone, in zone order, whatever the writes were grouped as.
-            var reported = new JsonArray();
-            foreach (var zone in scaled)
-                reported.Add(AcerWmiProtocol.FormatHexColor(zone.Red, zone.Green, zone.Blue));
-
-            // 4. Commit. The static lock carries no colour; an effect carries the first zone's colour.
-            var payload = mode.Value == AcerWmiProtocol.KbModeStatic
-                ? AcerWmiProtocol.EncodeKbStaticLock(request.Brightness)
-                : AcerWmiProtocol.EncodeKbEffect(
-                    mode.Value, request.Speed, request.Brightness, request.Direction,
-                    scaled[0].Red, scaled[0].Green, scaled[0].Blue);
-
-            var commit = InvokeArraySetter(gaming, "SetGamingKBBacklight", payload);
-            int commitStatus = commit.HasValue ? (int)commit.Value : -1;
-
-            return WmiOperationResult.Success(new JsonObject
-            {
-                ["effect"] = request.Effect,
-                ["mode"] = mode.Value,
-                ["brightness"] = request.Brightness,
-                ["speed"] = request.Speed,
-                ["direction"] = request.Direction,
-                ["zones"] = reported,
-                ["zoneWrites"] = runs,
-                ["zoneCalls"] = plan.Count,
-                ["armError"] = armError,
-                ["commitStatus"] = commitStatus,
-                ["commitApplied"] = commitStatus == AcerWmiProtocol.StatusOk
-            });
         });
     }
     /// <summary>
@@ -609,15 +606,17 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     /// non-zero for one of those gets the older one-call-per-zone sequence for that run rather than a colour that never
     /// arrives — the fix for a dropped zone must not be able to leave the keyboard on its previous colour entirely.
     /// </remarks>
-    private static string? WriteZoneRun(ManagementObject gaming, byte mask, (byte Red, byte Green, byte Blue) color)
+    internal static string? WriteZoneRun(Func<ulong, uint?> setRgb, byte mask, (byte Red, byte Green, byte Blue) color)
     {
-        var status = InvokeSetter(gaming, "SetGamingRgbKb",
-            AcerWmiProtocol.EncodeRgbKb(color.Red, color.Green, color.Blue, mask));
+        var status = setRgb(AcerWmiProtocol.EncodeRgbKb(color.Red, color.Green, color.Blue, mask));
         if (status.HasValue && status.Value == AcerWmiProtocol.StatusOk) return null;
 
         int zoneCount = 0;
         for (int i = 0; i < AcerWmiProtocol.LedZoneCount; i++)
             if ((mask & (AcerWmiProtocol.LedZone1 << i)) != 0) zoneCount++;
+
+        // What the firmware said to the combined mask is kept: a failure of the fallback alone would hide it.
+        var combined = status.HasValue ? $"0x{status.Value:X2}" : "nothing";
 
         if (zoneCount <= 1)
         {
@@ -631,11 +630,11 @@ public sealed class AcerWmiExecutor : IWmiExecutor
             var single = (byte)(AcerWmiProtocol.LedZone1 << i);
             if ((mask & single) == 0) continue;
 
-            var one = InvokeSetter(gaming, "SetGamingRgbKb",
-                AcerWmiProtocol.EncodeRgbKb(color.Red, color.Green, color.Blue, single));
-            if (!one.HasValue) return $"SetGamingRgbKb (zone {i + 1}) returned no status";
+            var one = setRgb(AcerWmiProtocol.EncodeRgbKb(color.Red, color.Green, color.Blue, single));
+            if (!one.HasValue)
+                return $"SetGamingRgbKb (zone {i + 1}) returned no status (combined mask 0x{mask:X2} answered {combined})";
             if (one.Value != AcerWmiProtocol.StatusOk)
-                return $"SetGamingRgbKb (zone {i + 1}) status 0x{one.Value:X2}";
+                return $"SetGamingRgbKb (zone {i + 1}) status 0x{one.Value:X2} (combined mask 0x{mask:X2} answered {combined})";
         }
 
         return null;
@@ -791,8 +790,11 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     {
         return WithApge(apge =>
         {
-            var state = ReadTimeout(input => InvokeApgeGetter(apge, "GetFunction", input));
-            if (state == null) return WmiOperationResult.NotSupported("No readable backlight timeout selector");
+            var answers = new List<string>(2);
+            var state = ReadTimeout(input => InvokeApgeGetter(apge, "GetFunction", input), answers);
+            if (state == null)
+                return WmiOperationResult.NotSupported(
+                    $"No readable backlight timeout selector: {string.Join("; ", answers)}");
 
             var status = InvokeApgeSetter(apge, "SetFunction",
                 AcerWmiProtocol.EncodeBacklightTimeoutSet(state.Selector, state.Brightness, enabled));
@@ -865,23 +867,45 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     private ManagementObject? EnsureGaming()
     {
         if (_gaming != null) return _gaming;
-        try
-        {
-            var scope = new ManagementScope(WmiNamespace);
-            scope.Connect();
-            using var cls = new ManagementClass(scope, new ManagementPath(GamingClass), null);
-            AdoptFirst(cls, ref _gaming);
-        }
-        catch
-        {
-            // The adopted instance is released before the field is cleared. The enumeration did not finish, so
-            // nothing is known about the class and the next call has to look again — but the COM object that was
-            // already adopted is still ours, and dropping the reference without disposing it leaks it for the life
-            // of the worker.
-            Release(ref _gaming);
-        }
+
+        _gamingClassAbsent = LookUpClass(
+            () =>
+            {
+                var scope = new ManagementScope(WmiNamespace);
+                scope.Connect();
+                using var cls = new ManagementClass(scope, new ManagementPath(GamingClass), null);
+                AdoptFirst(cls, ref _gaming);
+            },
+            () => _gaming != null,
+            // The adopted instance is released before the field is cleared. The enumeration did not finish, so the
+            // next call has to look again — but the COM object that was already adopted is still ours, and dropping
+            // the reference without disposing it leaks it for the life of the worker.
+            () => Release(ref _gaming));
 
         return _gaming;
+    }
+
+    /// <summary>
+    /// Runs a class enumeration and says whether it proved the class is not there: it finished without an instance, or
+    /// it answered that there is no such class before any instance was seen. Every other failure (access denied, a
+    /// provider error, a lost connection) says nothing about the machine and returns false.
+    /// </summary>
+    internal static bool LookUpClass(Action enumerate, Func<bool> found, Action release)
+    {
+        try
+        {
+            enumerate();
+            return !found();
+        }
+        catch (Exception ex)
+        {
+            var seen = found();
+            release();
+            return !seen && ex is ManagementException
+            {
+                ErrorCode: ManagementStatus.NotFound or ManagementStatus.InvalidClass
+            };
+        }
     }
 
     /// <summary>
@@ -993,6 +1017,13 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     private static uint? InvokeArraySetter(ManagementObject instance, string method, byte[] payload) =>
         ToUInt32(Invoke(instance, method, "gmInput", payload, "gmOutput"));
 
+    /// <summary>
+    /// Whether a method's input object declares <paramref name="name"/>. A method with no inputs has no input object at
+    /// all (null): <c>GetGamingKBBacklight()</c> is one on the AN515-56, while other boards take <c>gmInput</c> (issue 31).
+    /// </summary>
+    internal static bool DeclaresParameter(IEnumerable<string>? declared, string name) =>
+        declared?.Contains(name, StringComparer.OrdinalIgnoreCase) == true;
+
     private static object? Invoke(
         ManagementObject instance, string method, string inputName, object input, string outputName)
     {
@@ -1015,7 +1046,8 @@ public sealed class AcerWmiExecutor : IWmiExecutor
     private static (byte[] Bytes, byte Status)? InvokeArrayGetter(ManagementObject instance, string method, uint input)
     {
         using var inParams = instance.GetMethodParameters(method);
-        inParams["gmInput"] = input;
+        if (DeclaresParameter(inParams?.Properties.Cast<PropertyData>().Select(p => p.Name), "gmInput"))
+            inParams!["gmInput"] = input;
         using var outParams = instance.InvokeMethod(method, inParams, null);
         if (outParams?["gmOutput"] is not byte[] bytes) return null;
 
@@ -1216,10 +1248,14 @@ public sealed class AcerWmiExecutor : IWmiExecutor
         _ => false
     };
 
-    private static string Describe(Exception ex) =>
+    /// <summary>The keyboard write is five calls; this names the one that failed.</summary>
+    internal static WmiOperationResult KeyboardStepFailure(string step, WmiOperationResult failure) =>
+        failure with { Error = $"keyboard lighting failed at {step}: {failure.Error}" };
+
+    internal static string Describe(Exception ex) =>
         ex is ManagementException management
-            ? $"{management.ErrorCode} (0x{(int)management.ErrorCode:X8})"
-            : $"{ex.GetType().Name}: {ex.Message}";
+            ? $"{management.ErrorCode} (0x{(int)management.ErrorCode:X8}) [{ex.GetType().Name}, HResult 0x{ex.HResult:X8}]"
+            : $"{ex.GetType().Name}: {ex.Message} [HResult 0x{ex.HResult:X8}]";
 
     public void Dispose()
     {

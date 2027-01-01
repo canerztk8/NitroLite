@@ -241,6 +241,8 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
             FanControl = ReadBool(data, "fanControl"),
             OperatingModeControl = DirectModeWriteAvailable && ReadBool(data, "operatingMode"),
             ModeSetterMissing = ReadBool(data, "modeSetterMissing"),
+            PlatformProfileMissing = ReadBool(data, "platformProfileMissing"),
+            GamingInterfaceMissing = ReadBool(data, "gamingInterfaceMissing"),
             MuxSwitch = ReadBool(data, "muxSwitch"),
             MuxSwitchOverWmi = ReadNullableBool(data, "wmiMuxSwitch"),
             BatteryChargeLimit = ReadBool(data, "batteryLimit"),
@@ -249,7 +251,8 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
             CoolBoost = ReadBool(data, "coolBoost"),
             WinKeyLock = ReadBool(data, "winKeyLock"),
             SupportedOperatingModes = ReadModes(data),
-            SupportedModeMask = ReadMask(data)
+            SupportedModeMask = ReadWord(data, "supportedModeMask"),
+            PlatformProfileAnswer = ReadWord(data, "platformProfileAnswer")
         };
     }
 
@@ -304,10 +307,10 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         AppLog.Info("The battery charge limit did not answer in a usable form", detail);
     }
 
-    /// <summary>The raw <c>0x0A</c> answer, or null when the worker did not read one.</summary>
-    private static ulong? ReadMask(JsonObject data)
+    /// <summary>A raw firmware answer (<c>0x0A</c>, <c>0x0B</c>), or null when the worker did not read one.</summary>
+    private static ulong? ReadWord(JsonObject data, string key)
     {
-        if (data["supportedModeMask"] is not JsonValue node) return null;
+        if (data[key] is not JsonValue node) return null;
         if (node.TryGetValue<ulong>(out var wide)) return wide;
         if (node.TryGetValue<long>(out var signed) && signed >= 0) return (ulong)signed;
         return null;
@@ -694,8 +697,8 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
     /// True when a raw <c>GetGamingMiscSetting(0x02)</c> answer carries a mode number the firmware can be expected to
     /// understand: the high byte must be 1, 2 or 3.
     /// <para>
-    /// This is the guard against the off-by-one that the migration brief itself contained. The encoder writes
-    /// <c>((mode + 1) &lt;&lt; 8) | 0x02</c>, so Optimus goes out as <c>0x0102</c>. If a machine answers with something
+    /// This is the guard against a board that numbers the modes differently. The encoder writes
+    /// <see cref="AcerWmiProtocol.EncodeMuxMode"/> (Optimus goes out as <c>0x0102</c>). If a machine answers with something
     /// outside 1..3 the numbering is not what the encoder assumes, and writing anyway would set a mode nobody asked
     /// for on a switch that needs a reboot to come back from.
     /// </para>
@@ -1122,7 +1125,8 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         {
             _rejectedCommitStatus = ReadInt(data, "commitStatus") ?? -1;
             AppLog.Warn("The keyboard static lock was not applied",
-                $"SetGamingKBBacklight status {_rejectedCommitStatus}; the zone colours were written anyway.");
+                $"SetGamingKBBacklight status {_rejectedCommitStatus}; the zone colours were written anyway. " +
+                $"Arming the zones: {(data["armError"] as JsonValue)?.ToString() ?? "ok"}");
         }
 
         return true;
@@ -1170,6 +1174,7 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         if (response is not { Ok: true }) return false;
 
         var observed = await GetBacklightTimeoutAsync().ConfigureAwait(false);
+        NoteReadBack(observed, enable30s);
         if (observed == enable30s) return true;
         if (!observed.HasValue)
         {
@@ -1181,6 +1186,11 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
             $"requested {(enable30s ? "on" : "off")}, the firmware still reports {(observed.Value ? "on" : "off")}");
         return false;
     }
+
+    private static void NoteReadBack(bool? observed, bool requested) => CommandHistory.NoteReadBack(
+        !observed.HasValue ? ReadBackState.Unreadable
+        : observed.Value == requested ? ReadBackState.Confirmed : ReadBackState.Differs,
+        observed?.ToString() ?? "");
 
     // ---------------------------------------------------------------- CoolBoost, WinKey lock
 
@@ -1199,6 +1209,7 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
 
         // CoolBoost has a getter, so the write is confirmed rather than assumed.
         var observed = await GetCoolBoostAsync().ConfigureAwait(false);
+        NoteReadBack(observed, on);
         return observed == on;
     }
 
@@ -1373,11 +1384,6 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         if (!response.Ok && string.Equals(response.ErrorCode, WmiOperationResult.CodeNotSupported, StringComparison.Ordinal))
             throw new WmiCapabilityNotSupportedException(string.IsNullOrWhiteSpace(response.Error) ? null : response.Error);
 
-        // The policy only hears "refused". The worker's sentence carries the status byte the firmware answered, which
-        // is what tells a firmware that declined from one that applied the write and reported an error anyway, so it
-        // is kept where the next log can be read: an ANV16-42 report (issue 17) could not say which of the two it was.
-        if (!response.Ok) AppLog.Info("The WMI worker refused a write", $"{command}: {DescribeWorkerRefusal(response)}");
-
         return response.Ok;
     }
 
@@ -1400,6 +1406,7 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         {
             WorkerHistory.WorkerResult(command.ToString(), utc,
                 System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, !IsReadOnly(command), reason);
+            if (!IsReadOnly(command)) CommandHistory.Note($"wmi {command} {args?.ToJsonString()} not sent: {reason}");
             return null;
         }
         if (_disposed) return Skipped("disposed");
@@ -1468,9 +1475,13 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
         var utc = DateTime.UtcNow;
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
         string code = "unknown";
+        // Taken now: the arguments object belongs to the caller.
+        var sent = args?.ToJsonString();
+        string answer = "no answer";
         try
         {
             var response = await client.SendAsync(command, args).ConfigureAwait(false);
+            answer = response.Ok ? $"ok {response.Data?.ToJsonString()}" : $"[{response.ErrorCode}] {response.Error}";
             code = response.Ok ? "ok" : response.ErrorCode switch
             {
                 WmiOperationResult.CodeInvalidArgument or WmiOperationResult.CodeNotSupported or
@@ -1478,17 +1489,52 @@ public sealed class WmiHardwareController : IHardwareController, IBatteryLimitWr
                 WmiOperationResult.CodeStatusError => response.ErrorCode,
                 _ => "worker_error"
             };
+            if (!response.Ok) NoteRefusal(command, args, response, utc);
             return response;
         }
         catch (Exception ex)
         {
             code = ex is TimeoutException ? "timeout" : $"transport 0x{ex.HResult:X8}";
+            answer = $"{code}: {ex.GetType().Name}: {Redaction.ScrubFreeText(ex.Message)}";
             throw;
         }
         finally
         {
             WorkerHistory.WorkerResult(command.ToString(), utc,
                 System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, !IsReadOnly(command), code);
+            NoteExchange(command, sent, code, answer);
+        }
+    }
+
+    /// <summary>
+    /// Every write with its raw answer, and any read inside a write that was not answered with OK. A write nobody traced,
+    /// such as a fan setting sent again to a new helper, is journaled on its own.
+    /// </summary>
+    private static void NoteExchange(WmiWorkerCommand command, string? sent, string code, string answer)
+    {
+        var read = IsReadOnly(command);
+        if (read && code == "ok") return;
+
+        var line = $"wmi {command} {sent} -> {answer}";
+        if (CommandHistory.IsWriting) CommandHistory.Note(line);
+        // A refusal or a lost exchange has its own line already; the journal still keeps the write.
+        else if (!read) CommandHistory.Unrequested(command.ToString(), sent ?? "", code, line, writeOut: code == "ok");
+    }
+
+    /// <summary>
+    /// The one place every answer that is not OK passes, reads included. The policy above only hears "refused"; the
+    /// worker's sentence carries what the firmware answered (issues 17 and 31). The arguments are hardware values only.
+    /// </summary>
+    private void NoteRefusal(WmiWorkerCommand command, JsonObject? args, WmiWorkerResponse response, DateTime utc)
+    {
+        try
+        {
+            WorkerHistory.WorkerRefused(command.ToString(), !IsReadOnly(command), response.ErrorCode, response.Error,
+                args?.ToJsonString(), utc);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("A worker refusal could not be recorded", $"{command}: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

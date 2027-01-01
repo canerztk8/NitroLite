@@ -169,6 +169,16 @@ public static class LinuxHardwareReport
             foreach (var note in capabilities.Notes) text.AppendLine($"- {Clean(note)}");
         }
 
+        // The session's writes, exceptions, decisions and actions.
+        foreach (var section in DiagnosticTrail.Sections())
+        {
+            text.AppendLine();
+            text.AppendLine($"## {section.Title}");
+            text.AppendLine();
+            text.AppendLine($"- {string.Join(" | ", section.Columns)}");
+            foreach (var row in section.Rows) text.AppendLine($"- {Clean(string.Join(" | ", row))}");
+        }
+
         string Detected(bool found) => found ? "Interface detected" : "No interface detected";
         PilotReport.Append(text,
             Detected(nodes.Hwmon.Any(d => d.TemperaturesC.Count > 0)),

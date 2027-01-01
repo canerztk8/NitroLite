@@ -43,6 +43,62 @@ internal static class GamingStateReader
     public static bool ModeSetterMissing(bool gamingClassPresent, IReadOnlySet<string> methods) =>
         gamingClassPresent && methods.Count > 0 && !methods.Contains("SetGamingMiscSetting");
 
+    /// <summary>
+    /// True when the firmware has the setter but nothing behind it: the <c>0x0B</c> getter answered with a non-zero status,
+    /// and the <c>0x0A</c> mode list was answered too, either refused or with no mode bit at all (an unknown bit is not
+    /// the measured case). Measured on an AN515-56 (issue 31: an empty list, every <c>0x0B</c> write refused with status 3)
+    /// and on an AN515-55 under Linux (the list itself is refused, -5). A read that threw or returned nothing (null here)
+    /// is not a finding, neither answer is enough on its own, and an answered <c>0x0B</c> always means there is a profile.
+    /// </summary>
+    public static bool PlatformProfileMissing(ulong? supportedModes, ulong? currentMode) =>
+        currentMode is { } current && AcerWmiProtocol.DecodeStatus(current) != AcerWmiProtocol.StatusOk &&
+        supportedModes is { } list &&
+        (AcerWmiProtocol.DecodeStatus(list) != AcerWmiProtocol.StatusOk || ((list >> 8) & 0xFF) == 0);
+
+    /// <summary>
+    /// The operating-mode part of the capabilities: reads the <c>0x0A</c> mode list and the <c>0x0B</c> current mode, and
+    /// says from them and from the method list whether Acer modes can be written. A getter that is absent, throws or
+    /// answers nothing leaves its value null. <paramref name="gamingClassAbsent"/> is what the class lookup proved
+    /// (<see cref="AcerWmiExecutor.LookUpClass"/>), which is more than having no instance.
+    /// </summary>
+    public static void ReadModeCapabilities(
+        JsonObject data, bool gamingClassPresent, bool gamingClassAbsent, IReadOnlySet<string> methods,
+        Func<string, uint, ulong?> getter)
+    {
+        ulong? Ask(byte selector)
+        {
+            if (!gamingClassPresent || (methods.Count > 0 && !methods.Contains(MiscGetter))) return null;
+            try { return getter(MiscGetter, selector); }
+            catch { return null; }
+        }
+
+        var list = Ask(AcerWmiProtocol.MiscIndexSupportedModes);
+        var current = Ask(AcerWmiProtocol.MiscIndexPlatformProfile);
+        var profileMissing = PlatformProfileMissing(list, current);
+
+        var modes = new JsonArray();
+        if (list is { } mask)
+        {
+            foreach (var mode in AcerWmiProtocol.DecodeSupportedModes(mask)) modes.Add(mode.ToString());
+        }
+
+        // Only a class that has the setter can switch the mode: the AN515-53 has no SetGamingMiscSetting, and
+        // advertising a card whose every write ends in MethodNotImplemented is a control that cannot work. Routes that
+        // write the mode some other way (native profiles, keyboard controller, Windows power mode) set their own flag in
+        // the hybrid controller and do not read this one.
+        data["operatingMode"] = CanWriteOperatingMode(gamingClassPresent, methods) && !profileMissing;
+        // The firmware's own list was read and has no setter: the client moves the mode to the Windows power mode when
+        // nothing else owns it. False for a list that could not be read, which is not a finding.
+        data["modeSetterMissing"] = ModeSetterMissing(gamingClassPresent, methods);
+        // The setter is there but the firmware has no platform profile behind it: same route as a missing setter.
+        data["platformProfileMissing"] = profileMissing;
+        // No class at all: same route again. An access or provider error leaves this false.
+        data["gamingInterfaceMissing"] = !gamingClassPresent && gamingClassAbsent;
+        data["supportedModes"] = modes;
+        data["supportedModeMask"] = list;
+        data["platformProfileAnswer"] = current;
+    }
+
     /// <summary>The key of the diagnostic object inside the device-state answer.</summary>
     public const string UnreadableKey = "unreadable";
 

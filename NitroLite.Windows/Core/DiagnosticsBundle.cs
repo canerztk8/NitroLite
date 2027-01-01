@@ -53,7 +53,13 @@ public static class DiagnosticsBundle
         var entries = new List<DiagnosticsEntry>
         {
             new("system.txt", Redaction.Scrub(BuildSystemText(snapshot, now))),
-            new("hardware-report.txt", Redaction.Scrub(HardwareReport.BuildText(capabilities))),
+            new("hardware-report.txt", Redaction.Scrub(HardwareReport.BuildText(capabilities, new HardwareReportContext
+            {
+                WindowsPowerMode = new NitroLite.Windows.Core.Hardware.WindowsPowerModeService().Diagnose()?.Lines
+                    ?? Array.Empty<string>(),
+                WorkerRefusals = NitroLite.Core.Hardware.CommandHistory.AllRefusals(),
+                Sections = DiagnosticTrail.Sections()
+            }))),
             new("capabilities.json", Redaction.ScrubJson(BuildCapabilitiesJson(snapshot, capabilities)))
         };
 
@@ -97,6 +103,12 @@ public static class DiagnosticsBundle
         var previousLog = logPath == null ? null : ReadIfExists(logPath + ".old");
         if (!string.IsNullOrWhiteSpace(previousLog))
             entries.Add(new(LogFileName + ".old", Redaction.Scrub(previousLog)));
+        // Warnings and errors again on their own, which routine lines cannot rotate away.
+        foreach (var suffix in new[] { ".errors", ".errors.old" })
+        {
+            var errors = logPath == null ? null : ReadIfExists(logPath + suffix);
+            if (!string.IsNullOrWhiteSpace(errors)) entries.Add(new(LogFileName + suffix, Redaction.Scrub(errors)));
+        }
 
         // Create rather than CreateDirectory-overwrite: a second export in the same second must not silently replace
         // the first one, because the user may already have attached it to a report.

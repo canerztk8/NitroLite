@@ -56,6 +56,18 @@
             <Button x:Name="BtnUpdateNow" Classes="primary" Content="{Binding Labels.Update}"
                     Margin="10,0,0,0" VerticalAlignment="Center" Padding="8,3" FontSize="10"
                     IsVisible="{Binding HasPendingUpdate}" Command="{Binding UpdateNowCommand}" />
+
+            <!-- The install's progress and outcome, beside the button that started it; the settings page has the same. -->
+            <ProgressBar Minimum="0" Maximum="100" Value="{Binding UpdateProgressPercent}"
+                         Width="72" MinWidth="72" Margin="8,0,0,0" VerticalAlignment="Center"
+                         IsVisible="{Binding IsUpdateInstalling}" />
+            <TextBlock Classes="figure" FontSize="10" Margin="6,0,0,0" VerticalAlignment="Center"
+                       Text="{Binding UpdateProgressText}" IsVisible="{Binding IsUpdateInstalling}" />
+            <TextBlock FontSize="10" Margin="8,0,0,0" MaxWidth="240" VerticalAlignment="Center"
+                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       Text="{Binding HeaderUpdateStatus}" ToolTip.Tip="{Binding HeaderUpdateStatus}"
+                       IsVisible="{Binding HasHeaderUpdateStatus}" />
           </StackPanel>
 
           <!-- The live figures are printed, not boxed: they sit on the paper like a printed header. -->

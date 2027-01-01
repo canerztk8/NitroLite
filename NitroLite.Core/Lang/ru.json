@@ -942,5 +942,16 @@
   "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite установлен в Program Files. Закройте эту копию и откройте NitroLite из Program Files.",
   "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Подтверждение администратора не получено. NitroLite не установлен.",
   "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Папку NitroLite в Program Files можно изменить без прав администратора, или её не удалось проверить. Автозапуск не включён.",
-  "NitroLite Program Files'a kurulamadı.": "Не удалось установить NitroLite в Program Files."
+  "NitroLite Program Files'a kurulamadı.": "Не удалось установить NitroLite в Program Files.",
+  "Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "Прошивка этого компьютера не предлагает режимы производительности Acer. Эти кнопки меняют режим питания Windows (Параметры › Система › Питание).",
+  "Acer servisi yanıt vermiyor. Fan kontrolü için Ayarlar'dan doğrudan WMI arka ucunu açın.": "Служба Acer не отвечает. Для управления вентиляторами включите прямой бэкенд WMI в настройках.",
+  "%{0}": "{0}%",
+  "Kur": "Установить",
+  "Şimdi değil": "Не сейчас",
+  "NitroLite'ı Program Files'a kurmak ister misiniz?": "Установить NitroLite в Program Files?",
+  "NitroLite kurulu olmadığı bir klasörden çalışıyor:\n{0}\n\nBu klasörden, açılışta yönetici onayı sormadan otomatik başlatma açılamaz. Tam çalışması için Program Files'a kurulabilir: bir kez yönetici onayı istenir, Windows açılışında onaysız otomatik başlatma açılır (Ayarlar'dan kapatabilirsiniz), ayarlarınız korunur, bu klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.\n\n\"Şimdi değil\" derseniz bu klasör için bir daha sorulmaz.": "NitroLite запущен из папки, в которой он не установлен:\n{0}\n\nИз этой папки нельзя включить автозапуск без запроса администратора. Для полноценной работы его можно установить в Program Files: разрешение администратора запрашивается один раз, включается автозапуск вместе с Windows без запроса (его можно отключить в настройках), ваши настройки сохраняются, эта папка не удаляется, на рабочем столе создаётся ярлык, и NitroLite открывается заново.\n\nЕсли выбрать \"Не сейчас\", для этой папки вопрос больше не появится.",
+  "NitroLite bu klasörde tam çalışamaz": "NitroLite не может полноценно работать из этой папки",
+  "NitroLite, bu bilgisayardaki başka hesapların da değiştirebileceği bir klasörden çalışıyor:\n{0}\n\nGüvenlik için yönetici yardımcısı bu klasörden başlatılmaz; fan ve GPU modu gibi denetimler çalışmayabilir. NitroLite klasörünü Masaüstünüze kopyalayın (taşımayın). Sonra tepsi simgesinden \"{1}\" ile NitroLite'ı kapatın ve Masaüstündeki kopyayı açın; NitroLite o zaman Program Files'a kurmayı önerecek.": "NitroLite запущен из папки, которую могут изменять и другие учётные записи этого компьютера:\n{0}\n\nВ целях безопасности помощник администратора из этой папки не запускается; управление вентиляторами и режимом GPU может не работать. Скопируйте папку NitroLite на рабочий стол (скопируйте, а не переместите). Затем закройте NitroLite командой \"{1}\" у значка в области уведомлений и откройте копию на рабочем столе; тогда NitroLite предложит установиться в Program Files.",
+  "Tamam": "ОК",
+  "Bir daha gösterme": "Больше не показывать"
 }

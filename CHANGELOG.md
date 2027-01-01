@@ -8,6 +8,41 @@ Every notable change to NitroLite is recorded here, newest first. The format fol
 GitHub release, so this file *is* the release notes. A tag with no section here falls back to the commit log.
 Releases before 1.2.6 are described on the [Releases](https://github.com/canerztk8/NitroLite/releases) page.
 
+## [Unreleased]
+
+## [1.4.26] - 2027-01-01
+
+### Added
+
+- Diagnostics for hardware changes that do not take (issue #31). When the Windows power mode does not change, the log now
+  records what Windows itself reports, and reads it again after 1 and 5 seconds. Refused WMI commands are logged with the
+  firmware's answer and counted, crashes are written to the log, and the hardware report has "Windows power mode" and
+  "Worker refusals" sections. Nothing about how settings are written has changed.
+- A fault nobody expected can be followed from the log and the report: exceptions that were caught and ignored, every
+  hardware write with the answer it got and what was read back, which controls were offered or hidden and why, and the
+  tabs, commands and settings used (names and numbers, no typed text or paths). Warnings and errors are also kept in
+  their own file, so routine lines cannot rotate them away.
+- A warning when NitroLite runs from a folder it is not installed in, such as the Desktop or Downloads, with an offer to
+  install it into Program Files. From a folder other accounts can change (for example `D:\NitroLite`, issue #31) no
+  install is offered; the warning says to copy the folder to the Desktop, exit NitroLite and open the copy. Scoop and WinGet installs are left alone.
+
+### Fixed
+
+- The GPU (MUX) switch had its two modes the wrong way round: choosing "discrete graphics" switched the laptop to hybrid
+  and the other way about, and the current mode was shown reversed (issue #3). If you picked a GPU mode before this
+  update, pick it again. A restart is still needed after a change.
+- On laptops whose firmware has no Acer performance modes, such as the Nitro 5 AN515-56, the mode cards showed Acer
+  modes that always failed (issue #31). They now change the Windows power mode and say so. The Nitro 5 AN515-45,
+  AN515-53 (issue #24), AN515-55 and AN515-56 always use the Windows power mode, also while an Acer service is running.
+  Acer laptops without Acer's gaming interface use it too once direct control is running; their mode cards used to stay
+  disabled. Not yet confirmed on that hardware.
+- The keyboard backlight could not be read on firmware whose backlight query takes no parameter (issue #31). A refused
+  keyboard lighting change is now written to the log with its reason.
+- The Update button in the window header now shows the download progress and says if the update failed (issue #3).
+- The question about installing into Program Files had the buttons "Delete" and "Cancel".
+- When no Acer service answers and direct WMI is switched off, the fan card now says which setting to turn on (issue
+  #31).
+
 ## [1.4.25] - 2026-12-30
 
 ### Fixed

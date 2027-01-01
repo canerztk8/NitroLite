@@ -254,7 +254,7 @@ public static class WmiWorkerHost
         }
         catch (Exception ex)
         {
-            AppLog.Error("--wmi-worker unexpected error", $"{ex.GetType().Name}: {ex.Message}");
+            AppLog.Error("--wmi-worker unexpected error", $"HResult 0x{ex.HResult:X8}\n{ex}");
             return ExitNoClient;
         }
         finally

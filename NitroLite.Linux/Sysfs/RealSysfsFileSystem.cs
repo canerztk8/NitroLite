@@ -120,7 +120,8 @@ public sealed class RealSysfsFileSystem : ISysfsFileSystem
         }
         catch (IOException ex)
         {
-            // EINVAL / EIO from the firmware: the node exists and refused the value.
+            // EINVAL / EIO from the firmware: the node exists and refused the value. On Linux HResult is the errno.
+            NitroLite.Core.Hardware.CommandHistory.Note($"sysfs {path}: HResult/errno {ex.HResult}");
             return SysfsWriteResult.Failed(ex.Message);
         }
         catch (Exception ex)

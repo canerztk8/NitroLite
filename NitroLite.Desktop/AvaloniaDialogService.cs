@@ -143,6 +143,26 @@ public sealed class AvaloniaDialogService : IDialogService
         return [new FilePickerFileType(pattern) { Patterns = [pattern] }];
     }
 
+    /// <summary>A question that destroys nothing. Null when there was no window to ask it in.</summary>
+    public async Task<bool?> ChooseAsync(string title, string message, string confirmLabel, string cancelLabel,
+        bool unprompted = false, CancellationToken cancellationToken = default)
+    {
+        var owner = _owner();
+        if (owner is not { IsVisible: true }) return null;
+
+        try
+        {
+            var dialog = new ConfirmDialog(title, message, confirmLabel, cancelLabel, destructive: false);
+            if (unprompted) dialog.LeaveEnterUnanswered();
+            return await dialog.ShowDialog<bool>(owner).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The question dialog could not be opened", ex.ToString());
+            return null;
+        }
+    }
+
     /// <summary>Asks a yes/no question. Returns true only when the user agreed.</summary>
     public async Task<bool> ConfirmAsync(string title, string message, CancellationToken cancellationToken = default)
     {

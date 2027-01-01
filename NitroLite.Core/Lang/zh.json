@@ -942,5 +942,16 @@
   "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite 已安装到 Program Files。请退出此副本，并从 Program Files 打开 NitroLite。",
   "Yönetici onayı verilmedi; NitroLite kurulmadı.": "未获得管理员批准。NitroLite 未安装。",
   "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Program Files 中的 NitroLite 文件夹无需管理员权限即可更改，或无法检查。未开启自动启动。",
-  "NitroLite Program Files'a kurulamadı.": "无法将 NitroLite 安装到 Program Files。"
+  "NitroLite Program Files'a kurulamadı.": "无法将 NitroLite 安装到 Program Files。",
+  "Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "此电脑的固件不提供任何 Acer 性能模式。这些按钮会更改 Windows 电源模式（设置 › 系统 › 电源）。",
+  "Acer servisi yanıt vermiyor. Fan kontrolü için Ayarlar'dan doğrudan WMI arka ucunu açın.": "Acer 服务没有响应。要控制风扇，请在设置中启用直接 WMI 后端。",
+  "%{0}": "{0}%",
+  "Kur": "安装",
+  "Şimdi değil": "暂不",
+  "NitroLite'ı Program Files'a kurmak ister misiniz?": "将 NitroLite 安装到 Program Files？",
+  "NitroLite kurulu olmadığı bir klasörden çalışıyor:\n{0}\n\nBu klasörden, açılışta yönetici onayı sormadan otomatik başlatma açılamaz. Tam çalışması için Program Files'a kurulabilir: bir kez yönetici onayı istenir, Windows açılışında onaysız otomatik başlatma açılır (Ayarlar'dan kapatabilirsiniz), ayarlarınız korunur, bu klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.\n\n\"Şimdi değil\" derseniz bu klasör için bir daha sorulmaz.": "NitroLite 正在一个未安装它的文件夹中运行：\n{0}\n\n从此文件夹无法启用无需管理员确认的开机自启动。要获得完整功能，可将其安装到 Program Files：只需批准一次管理员权限，将启用随 Windows 无提示自动启动（可在设置中关闭），您的设置会保留，当前文件夹不会被删除，桌面会添加快捷方式，NitroLite 会重新打开。\n\n如果选择“暂不”，此文件夹将不再询问。",
+  "NitroLite bu klasörde tam çalışamaz": "NitroLite 无法在此文件夹中完整运行",
+  "NitroLite, bu bilgisayardaki başka hesapların da değiştirebileceği bir klasörden çalışıyor:\n{0}\n\nGüvenlik için yönetici yardımcısı bu klasörden başlatılmaz; fan ve GPU modu gibi denetimler çalışmayabilir. NitroLite klasörünü Masaüstünüze kopyalayın (taşımayın). Sonra tepsi simgesinden \"{1}\" ile NitroLite'ı kapatın ve Masaüstündeki kopyayı açın; NitroLite o zaman Program Files'a kurmayı önerecek.": "NitroLite 正在一个本机其他账户也能修改的文件夹中运行：\n{0}\n\n出于安全考虑，不会从此文件夹启动管理员助手，风扇和 GPU 模式等控制可能无法使用。请将 NitroLite 文件夹复制到桌面（复制，而不是移动）。然后在托盘图标上选择“{1}”关闭 NitroLite，再打开桌面上的副本；届时 NitroLite 会提示安装到 Program Files。",
+  "Tamam": "确定",
+  "Bir daha gösterme": "不再显示"
 }

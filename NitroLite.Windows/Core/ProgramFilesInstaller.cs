@@ -105,6 +105,55 @@ public sealed class ProgramFilesInstaller
     /// </summary>
     public bool CanInstall => CanInstallFor(_userId());
 
+    /// <summary>
+    /// What the window should say about the folder this copy runs from. Nothing for a development build, the installed
+    /// copy, a folder only an administrator can change, and a Scoop or WinGet install: a second copy in Program Files
+    /// would be left behind by the package manager's next update.
+    /// </summary>
+    public InstallLocationAdvice Advise()
+    {
+        try
+        {
+            var exe = _executablePath();
+            var userSid = _userId();
+            if (!_isPackaged() || string.IsNullOrWhiteSpace(exe) || userSid == null) return InstallLocationAdvice.None;
+
+            var folder = Path.GetDirectoryName(Path.GetFullPath(exe));
+            if (folder == null
+                || string.Equals(folder, Path.TrimEndingDirectorySeparator(Path.GetFullPath(_targetDirectory())),
+                    StringComparison.OrdinalIgnoreCase)
+                || IsPackageManagerFolder(folder)
+                || _checkLocation(exe) == AutoStartRefusal.None)
+            {
+                return InstallLocationAdvice.None;
+            }
+
+            if (CanInstallFor(userSid)) return new InstallLocationAdvice(InstallLocationKind.OfferInstall, folder);
+
+            // The other reasons not to install (a renamed file, an account the task cannot name) are not about the
+            // folder, so there is nothing for the user to move.
+            return _executableTrusted(exe, userSid)
+                ? InstallLocationAdvice.None
+                : new InstallLocationAdvice(InstallLocationKind.MoveFirst, folder);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The folder NitroLite runs from could not be checked", ex.Message);
+            return InstallLocationAdvice.None;
+        }
+    }
+
+    private static bool IsPackageManagerFolder(string folder)
+    {
+        var path = folder.Replace('/', '\\') + '\\';
+        return path.Contains(@"\scoop\apps\", StringComparison.OrdinalIgnoreCase)
+               // A Scoop root named otherwise. The version folder is required: E:\Apps\NitroLite is a folder a user made.
+               || System.Text.RegularExpressions.Regex.IsMatch(path, @"\\apps\\nitrolite\\(current|\d+(\.\d+)+)\\",
+                   System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+               || path.Contains(@"\WinGet\Packages\", StringComparison.OrdinalIgnoreCase)
+               || path.Contains(@"\WinGet\Links\", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary><see cref="CanInstall"/> for the user who asked, who is not always the account of this token.</summary>
     private bool CanInstallFor(string? userSid)
     {

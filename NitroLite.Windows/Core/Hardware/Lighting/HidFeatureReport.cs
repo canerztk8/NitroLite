@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using NitroLite.Core.Hardware;
 using static NitroLite.Windows.Core.Hardware.HidInterop;
 
 namespace NitroLite.Windows.Core.Hardware.Lighting;
@@ -18,9 +19,14 @@ internal static class HidFeatureReport
     public static bool Send(SafeFileHandle handle, byte[] report, out string? error)
     {
         error = null;
-        if (HidD_SetFeature(handle, report, (uint)report.Length)) return true;
+        if (HidD_SetFeature(handle, report, (uint)report.Length))
+        {
+            Note("SetFeature", report, "ok");
+            return true;
+        }
 
         error = $"HidD_SetFeature failed (win32 {Marshal.GetLastWin32Error()})";
+        Note("SetFeature", report, error);
         return false;
     }
 
@@ -31,10 +37,23 @@ internal static class HidFeatureReport
     public static bool Receive(SafeFileHandle handle, byte[] report, out string? error)
     {
         error = null;
-        if (HidD_GetFeature(handle, report, (uint)report.Length)) return true;
+        if (HidD_GetFeature(handle, report, (uint)report.Length))
+        {
+            Note("GetFeature", report, "ok");
+            return true;
+        }
 
         error = $"HidD_GetFeature failed (win32 {Marshal.GetLastWin32Error()})";
+        Note("GetFeature", report, error);
         return false;
+    }
+
+    /// <summary>The head of a report sent or read during a write, for its journal. Lighting and mode bytes only.</summary>
+    private static void Note(string call, byte[] report, string result)
+    {
+        if (!CommandHistory.IsWriting) return;
+        var head = BitConverter.ToString(report, 0, Math.Min(report.Length, 12));
+        CommandHistory.Note($"hid {call} {head} ({report.Length} bytes) -> {result}");
     }
 
     [DllImport("hid.dll", SetLastError = true)]

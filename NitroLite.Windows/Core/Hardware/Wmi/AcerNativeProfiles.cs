@@ -108,6 +108,7 @@ internal static class AcerNativeProfiles
     private static bool Finish(NativeProfileLog.SetTrace trace, bool ok)
     {
         trace.Succeeded = ok;
+        CommandHistory.Note($"{trace.Route}: {trace.Title}. {trace.Detail}");
         TraceSeam?.Invoke(trace);
         if (ok) AppLog.Info(trace.Title, trace.Detail);
         else if (trace.Route == OpModeRoute)

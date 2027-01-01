@@ -276,7 +276,11 @@ public class AcerAgentClient : IDisposable
 
         // AASSvc is often absent (not installed, stopped, or still starting). Retrying on every telemetry tick
         // stalled each request for the full connect timeout, so back off exponentially between attempts.
-        if (_connectClock.Elapsed < _nextConnectAttemptAt) return false;
+        if (_connectClock.Elapsed < _nextConnectAttemptAt)
+        {
+            CommandHistory.Note("acer service: not asked, waiting before the next connect attempt");
+            return false;
+        }
 
         Disconnect();
 
@@ -517,6 +521,7 @@ public class AcerAgentClient : IDisposable
     /// <summary>Grows the delay between connect attempts: 1, 2, 4, 8, 16, then 30 seconds.</summary>
     private void RegisterConnectFailure()
     {
+        CommandHistory.Note("acer service: connect failed");
         _consecutiveConnectFailures = Math.Min(_consecutiveConnectFailures + 1, 10);
         double seconds = Math.Min(MaxConnectBackoffSeconds, Math.Pow(2, _consecutiveConnectFailures - 1));
         _nextConnectAttemptAt = _connectClock.Elapsed + TimeSpan.FromSeconds(seconds);
@@ -755,7 +760,11 @@ public class AcerAgentClient : IDisposable
     /// </remarks>
     private async Task<bool> SendWithoutReplyAsync(uint packetId, object payload)
     {
-        if (IsDisposed || _stream == null) return false;
+        if (IsDisposed || _stream == null)
+        {
+            CommandHistory.Note($"acer service {packetId} not sent: no connection");
+            return false;
+        }
 
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
         var utc = DateTime.UtcNow;
@@ -778,17 +787,23 @@ public class AcerAgentClient : IDisposable
         {
             Exchanges.WorkerResult("BacklightTimeout (send only)", utc,
                 System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, true, outcome);
+            CommandHistory.Note($"acer service {packetId} sent {Payload(payload)} -> {outcome} (no reply awaited)");
         }
     }
 
     private async Task<string?> SendRawAsync(uint packetId, object payload, string expectedRequest,
         TimeSpan? timeout = null)
     {
-        if (IsDisposed || _stream == null) return null;
+        if (IsDisposed || _stream == null)
+        {
+            CommandHistory.Note($"acer service {packetId}/{expectedRequest} not sent: no connection");
+            return null;
+        }
 
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
         var utc = DateTime.UtcNow;
         var outcome = "no_reply";
+        string? answered = null;
         try
         {
             var packet = BuildPacket(packetId, payload);
@@ -814,6 +829,7 @@ public class AcerAgentClient : IDisposable
                     if (IsResponseFor(message, expectedRequest))
                     {
                         outcome = ReportOutcome(message);
+                        answered = message;
                         return message;
                     }
                 }
@@ -852,6 +868,33 @@ public class AcerAgentClient : IDisposable
         {
             Exchanges.WorkerResult($"{packetId}/{expectedRequest}", utc,
                 System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds, packetId == PacketSetDeviceData, outcome);
+            NoteExchange(packetId, expectedRequest, payload, outcome, answered, utc);
+        }
+    }
+
+    /// <summary>What was sent, for the journal: hardware values only.</summary>
+    private static string Payload(object payload)
+    {
+        try { return JsonSerializer.Serialize(payload); }
+        catch (Exception ex) when (ex is NotSupportedException or JsonException) { return "(unreadable)"; }
+    }
+
+    /// <summary>Every write with the raw reply, and every reply that is not a success, reads included.</summary>
+    private void NoteExchange(uint packetId, string request, object payload, string outcome, string? reply, DateTime utc)
+    {
+        try
+        {
+            bool write = packetId == PacketSetDeviceData;
+            bool refused = reply != null && outcome != "ok" && (write || outcome != "reply_no_status");
+            if (write || (refused && CommandHistory.IsWriting))
+                CommandHistory.Note($"acer service {packetId}/{request} sent {Payload(payload)} -> {outcome}; reply {DescribeReply(reply)}");
+            if (refused)
+                Exchanges.WorkerRefused($"{packetId}/{request}", write, outcome, DescribeReply(reply),
+                    write ? Payload(payload) : null, utc, "The Acer service");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("An Acer service answer could not be recorded", $"{request}: {ex.GetType().Name}");
         }
     }
 

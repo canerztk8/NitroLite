@@ -942,5 +942,16 @@
   "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite was installed into Program Files. Exit this copy and open NitroLite from Program Files.",
   "Yönetici onayı verilmedi; NitroLite kurulmadı.": "Administrator approval was not given. NitroLite was not installed.",
   "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "The NitroLite folder in Program Files can be changed without administrator rights or could not be checked. Automatic start was not turned on.",
-  "NitroLite Program Files'a kurulamadı.": "NitroLite could not be installed into Program Files."
+  "NitroLite Program Files'a kurulamadı.": "NitroLite could not be installed into Program Files.",
+  "Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "This computer's firmware offers no Acer performance mode. These buttons change the Windows power mode (Settings › System › Power).",
+  "Acer servisi yanıt vermiyor. Fan kontrolü için Ayarlar'dan doğrudan WMI arka ucunu açın.": "The Acer service is not responding. For fan control, turn on the direct WMI backend in Settings.",
+  "%{0}": "{0}%",
+  "Kur": "Install",
+  "Şimdi değil": "Not now",
+  "NitroLite'ı Program Files'a kurmak ister misiniz?": "Install NitroLite into Program Files?",
+  "NitroLite kurulu olmadığı bir klasörden çalışıyor:\n{0}\n\nBu klasörden, açılışta yönetici onayı sormadan otomatik başlatma açılamaz. Tam çalışması için Program Files'a kurulabilir: bir kez yönetici onayı istenir, Windows açılışında onaysız otomatik başlatma açılır (Ayarlar'dan kapatabilirsiniz), ayarlarınız korunur, bu klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.\n\n\"Şimdi değil\" derseniz bu klasör için bir daha sorulmaz.": "NitroLite is running from a folder it is not installed in:\n{0}\n\nAutomatic start at sign-in without the administrator prompt cannot be turned on from this folder. To work fully it can be installed into Program Files: you are asked for administrator approval once, automatic start with Windows without a prompt is turned on (you can turn it off in Settings), your settings are kept, this folder is not deleted, a shortcut is added to the desktop and NitroLite reopens.\n\nIf you choose \"Not now\", you will not be asked again for this folder.",
+  "NitroLite bu klasörde tam çalışamaz": "NitroLite cannot work fully from this folder",
+  "NitroLite, bu bilgisayardaki başka hesapların da değiştirebileceği bir klasörden çalışıyor:\n{0}\n\nGüvenlik için yönetici yardımcısı bu klasörden başlatılmaz; fan ve GPU modu gibi denetimler çalışmayabilir. NitroLite klasörünü Masaüstünüze kopyalayın (taşımayın). Sonra tepsi simgesinden \"{1}\" ile NitroLite'ı kapatın ve Masaüstündeki kopyayı açın; NitroLite o zaman Program Files'a kurmayı önerecek.": "NitroLite is running from a folder that other accounts on this computer can also change:\n{0}\n\nFor safety the administrator helper is not started from this folder, so controls such as fans and GPU mode may not work. Copy the NitroLite folder to your Desktop (copy, do not move). Then close NitroLite with \"{1}\" on its tray icon and open the copy on the Desktop; NitroLite will then offer to install itself into Program Files.",
+  "Tamam": "OK",
+  "Bir daha gösterme": "Don't show again"
 }

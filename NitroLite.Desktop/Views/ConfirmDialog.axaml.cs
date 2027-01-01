@@ -39,6 +39,19 @@ public partial class ConfirmDialog : Window
         bool enterConfirms = EnterConfirms(destructive);
         ConfirmButton.IsDefault = enterConfirms;
         CancelButton.IsDefault = !enterConfirms;
+
+        // The danger colour is for a button that destroys something.
+        if (!destructive) ConfirmButton.Classes.Remove("danger");
+    }
+
+    /// <summary>
+    /// For a question that came up on its own: neither button answers Enter, so a key the user was pressing for the
+    /// window underneath is not an answer. Escape still cancels.
+    /// </summary>
+    public void LeaveEnterUnanswered()
+    {
+        ConfirmButton.IsDefault = false;
+        CancelButton.IsDefault = false;
     }
 
     /// <summary>Whether Enter presses the confirm button: only for a confirmation that destroys nothing.</summary>

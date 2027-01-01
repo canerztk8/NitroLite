@@ -71,6 +71,35 @@ public static partial class Redaction
     private static partial Regex MacProfile();
 
     /// <summary>
+    /// For a text somebody else wrote, such as a system error message: on top of <see cref="Scrub(string?)"/>, paths
+    /// and quoted values are removed. A path goes first and takes the rest of its line with it, because a name with
+    /// spaces or an apostrophe has no end that can be found. A name that is neither quoted nor part of a path cannot
+    /// be told from prose and stays: a text that may carry one is not to be kept at all.
+    /// </summary>
+    public static string ScrubFreeText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        var result = Scrub(PathText().Replace(text, "<path>"));
+        result = QuotedValue().Replace(result, m => LibraryName().IsMatch(m.Value[1..^1]) ? m.Value : "<redacted>");
+        result = string.Join(' ', result.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return result.Length <= 300 ? result : result[..300] + "...";
+    }
+
+    /// <summary>Straight, curly and angle quotes. An apostrophe inside a word does not open or close one.</summary>
+    [GeneratedRegex(@"(?<![A-Za-z])'.*?'(?![A-Za-z])|""[^""]*""|\u2018.*?\u2019(?![A-Za-z])|\u201C[^\u201D]*\u201D|\u201E[^\u201C\u201D]*[\u201C\u201D]|\u00AB[^\u00BB]*\u00BB")]
+    private static partial Regex QuotedValue();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_.\-]+\.dll$")]
+    private static partial Regex LibraryName();
+
+    /// <summary>
+    /// A drive or network path, or a Linux path that can name a person, up to the end of its line. /sys, /proc and
+    /// /dev stay.
+    /// </summary>
+    [GeneratedRegex(@"(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\|/(?:home|root|media|mnt|tmp|Users|run/media)(?=/))[^\r\n""<>|]*")]
+    private static partial Regex PathText();
+
+    /// <summary>
     /// The text with every user profile folder and the machine name replaced. Null and empty pass through.
     /// </summary>
     public static string Scrub(string? text) => Scrub(text, CurrentUserName());

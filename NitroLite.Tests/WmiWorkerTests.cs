@@ -114,17 +114,17 @@ public class WmiWorkerTests
     }
 
     [Fact]
-    public void EncodeMuxMode_Discrete_Is0x0102()
+    public void EncodeMuxMode_Discrete_Is0x0202()
     {
-        // The firmware numbers the GPU modes from one and 1 is discrete only. Measured on an AN16-41 sitting in
-        // hybrid mode, where GetGamingMiscSetting(0x02) answered 0x0202.
-        Assert.Equal(0x0102UL, AcerWmiProtocol.EncodeMuxMode(GpuOperatingMode.DiscreteGpu));
+        // The firmware numbers the GPU modes from one: 1 is hybrid, 2 is the NVIDIA GPU only. NitroSense 5.2.84
+        // writes exactly these words, and an AN16-41 driving its panel from the dGPU answered 0x0200 (issue 3).
+        Assert.Equal(0x0202UL, AcerWmiProtocol.EncodeMuxMode(GpuOperatingMode.DiscreteGpu));
     }
 
     [Fact]
-    public void EncodeMuxMode_Optimus_Is0x0202()
+    public void EncodeMuxMode_Optimus_Is0x0102()
     {
-        Assert.Equal(0x0202UL, AcerWmiProtocol.EncodeMuxMode(GpuOperatingMode.Optimus));
+        Assert.Equal(0x0102UL, AcerWmiProtocol.EncodeMuxMode(GpuOperatingMode.Optimus));
     }
 
     [Fact]
@@ -168,19 +168,20 @@ public class WmiWorkerTests
     [Fact]
     public void DecodeMuxMode_ReadsBothSwitchableModes()
     {
-        // 1 is discrete only and 2 is hybrid / Optimus. The earlier decoder had these the other way round.
-        Assert.Equal(GpuOperatingMode.DiscreteGpu, AcerWmiProtocol.DecodeMuxMode(0x0102));
-        Assert.Equal(GpuOperatingMode.Optimus, AcerWmiProtocol.DecodeMuxMode(0x0202));
+        // 1 is hybrid / Optimus and 2 is the NVIDIA GPU only.
+        Assert.Equal(GpuOperatingMode.Optimus, AcerWmiProtocol.DecodeMuxMode(0x0102));
+        Assert.Equal(GpuOperatingMode.DiscreteGpu, AcerWmiProtocol.DecodeMuxMode(0x0202));
         Assert.Equal(GpuOperatingMode.Automatic, AcerWmiProtocol.DecodeMuxMode(0x0302));
         Assert.Null(AcerWmiProtocol.DecodeMuxMode(0x0002));
         Assert.Null(AcerWmiProtocol.DecodeMuxMode(0x0402));
     }
 
     [Fact]
-    public void DecodeMuxMode_RealHybridAnswer_IsOptimus()
+    public void DecodeMuxMode_RealAnswerWithTheDgpuOnThePanel_IsDiscrete()
     {
-        // GetGamingMiscSetting(0x02) on an AN16-41 in hybrid mode answered 0x00000200.
-        Assert.Equal(GpuOperatingMode.Optimus, AcerWmiProtocol.DecodeMuxMode(0x00000200));
+        // GetGamingMiscSetting(0x02) answered 0x00000200 on an AN16-41 whose NVIDIA GPU drove the internal panel
+        // while the AMD GPU had no video mode.
+        Assert.Equal(GpuOperatingMode.DiscreteGpu, AcerWmiProtocol.DecodeMuxMode(0x00000200));
     }
 
     // ---------------------------------------------------------------- sensors

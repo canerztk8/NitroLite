@@ -295,10 +295,14 @@ internal static class Phase3Fakes
         /// <summary>False for a test that reads the final status: a late progress callback would overwrite it.</summary>
         public bool ReportsProgress { get; set; } = true;
 
+        /// <summary>When set, the test drives the install itself: its own progress reports and its own moment of completion.</summary>
+        public Func<IProgress<double>?, Task<UpdateInstallResult>>? OnInstall { get; set; }
+
         public Task<UpdateInstallResult> InstallAsync(
             UpdateCheckResult result, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
         {
             InstallAttempts++;
+            if (OnInstall != null) return OnInstall(progress);
             if (ReportsProgress) progress?.Report(1);
             if (InstallError != null) return Task.FromException<UpdateInstallResult>(InstallError);
             return Task.FromResult(InstallResult ?? UpdateInstallResult.Fail("not packaged"));
@@ -375,6 +379,24 @@ internal static class Phase3Fakes
 
         public List<string> Confirms { get; } = new();
 
+        /// <summary>The message and the two captions of each question asked through <see cref="ChooseAsync"/>.</summary>
+        public List<(string Message, string Confirm, string Cancel)> Choices { get; } = new();
+
+        /// <summary>True for a question that could not be put on screen.</summary>
+        public bool CannotShow { get; set; }
+
+        /// <summary>Whether each question was one the user had not asked for.</summary>
+        public List<bool> Unprompted { get; } = new();
+
+        public Task<bool?> ChooseAsync(string title, string message, string confirmLabel, string cancelLabel,
+            bool unprompted = false, CancellationToken cancellationToken = default)
+        {
+            Unprompted.Add(unprompted);
+            Confirms.Add(title);
+            Choices.Add((message, confirmLabel, cancelLabel));
+            return Task.FromResult<bool?>(CannotShow ? null : ConfirmResult);
+        }
+
         public Task<string?> PickExecutableAsync(string? startDirectory = null,
             CancellationToken cancellationToken = default) => Task.FromResult(PickResult);
 
@@ -435,7 +457,14 @@ internal static class Phase3Fakes
             }
         };
 
-        public Task<HardwareCapabilities> GetCapabilitiesAsync() => Task.FromResult(Capabilities);
+        /// <summary>When set, the capability read stays pending until the test completes it.</summary>
+        public TaskCompletionSource? CapabilitiesGate { get; set; }
+
+        public async Task<HardwareCapabilities> GetCapabilitiesAsync()
+        {
+            if (CapabilitiesGate != null) await CapabilitiesGate.Task;
+            return Capabilities;
+        }
 
         /// <summary>
         /// The sample the backend answers. Settable so a test can change a reading between two ticks and watch what

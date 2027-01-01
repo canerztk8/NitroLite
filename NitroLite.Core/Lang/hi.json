@@ -942,5 +942,16 @@
   "NitroLite Program Files'a kuruldu. Bu kopyadan çıkıp Program Files içindeki NitroLite'ı açın.": "NitroLite को Program Files में इंस्टॉल कर दिया गया है। इस कॉपी को बंद करें और Program Files से NitroLite खोलें।",
   "Yönetici onayı verilmedi; NitroLite kurulmadı.": "व्यवस्थापक अनुमति नहीं दी गई। NitroLite इंस्टॉल नहीं हुआ।",
   "Program Files içindeki NitroLite klasörü yönetici olmayanlarca değiştirilebiliyor ya da denetlenemiyor; otomatik başlatma açılmadı.": "Program Files का NitroLite फ़ोल्डर बिना व्यवस्थापक अधिकार के बदला जा सकता है या जाँचा नहीं जा सका। स्वतः प्रारंभ चालू नहीं किया गया।",
-  "NitroLite Program Files'a kurulamadı.": "NitroLite को Program Files में इंस्टॉल नहीं किया जा सका।"
+  "NitroLite Program Files'a kurulamadı.": "NitroLite को Program Files में इंस्टॉल नहीं किया जा सका।",
+  "Bu bilgisayarın donanım yazılımı Acer performans modu sunmuyor. Bu düğmeler Windows güç modunu değiştirir (Ayarlar › Sistem › Güç).": "इस कंप्यूटर का फ़र्मवेयर कोई Acer प्रदर्शन मोड नहीं देता। ये बटन Windows पावर मोड बदलते हैं (सेटिंग्स › सिस्टम › पावर)।",
+  "Acer servisi yanıt vermiyor. Fan kontrolü için Ayarlar'dan doğrudan WMI arka ucunu açın.": "Acer सेवा जवाब नहीं दे रही है। पंखे के नियंत्रण के लिए सेटिंग्स में डायरेक्ट WMI बैकएंड चालू करें।",
+  "%{0}": "{0}%",
+  "Kur": "इंस्टॉल करें",
+  "Şimdi değil": "अभी नहीं",
+  "NitroLite'ı Program Files'a kurmak ister misiniz?": "NitroLite को Program Files में इंस्टॉल करें?",
+  "NitroLite kurulu olmadığı bir klasörden çalışıyor:\n{0}\n\nBu klasörden, açılışta yönetici onayı sormadan otomatik başlatma açılamaz. Tam çalışması için Program Files'a kurulabilir: bir kez yönetici onayı istenir, Windows açılışında onaysız otomatik başlatma açılır (Ayarlar'dan kapatabilirsiniz), ayarlarınız korunur, bu klasör silinmez, masaüstüne bir kısayol eklenir ve NitroLite yeniden açılır.\n\n\"Şimdi değil\" derseniz bu klasör için bir daha sorulmaz.": "NitroLite ऐसे फ़ोल्डर से चल रहा है जहाँ वह इंस्टॉल नहीं है:\n{0}\n\nइस फ़ोल्डर से एडमिनिस्ट्रेटर की अनुमति पूछे बिना स्वचालित आरंभ चालू नहीं किया जा सकता। पूरी तरह काम करने के लिए इसे Program Files में इंस्टॉल किया जा सकता है: एडमिनिस्ट्रेटर की अनुमति एक बार माँगी जाती है, Windows के साथ बिना पूछे स्वचालित आरंभ चालू हो जाता है (आप इसे सेटिंग्स में बंद कर सकते हैं), आपकी सेटिंग्स बनी रहती हैं, यह फ़ोल्डर हटाया नहीं जाता, डेस्कटॉप पर शॉर्टकट जुड़ता है और NitroLite दोबारा खुलता है।\n\n\"अभी नहीं\" चुनने पर इस फ़ोल्डर के लिए दोबारा नहीं पूछा जाएगा।",
+  "NitroLite bu klasörde tam çalışamaz": "NitroLite इस फ़ोल्डर से पूरी तरह काम नहीं कर सकता",
+  "NitroLite, bu bilgisayardaki başka hesapların da değiştirebileceği bir klasörden çalışıyor:\n{0}\n\nGüvenlik için yönetici yardımcısı bu klasörden başlatılmaz; fan ve GPU modu gibi denetimler çalışmayabilir. NitroLite klasörünü Masaüstünüze kopyalayın (taşımayın). Sonra tepsi simgesinden \"{1}\" ile NitroLite'ı kapatın ve Masaüstündeki kopyayı açın; NitroLite o zaman Program Files'a kurmayı önerecek.": "NitroLite ऐसे फ़ोल्डर से चल रहा है जिसे इस कंप्यूटर के दूसरे खाते भी बदल सकते हैं:\n{0}\n\nसुरक्षा के लिए इस फ़ोल्डर से एडमिनिस्ट्रेटर सहायक शुरू नहीं किया जाता; पंखे और GPU मोड जैसे नियंत्रण काम न भी करें। NitroLite फ़ोल्डर को अपने डेस्कटॉप पर कॉपी करें (कॉपी करें, स्थानांतरित नहीं)। फिर ट्रे आइकन पर \"{1}\" से NitroLite बंद करें और डेस्कटॉप वाली कॉपी खोलें; तब NitroLite खुद को Program Files में इंस्टॉल करने का प्रस्ताव देगा।",
+  "Tamam": "ठीक है",
+  "Bir daha gösterme": "दोबारा न दिखाएँ"
 }

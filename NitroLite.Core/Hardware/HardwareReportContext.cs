@@ -30,6 +30,15 @@ public sealed record HardwareReportContext
     /// </summary>
     public IReadOnlyList<string> ModeRoute { get; init; } = Array.Empty<string>();
 
+    /// <summary>The Windows power mode as Windows reports it, "label: value" per line. Empty off Windows.</summary>
+    public IReadOnlyList<string> WindowsPowerMode { get; init; } = Array.Empty<string>();
+
+    /// <summary>The session's writes, exceptions, decisions and user actions, as tables.</summary>
+    public IReadOnlyList<DiagnosticSection> Sections { get; init; } = Array.Empty<DiagnosticSection>();
+
+    /// <summary>What the WMI helper or Acer's service refused this session.</summary>
+    public IReadOnlyList<WorkerRefusal> WorkerRefusals { get; init; } = Array.Empty<WorkerRefusal>();
+
     /// <summary>
     /// The last <c>GetGamingMiscSetting(0x02)</c> word the worker answered this session, or null when the MUX has not
     /// been read. The current mode the selector holds, as opposed to the 0x09 "is it switchable" answer.
@@ -43,7 +52,8 @@ public sealed record HardwareReportContext
     public bool? AcerChannelEncrypted { get; init; }
 
     /// <summary>True when the context carries nothing to add.</summary>
-    public bool IsEmpty => BackendCapabilities == null && SensorTrust == null && UsbHid.Count == 0 && KeyboardLighting.Count == 0 && ModeRoute.Count == 0;
+    public bool IsEmpty => BackendCapabilities == null && SensorTrust == null && UsbHid.Count == 0 && KeyboardLighting.Count == 0 && ModeRoute.Count == 0
+        && WindowsPowerMode.Count == 0 && WorkerRefusals.Count == 0 && Sections.Count == 0;
 
     /// <summary>A context with nothing in it.</summary>
     public static HardwareReportContext Empty { get; } = new();

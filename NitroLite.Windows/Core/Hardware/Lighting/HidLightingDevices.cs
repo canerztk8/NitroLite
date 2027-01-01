@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using NitroLite.Core;
+using NitroLite.Core.Hardware;
 using NitroLite.Core.Hardware.Lighting;
 using static NitroLite.Windows.Core.Hardware.HidInterop;
 
@@ -127,6 +128,7 @@ public static class HidLightingDevices
                 !EneKb5130Protocol.TryBuild(frame, out _, out var buildError))
             {
                 error = buildError;
+                CommandHistory.Note($"hid {Protocol}: nothing sent, {error}");
                 return false;
             }
 
@@ -141,6 +143,7 @@ public static class HidLightingDevices
                 throw;
             }
 
+            if (!ok) CommandHistory.Note($"hid {Protocol} writer refused: {error}");
             if (!ok && _inner.CanWrite) Invalidate(this);
             return ok;
         }
@@ -176,6 +179,7 @@ public static class HidLightingDevices
                 throw;
             }
 
+            if (!ok) CommandHistory.Note($"hid {Protocol} writer refused the mode: {error}");
             if (!ok && _inner.CanWrite) Invalidate(this);
             return ok;
         }

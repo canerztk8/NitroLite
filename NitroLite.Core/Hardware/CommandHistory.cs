@@ -10,6 +10,14 @@ public interface IHardwareHistory
     CommandHistory History { get; }
 }
 
+/// <summary>One distinct answer the WMI helper refused a command with, and how often it came.</summary>
+public sealed record WorkerRefusal(string Command, string Code, string Text, long Count, DateTime FirstUtc, DateTime LastUtc);
+
+/// <summary>What reading a written value back said.</summary>
+public enum ReadBackState { Confirmed, Differs, Unreadable }
+
+public sealed record WriteRecord(DateTime Utc, string Operation, string Request, string Outcome, string ReadBack, double Milliseconds, string Route);
+
 /// <summary>Passive journal. Never initiates a read or a write. Retains fixed labels and numeric observations only.</summary>
 public sealed class CommandHistory
 {
@@ -58,7 +66,35 @@ public sealed class CommandHistory
         public string? LastOutcome;
         // Reads only: "ok", "slow" or "fail:<outcome>" for the last completed read, logged or not.
         public string? LastReadState;
+        // Writes only.
+        public string? LastSignature;
+        public readonly LogBudget Routine = new(10, TimeSpan.FromSeconds(30));
+        public readonly LogBudget Problems = new(20, TimeSpan.FromSeconds(30));
     }
+
+    /// <summary>What the layers under one write saw, gathered while it runs.</summary>
+    private sealed class WriteScope
+    {
+        public readonly List<string> Route = new();
+        public ReadBackState? State;
+        public string ReadBack = "not read back by this route";
+        public volatile bool Closed;
+
+        public string RouteText()
+        {
+            lock (Route) return Route.Count == 0 ? "no route noted" : string.Join("; ", Route);
+        }
+    }
+
+    private const int MaxRouteLines = 24;
+    private const int MaxRouteLine = 600;
+    private const int KeptPerOperation = 20;
+
+    private static readonly AsyncLocal<WriteScope?> Scope = new();
+    private static readonly object JournalGate = new();
+    private static readonly Dictionary<string, Queue<WriteRecord>> Journal = new(StringComparer.Ordinal);
+    private static readonly List<WeakReference<CommandHistory>> Refusing = new();
+    private static readonly LogBudget UnrequestedBudget = new(10, TimeSpan.FromSeconds(30));
 
     private sealed record Entry(long Id, DateTime Started, string Name, string Request, string? Before)
     {
@@ -98,6 +134,10 @@ public sealed class CommandHistory
             else Keep(_reads, entry, 80);
         }
 
+        // Set inside this method, so it is seen by everything the action calls and by nothing that called here.
+        var scope = write ? new WriteScope() : null;
+        if (write) Scope.Value = scope;
+
         string outcome;
         bool failed;
         try
@@ -115,12 +155,13 @@ public sealed class CommandHistory
                 MonitorData d => FormattableString.Invariant($"C={d.CpuTemperature}/{d.GpuTemperature} RPM={d.CpuFanSpeed}/{d.GpuFanSpeed} measured={d.IsFanRpmMeasured}"),
                 _ => "received"
             };
-            Complete(entry, start, field, write, outcome, failed, result is MonitorData);
+            Complete(entry, start, field, write, outcome, failed, result is MonitorData, scope);
             return result;
         }
         catch (Exception ex)
         {
-            Complete(entry, start, field, write, $"exception 0x{ex.HResult:X8}", true, false);
+            Note($"threw {ex.GetType().Name} (HResult 0x{ex.HResult:X8})");
+            Complete(entry, start, field, write, $"exception 0x{ex.HResult:X8}", true, false, scope);
             throw;
         }
     }
@@ -172,6 +213,155 @@ public sealed class CommandHistory
         }
     }
 
+    /// <summary>True while a write traced by <see cref="TraceAsync"/> is running on this call path.</summary>
+    public static bool IsWriting => Scope.Value is { Closed: false };
+
+    /// <summary>
+    /// Adds what one layer under the running write saw: where it sent what, and the raw answer. Does nothing outside a
+    /// write, so a transport can call it without asking.
+    /// </summary>
+    public static void Note(string line)
+    {
+        if (Scope.Value is not { Closed: false } scope) return;
+        lock (scope.Route)
+        {
+            if (scope.Route.Count < MaxRouteLines)
+                scope.Route.Add(line.Length <= MaxRouteLine ? line : line[..MaxRouteLine] + "...");
+            else if (scope.Route.Count == MaxRouteLines) scope.Route.Add("(more not kept)");
+        }
+    }
+
+    /// <summary>What reading the value back said. The last answer of a write stands.</summary>
+    public static void NoteReadBack(ReadBackState state, string observed)
+    {
+        if (Scope.Value is not { Closed: false } scope) return;
+        var label = state switch
+        {
+            ReadBackState.Confirmed => "confirmed",
+            ReadBackState.Differs => "differs",
+            _ => "unreadable"
+        };
+        scope.State = state;
+        scope.ReadBack = string.IsNullOrWhiteSpace(observed) ? label : $"{label}: {observed}";
+    }
+
+    /// <summary>A write no command asked for, such as a fan setting sent again to a new helper.</summary>
+    public static void Unrequested(string operation, string request, string outcome, string route, bool writeOut = true)
+    {
+        Keep(new WriteRecord(DateTime.UtcNow, operation, request, outcome, "not read back by this route", 0, route));
+        bool log = false;
+        if (writeOut)
+            lock (JournalGate) log = UnrequestedBudget.Take(out _);
+        if (log) AppLog.Info("Hardware write outside a command", $"{operation} {request} => {outcome}\nroute: {route}");
+    }
+
+    private static void Keep(WriteRecord record)
+    {
+        lock (JournalGate)
+        {
+            if (!Journal.TryGetValue(record.Operation, out var kept)) Journal.Add(record.Operation, kept = new());
+            if (kept.Count >= KeptPerOperation) kept.Dequeue();
+            kept.Enqueue(record);
+        }
+    }
+
+    /// <summary>The writes of this process, the newest of each operation, oldest first.</summary>
+    public static IReadOnlyList<WriteRecord> Writes()
+    {
+        lock (JournalGate) return Journal.Values.SelectMany(q => q).OrderBy(w => w.Utc).ToList();
+    }
+
+    /// <summary>The refusals of every backend of this process, for a report that holds none of them.</summary>
+    public static IReadOnlyList<WorkerRefusal> AllRefusals()
+    {
+        CommandHistory[] histories;
+        lock (JournalGate)
+            histories = Refusing.Select(r => r.TryGetTarget(out var h) ? h : null).OfType<CommandHistory>().ToArray();
+        return histories.SelectMany(h => h.Refusals()).OrderBy(r => r.FirstUtc).ToList();
+    }
+
+    /// <summary>How many different answers are told apart before further texts share one row per command and code.</summary>
+    private const int MaxRefusalRows = 64;
+
+    private static readonly TimeSpan RefusalSummaryInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>How many different values of one refused write are written out before only the count is kept.</summary>
+    private const int MaxLoggedWriteValues = 16;
+
+    private sealed class Refusal
+    {
+        public long Count;
+        public DateTime First, Last, Logged;
+        public readonly HashSet<string> LoggedValues = new(StringComparer.Ordinal);
+    }
+
+    private readonly Dictionary<(string Command, string Code, string Text), Refusal> _refusals = new();
+
+    /// <summary>
+    /// Counts an answer that was not OK, and logs it: the first time in full, then only as a running count (at the
+    /// 10th, 100th, ... and after ten quiet minutes), so a read that fails every second does not turn the log over.
+    /// A write refused with a value not seen before is written out too: Turbo and Quiet can answer the same words.
+    /// </summary>
+    public void WorkerRefused(string command, bool write, string code, string text, string? arguments, DateTime utc,
+        string source = "The WMI worker")
+    {
+        lock (JournalGate)
+        {
+            if (!Refusing.Any(r => r.TryGetTarget(out var h) && ReferenceEquals(h, this)))
+            {
+                Refusing.RemoveAll(r => !r.TryGetTarget(out _));
+                Refusing.Add(new WeakReference<CommandHistory>(this));
+            }
+        }
+
+        long count;
+        DateTime first;
+        lock (_gate)
+        {
+            var key = (command, code, text);
+            if (!_refusals.TryGetValue(key, out var refusal))
+            {
+                if (_refusals.Count >= MaxRefusalRows) key = (command, code, "(further different messages)");
+                if (!_refusals.TryGetValue(key, out refusal))
+                    _refusals.Add(key, refusal = new Refusal { First = utc });
+            }
+
+            refusal.Count++;
+            refusal.Last = utc;
+            var newValue = write && !string.IsNullOrEmpty(arguments) &&
+                           refusal.LoggedValues.Count < MaxLoggedWriteValues && refusal.LoggedValues.Add(arguments);
+            if (!newValue && refusal.Count > 1 && !IsPowerOfTen(refusal.Count) &&
+                utc - refusal.Logged < RefusalSummaryInterval) return;
+            refusal.Logged = utc;
+            count = refusal.Count;
+            first = refusal.First;
+        }
+
+        var detail = $"{command}: {DescribeRefusal(code, text)}";
+        if (count > 1) detail += FormattableString.Invariant($"\nseen {count} times since {first:HH:mm:ss} UTC");
+        if (!string.IsNullOrEmpty(arguments)) detail += $"\nargs {arguments}";
+        AppLog.Info($"{source} refused a {(write ? "write" : "read")}", detail);
+    }
+
+    /// <summary>The refusals counted so far, oldest first.</summary>
+    public IReadOnlyList<WorkerRefusal> Refusals()
+    {
+        lock (_gate)
+            return _refusals
+                .Select(p => new WorkerRefusal(p.Key.Command, p.Key.Code, p.Key.Text, p.Value.Count, p.Value.First, p.Value.Last))
+                .OrderBy(r => r.FirstUtc).ToList();
+    }
+
+    /// <summary>"[code] text", the way a refusal is written everywhere.</summary>
+    public static string DescribeRefusal(string code, string text) =>
+        (string.IsNullOrWhiteSpace(code) ? "" : $"[{code}] ") + (string.IsNullOrWhiteSpace(text) ? "no detail" : text);
+
+    private static bool IsPowerOfTen(long value)
+    {
+        while (value >= 10 && value % 10 == 0) value /= 10;
+        return value == 1;
+    }
+
     private void Count(Entry entry, bool failed)
     {
         if (!_totals.TryGetValue(entry.Name, out var totals)) _totals.Add(entry.Name, totals = new());
@@ -185,12 +375,15 @@ public sealed class CommandHistory
         }
     }
 
-    private void Complete(Entry entry, long start, string field, bool write, string outcome, bool failed, bool sample)
+    private void Complete(Entry entry, long start, string field, bool write, string outcome, bool failed, bool sample,
+        WriteScope? scope)
     {
         var end = _clock();
         bool log;
         bool recovered = false;
         string? mismatch;
+        string written = "";
+        bool unconfirmed = false;
         lock (_gate)
         {
             entry.Elapsed = Stopwatch.GetElapsedTime(start, end).TotalMilliseconds;
@@ -199,14 +392,27 @@ public sealed class CommandHistory
             Count(entry, failed);
             mismatch = Observe(entry, start, field, write, outcome, failed, sample);
             var totals = _totals[entry.Name];
-            if (write)
+            if (scope != null)
             {
+                // Every write that differs from the one before it is written out, within a budget: a fan curve or a
+                // lighting effect changes its value every second or two.
+                scope.Closed = true;
+                var route = scope.RouteText();
+                Keep(new WriteRecord(entry.Started, entry.Name, entry.Request, outcome, scope.ReadBack, entry.Elapsed, route));
+                var problem = failed || scope.State is ReadBackState.Differs or ReadBackState.Unreadable;
+                var signature = $"{entry.Request}|{outcome}|{scope.ReadBack}";
                 log = totals.LastOutcome != outcome || Stopwatch.GetElapsedTime(totals.LastLog, end).TotalSeconds >= 60;
+                if (!log && totals.LastSignature != signature)
+                    log = (problem ? totals.Problems : totals.Routine).Take(out _);
                 if (log)
                 {
                     totals.LastLog = end;
                     totals.LastOutcome = outcome;
+                    totals.LastSignature = signature;
                 }
+
+                written = $"\nread back: {scope.ReadBack}\nroute: {route}";
+                unconfirmed = !failed && problem;
             }
             else
             {
@@ -223,7 +429,9 @@ public sealed class CommandHistory
         if (log)
         {
             string detail = FormattableString.Invariant($"#{entry.Id} {entry.Started:O} {entry.Name} {entry.Request} => {outcome}, {entry.Elapsed:F2} ms");
+            detail += written;
             if (failed) AppLog.Warn("Hardware command unanswered or refused", detail);
+            else if (unconfirmed) AppLog.Warn("Hardware write accepted but not confirmed", detail);
             else if (recovered) AppLog.Info("Hardware command answering again", detail);
             else AppLog.Info("Hardware command completed", detail);
         }
@@ -232,7 +440,11 @@ public sealed class CommandHistory
         {
             if (write && failed)
                 Fault?.Invoke($"{entry.Name} {outcome}", $"#{entry.Id} {entry.Name} {entry.Request} => {outcome}");
-            if (mismatch != null) Fault?.Invoke($"{field} reads back differently", mismatch);
+            if (mismatch != null)
+            {
+                AppLog.Warn("Hardware write accepted but reads back differently", mismatch);
+                Fault?.Invoke($"{field} reads back differently", mismatch);
+            }
         }
         catch (Exception ex) { AppLog.Warn("A command fault could not be recorded", ex.Message); }
     }
@@ -331,6 +543,9 @@ public sealed class CommandHistory
                     sb.AppendLine(CultureInfo.InvariantCulture, $"  Readback before = {e.Before ?? "missing"}; next = {e.After ?? "missing"}");
             }
         }
+        foreach (var r in Refusals())
+            sb.AppendLine(CultureInfo.InvariantCulture,
+                $"Refused: {r.Command} {DescribeRefusal(r.Code, r.Text)} x{r.Count}, {r.FirstUtc:O} to {r.LastUtc:O}");
         return sb.ToString();
     }
 }

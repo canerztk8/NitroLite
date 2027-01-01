@@ -160,8 +160,11 @@ public static class HardwareReport
 
         AppendRuntimeSensorSection(sb, context?.SensorTrust);
         AppendModeRouteSection(sb, context?.ModeRoute);
+        AppendWindowsPowerModeSection(sb, context?.WindowsPowerMode);
+        AppendWorkerRefusalSection(sb, context?.WorkerRefusals);
         AppendUsbHidSection(sb, context?.UsbHid);
         AppendKeyboardLightingSection(sb, context?.KeyboardLighting);
+        AppendDiagnosticSections(sb, context?.Sections);
 
         sb.AppendLine("This file contains no serial number, user name, file path or log content.");
         return sb.ToString();
@@ -309,8 +312,11 @@ public static class HardwareReport
         sb.AppendLine("| --- | --- |");
         AppendRow(sb, "GetGamingMiscSetting(0x09) MUX", MuxSelectorText(capabilities, probe));
         AppendRow(sb, "GetGamingMiscSetting(0x02) current", MuxWordText(context?.MuxWord));
-        AppendRow(sb, "GetGamingMiscSetting(0x0A) modes", capabilities?.SupportedModeMask is ulong mask
-            ? $"0x{mask:X4} -> {FormatModes(capabilities.SupportedOperatingModes)}"
+        AppendRow(sb, "GetGamingMiscSetting(0x0A) modes", capabilities?.GamingInterfaceMissing == true
+            ? "not available (no AcerGamingFunction interface)"
+            : capabilities?.SupportedModeMask is ulong mask
+            // Without a platform profile the cards are the Windows positions, which the firmware never advertised.
+            ? $"0x{mask:X4} -> {FormatModes(capabilities.PlatformProfileMissing ? Array.Empty<OperatingMode>() : capabilities.SupportedOperatingModes)}"
             : "not read (needs elevation)");
         if (capabilities?.DescribeModeRoute() is { } modeRoute) AppendRow(sb, "Operating mode route", modeRoute);
         AppendRow(sb, "APGeAction", capabilities == null
@@ -342,7 +348,9 @@ public static class HardwareReport
 
         sb.AppendLine();
 
-        if (context != null) AppendModeRouteTable(sb, context.ModeRoute);
+        if (context != null) AppendLabelTable(sb, "Mode route", context.ModeRoute);
+        if (context != null) AppendLabelTable(sb, "Windows power mode", context.WindowsPowerMode);
+        if (context != null) AppendWorkerRefusalTable(sb, context.WorkerRefusals);
         if (context != null) AppendUsbHidTable(sb, context.UsbHid);
         if (context != null) AppendKeyboardLightingTable(sb, context.KeyboardLighting);
 
@@ -353,6 +361,9 @@ public static class HardwareReport
             foreach (var rejection in probe.Rejections) sb.AppendLine($"- {Escape(rejection)}");
             sb.AppendLine();
         }
+
+        // After everything that names the machine, before the method list: the GitHub link cuts from the end.
+        if (context != null) AppendDiagnosticTables(sb, context.Sections);
 
         // Last on purpose (issue 15): the GitHub link is capped at 7 000 characters and cuts the body from the end.
         // Two dozen signatures in the middle used the whole budget, so the sensor, fallback and read-back sections
@@ -838,14 +849,14 @@ public static class HardwareReport
     }
 
     /// <summary>
-    /// The operating-mode route: which key the saved route is under, what it says, and whether a discovery could run.
-    /// "Why no discovery ran" is the question a Turbo report that never raised the GPU limit has to answer.
+    /// A two-column table from "label: value" lines. The operating-mode route (which key the saved route is under,
+    /// whether a discovery could run) and the Windows power mode as Windows reports it.
     /// </summary>
-    private static void AppendModeRouteTable(StringBuilder sb, IReadOnlyList<string> lines)
+    private static void AppendLabelTable(StringBuilder sb, string title, IReadOnlyList<string> lines)
     {
         if (lines.Count == 0) return;
 
-        sb.AppendLine("| Mode route | |");
+        sb.AppendLine($"| {title} | |");
         sb.AppendLine("| --- | --- |");
         foreach (var line in lines)
         {
@@ -855,6 +866,66 @@ public static class HardwareReport
                 : $"| {Escape(line[..split])} | {Escape(line[(split + 2)..])} |");
         }
 
+        sb.AppendLine();
+    }
+
+    /// <summary>What the WMI helper refused this session, one row per distinct answer. Absent when nothing was.</summary>
+    private static void AppendWorkerRefusalTable(StringBuilder sb, IReadOnlyList<WorkerRefusal> refusals)
+    {
+        if (refusals.Count == 0) return;
+
+        sb.AppendLine("| Worker refusals | Error | Count | First (UTC) | Last (UTC) |");
+        sb.AppendLine("| --- | --- | --- | --- | --- |");
+        foreach (var r in refusals)
+            sb.AppendLine(CultureInfo.InvariantCulture,
+                $"| {Escape(r.Command)} | {Escape(CommandHistory.DescribeRefusal(r.Code, r.Text))} | {r.Count} | {r.FirstUtc:yyyy-MM-dd HH:mm:ss} | {r.LastUtc:yyyy-MM-dd HH:mm:ss} |");
+        sb.AppendLine();
+    }
+
+    private static void AppendWorkerRefusalSection(StringBuilder sb, IReadOnlyList<WorkerRefusal>? refusals)
+    {
+        if (refusals == null || refusals.Count == 0) return;
+
+        sb.AppendLine("WORKER REFUSALS");
+        foreach (var r in refusals)
+            sb.AppendLine(CultureInfo.InvariantCulture,
+                $"  {r.Command} {CommandHistory.DescribeRefusal(r.Code, r.Text)} x{r.Count}, {r.FirstUtc:yyyy-MM-dd HH:mm:ss} to {r.LastUtc:yyyy-MM-dd HH:mm:ss} UTC");
+        sb.AppendLine();
+    }
+
+    /// <summary>
+    /// The session's writes, exceptions, decisions and actions. The section's name heads the first column, as the other
+    /// tables of this report are named.
+    /// </summary>
+    private static void AppendDiagnosticTables(StringBuilder sb, IReadOnlyList<DiagnosticSection> sections)
+    {
+        foreach (var section in sections)
+        {
+            var header = section.Columns.Select((column, i) => i == 0 ? section.Title : column).ToList();
+            sb.AppendLine($"| {string.Join(" | ", header.Select(Escape))} |");
+            sb.AppendLine($"|{string.Concat(header.Select(_ => " --- |"))}");
+            foreach (var row in section.Rows) sb.AppendLine($"| {string.Join(" | ", row.Select(Escape))} |");
+            sb.AppendLine();
+        }
+    }
+
+    private static void AppendDiagnosticSections(StringBuilder sb, IReadOnlyList<DiagnosticSection>? sections)
+    {
+        foreach (var section in sections ?? Array.Empty<DiagnosticSection>())
+        {
+            sb.AppendLine(section.Title.ToUpperInvariant());
+            sb.AppendLine($"  {string.Join(" | ", section.Columns)}");
+            foreach (var row in section.Rows) sb.AppendLine($"  {string.Join(" | ", row)}");
+            sb.AppendLine();
+        }
+    }
+
+    private static void AppendWindowsPowerModeSection(StringBuilder sb, IReadOnlyList<string>? lines)
+    {
+        if (lines == null || lines.Count == 0) return;
+
+        sb.AppendLine("WINDOWS POWER MODE");
+        foreach (var line in lines) sb.AppendLine($"  {line}");
         sb.AppendLine();
     }
 

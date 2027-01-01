@@ -45,4 +45,15 @@ public interface IDialogService
     /// Asks a yes/no question. Returns true only when the user agreed; a cancelled dialog is a no.
     /// </summary>
     Task<bool> ConfirmAsync(string title, string message, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// A question that destroys nothing, with its own two captions: the captions of <see cref="ConfirmAsync"/> name a
+    /// deletion. True for <paramref name="confirmLabel"/>, false for <paramref name="cancelLabel"/> or a closed dialog,
+    /// null when the question could not be shown, so the caller does not take silence for an answer.
+    /// <paramref name="unprompted"/> is for a question the user did not ask for: no button answers Enter, so a key
+    /// meant for something else is not an answer.
+    /// </summary>
+    async Task<bool?> ChooseAsync(string title, string message, string confirmLabel, string cancelLabel,
+        bool unprompted = false, CancellationToken cancellationToken = default) =>
+        await ConfirmAsync(title, message, cancellationToken).ConfigureAwait(false);
 }

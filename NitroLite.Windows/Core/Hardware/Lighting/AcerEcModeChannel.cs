@@ -31,12 +31,20 @@ public sealed class AcerEcModeChannel : IAcerEcTransport, IDisposable
         try
         {
             var handle = HidLightingDevices.OpenEcModeChannel(out var error);
-            if (handle == null) return new(false, false, null, null, $"nothing written: {error}");
+            if (handle == null)
+            {
+                NitroLite.Core.Hardware.CommandHistory.Note($"EC mode channel: nothing written, {error}");
+                return new(false, false, null, null, $"nothing written: {error}");
+            }
+
             using var channel = new AcerEcModeChannel(handle);
-            return AcerEcModeExchange.Apply(mode, channel, Thread.Sleep, verifiedCapability);
+            var result = AcerEcModeExchange.Apply(mode, channel, Thread.Sleep, verifiedCapability);
+            NitroLite.Core.Hardware.CommandHistory.Note($"EC mode channel: {result}");
+            return result;
         }
         catch (Exception ex)
         {
+            NitroLite.Core.Hardware.CommandHistory.Note($"EC mode channel threw {ex.GetType().Name} (HResult 0x{ex.HResult:X8})");
             return new(false, true, null, null, $"{ex.GetType().Name}: {ex.Message}");
         }
     }

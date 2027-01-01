@@ -344,6 +344,7 @@ public sealed class ReadBackPolicy
                 await _delay(attempt == 1 ? SettleDelay : RetryDelay).ConfigureAwait(false);
 
                 var observed = await readBack().ConfigureAwait(false);
+                Journal(observed, matches);
                 if (observed.HasValue && matches(observed.Value))
                 {
                     if (!accepted)
@@ -459,6 +460,7 @@ public sealed class ReadBackPolicy
                     AppLog.Info("The read-back after releasing the fans failed", $"{capability}: {ex.Message}");
                 }
 
+                Journal(observed, matches);
                 if (observed.HasValue && matches(observed.Value))
                 {
                     if (!IsDisabled(capability))
@@ -549,6 +551,12 @@ public sealed class ReadBackPolicy
 
         AppLog.Warn("The release of the fans was not confirmed", $"{capability}: {lastError}");
         return new ReadBackResult { Control = capability, Observed = lastObserved, Attempts = MaxAttempts, Error = lastError };
+    }
+
+    private static void Journal<T>(T? observed, Func<T, bool> matches) where T : struct
+    {
+        if (observed is not { } value) CommandHistory.NoteReadBack(ReadBackState.Unreadable, "");
+        else CommandHistory.NoteReadBack(matches(value) ? ReadBackState.Confirmed : ReadBackState.Differs, Show(value));
     }
 
     /// <summary>
@@ -643,6 +651,8 @@ public sealed class ReadBackPolicy
             observed = null;
             AppLog.Info("The read-back for an unverifiable control failed", $"{capability}: {ex.Message}");
         }
+
+        Journal(observed, matches);
 
         if (!observed.HasValue)
         {
