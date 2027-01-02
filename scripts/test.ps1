@@ -10,7 +10,7 @@
     Every shard but the last names its test classes. The last one runs everything the others did not name, so a new
     class cannot be left out. The split is balanced with the seconds each class took last time
     (TestResults/class-seconds.json, not in git). Without that file it uses scripts/slow-test-classes.json, which lists
-    the classes that take a second or more; it only has to be roughly right.
+    the classes that take a second or more; it only has to be roughly right. The numbers are from the CI machines.
 
     -Machines and -Machine share the suite between several machines: each runs its own -Shards processes, and together
     they run exactly what one machine would. Every machine has to work out the same split, so a split run ignores the
