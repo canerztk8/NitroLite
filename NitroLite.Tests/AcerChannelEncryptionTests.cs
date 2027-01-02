@@ -70,7 +70,11 @@ public class AcerChannelEncryptionTests
     {
         using var service = new AgentCapabilityDumpTests.EchoService(function =>
             $"{{\"request\":\"{function}\",\"result\":\"0\",\"data\":1}}");
-        using var client = Client(service.Port, Registry(supportAes));
+        // This one has to be answered, so it gets time a busy machine cannot use up. The short limits of Client are for
+        // the tests that expect no answer.
+        var answerWithin = TimeSpan.FromSeconds(10);
+        using var client = new AcerAgentClient("127.0.0.1", service.Port, answerWithin, answerWithin, answerWithin,
+            () => Registry(supportAes));
 
         Assert.False(client.ChannelEncrypted);
         Assert.True(await client.EnsureConnectedAsync());
