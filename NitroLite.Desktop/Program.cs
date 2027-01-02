@@ -171,6 +171,7 @@ internal static class Program
             }
 
             AppHost.LinuxCapturePath = capturePath;
+            _ = SettingsManager.WarmUpAsync();
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
             return 0;
         }
@@ -209,6 +210,8 @@ internal static class Program
             AppLog.Warn("The update was rolled back", "the previous version runs from the next start");
 #endif
 
+        // Runs while Avalonia brings the graphics device up, which mostly waits; the settings are read right after it.
+        _ = SettingsManager.WarmUpAsync();
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
     }
