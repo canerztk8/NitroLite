@@ -55,7 +55,7 @@ git push origin v1.2.7
 ```
 
 [`.github/workflows/release.yml`](https://github.com/canerztk8/NitroLite/blob/main/.github/workflows/release.yml) takes it from there: it fails if the tag and the
-project version disagree, runs the test suite, packages the zip, writes the `.sha256` file and publishes the GitHub
+project version disagree, runs the test suite unless CI already passed for that exact commit, packages the zip, writes the `.sha256` file and publishes the GitHub
 Release. The release body is the `CHANGELOG.md` section for that version, so the notes are written by hand and the
 workflow cannot invent them; a tag with no section falls back to the commit log. Nothing is published from a branch
 push. See [`packaging/`](https://github.com/canerztk8/NitroLite/blob/main/packaging/README.md) for the Scoop and WinGet manifests.

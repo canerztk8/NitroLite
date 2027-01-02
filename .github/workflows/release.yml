@@ -14,6 +14,8 @@ on:
 
 permissions:
   contents: write
+  # Reads whether CI already passed for the tagged commit.
+  actions: read
 
 # Two tags pushed at once must not race for the same release.
 concurrency:
@@ -79,7 +81,27 @@ jobs:
           }
           Write-Host "Tag and project version agree: $version"
 
+      - name: Look for a green CI run of this commit
+        id: ci
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # CI runs the same suite on the same runner image, so a green run of this exact commit on main has already
+        # answered what the Test step asks. Only a finished, successful run counts. A run that is still going, a red
+        # one, none at all or an error from the API all leave the tests to run here.
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          url=$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].html_url // empty') || url=""
+          if [[ "$url" == https://* ]]; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+            echo "The tests already passed for $GITHUB_SHA: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No green CI run for $GITHUB_SHA; the tests run here."
+          fi
+
       - name: Test
+        if: steps.ci.outputs.tested != 'true'
         # The packaging script runs the same suite unless it is told not to. Running it
         # here instead keeps the result visible as its own step, and runs it only once.
         run: dotnet test NitroLite.Tests/NitroLite.Tests.csproj -c Release --nologo -v q
