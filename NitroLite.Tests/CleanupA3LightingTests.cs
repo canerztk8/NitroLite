@@ -170,11 +170,13 @@ public class CleanupA3LightingTests
         var hardware = new A3Hardware();
         using var vm = await ReadyAsync(hardware, settings);
 
-        hardware.LightingDelay = TimeSpan.FromMilliseconds(400);
+        var answer = hardware.HoldLighting();
         vm.PrimaryColor = "#FF0000";
         await WaitUntilAsync(() => hardware.LightingInFlight > 0);
 
-        await vm.ToggleLightingBlackoutCommand.ExecuteAsync(null);
+        var blackout = vm.ToggleLightingBlackoutCommand.ExecuteAsync(null);
+        answer.SetResult();
+        await blackout;
         await Task.Delay(300);
 
         Assert.True(vm.IsLightingBlackedOut);
@@ -312,13 +314,15 @@ public class CleanupA3LightingTests
         hardware.ClearLighting();
 
         // The paint is sent and is slow to answer; the plug comes out meanwhile.
-        hardware.LightingDelay = TimeSpan.FromMilliseconds(400);
+        var answer = hardware.HoldLighting();
         vm.ChargingColorEnabled = true;
         var paint = vm.ChargingLightingTask;
         await WaitUntilAsync(() => hardware.LightingInFlight > 0);
 
         onAdapter = false;
         await vm.RefreshTelemetryAsync();
+        Assert.True(hardware.LightingInFlight > 0);
+        answer.SetResult();
         await paint;
         await vm.ChargingLightingTask;
         await WaitUntilAsync(() => hardware.LightingInFlight == 0);
@@ -423,7 +427,19 @@ public class CleanupA3LightingTests
         public OperatingMode ReportedMode { get; set; } = OperatingMode.Default;
         public FanMode ReportedFan { get; set; } = FanMode.Auto;
         public bool LightingSucceeds { get; set; } = true;
-        public TimeSpan LightingDelay { get; set; } = TimeSpan.Zero;
+        private Task _lightingAnswer = Task.CompletedTask;
+
+        /// <summary>
+        /// Every lighting write from here on stays in flight until the returned source is completed. A fixed delay
+        /// instead would race the test's own polling, which a busy machine can hold up for longer than the delay.
+        /// </summary>
+        public TaskCompletionSource HoldLighting()
+        {
+            var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            System.Threading.Volatile.Write(ref _lightingAnswer, answer.Task);
+            return answer;
+        }
+
         public int LightingInFlight => System.Threading.Volatile.Read(ref _inFlight);
 
         public List<LightingWrite> LightingSnapshot()
@@ -488,7 +504,7 @@ public class CleanupA3LightingTests
             System.Threading.Interlocked.Increment(ref _inFlight);
             try
             {
-                if (LightingDelay > TimeSpan.Zero) await Task.Delay(LightingDelay).ConfigureAwait(false);
+                await System.Threading.Volatile.Read(ref _lightingAnswer).ConfigureAwait(false);
                 if (!LightingSucceeds) return false;
 
                 lock (_lock) _lighting.Add(new LightingWrite(effect, brightness, direction, primaryColor, elevation));

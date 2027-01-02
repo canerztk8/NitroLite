@@ -83,7 +83,7 @@ jobs:
         # The packaging script runs the same suite unless it is told not to. Running it
         # here instead keeps the result visible as its own step, and runs it only once.
         shell: pwsh
-        run: ./scripts/test.ps1 -Shards 6
+        run: ./scripts/test.ps1 -Shards 3
 
       - name: Package
         shell: pwsh

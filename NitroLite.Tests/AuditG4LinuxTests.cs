@@ -260,9 +260,14 @@ public class AuditG4LinuxTests
             Assert.True(authorizer.Entered.Wait(TimeSpan.FromSeconds(15))); // inside the first, blocked, authorization
 
             using var client = new LinuxHelperClient(socketPath);
-            var answered = Task.Run(() => client.Allowed.Count);
+            // The client gives its first question two seconds and then asks again on its own, so on a busy machine the
+            // list can arrive with a later question. The first authorization stays blocked for longer than this waits.
+            var answered = Task.Run(async () =>
+            {
+                while (client.Allowed.Count == 0) await Task.Delay(50);
+            });
             Assert.True(await Task.WhenAny(answered, Task.Delay(20000)) == answered, "the second client was held up");
-            Assert.True(await answered > 0);
+            await answered;
         }
         finally
         {
