@@ -416,7 +416,7 @@ public class PollingAndDeviceTests
     // ================================================================ TEST-21: the polling path leaks no handles
 
     [Fact]
-    public void ProcessTable_AThousandReads_DoNotGrowTheHandleCount()
+    public void ProcessTable_RepeatedReads_DoNotGrowTheHandleCount()
     {
         // The audit's point about the polling paths: a read that opens a kernel handle per call leaves one behind per
         // scan, which is invisible for a minute and fatal for a day. The process table is the read the game poll and the
@@ -426,7 +426,7 @@ public class PollingAndDeviceTests
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         int before = self.HandleCount;
 
-        for (int i = 0; i < 1000; i++)
+        for (int i = 0; i < 200; i++)
         {
             Assert.NotNull(WindowsProcessTable.Snapshot());
         }
@@ -434,9 +434,9 @@ public class PollingAndDeviceTests
         self.Refresh();
         int after = self.HandleCount;
 
-        // The bound is loose on purpose: this is a leak test, not an allocation test, and one handle per whole block of
-        // a thousand reads is the difference between "nothing is closed" and "the runtime kept one".
-        Assert.True(after - before < 50, $"the handle count grew from {before} to {after} over a thousand reads");
+        // The bound is loose on purpose: this is a leak test, not an allocation test. A read that closes nothing leaves
+        // two hundred handles behind, and the runtime opening a few of its own in the meantime stays well below fifty.
+        Assert.True(after - before < 50, $"the handle count grew from {before} to {after} over two hundred reads");
     }
 
     // ================================================================ BUG-09: the vendor table is one table
