@@ -41,8 +41,15 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows build and tests
+    # The tests are most of this workflow's time and do not need each other, so three machines share them. Each builds
+    # for itself: that takes about as long as handing a build from one machine to the others would.
+    name: Windows build and tests (${{ matrix.machine }} of 3)
     runs-on: windows-latest
+    strategy:
+      # A failure on one machine says nothing about the tests on the other two, so those still finish and report.
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,6 +78,7 @@ jobs:
         run: dotnet build NitroLite.sln -c Release --nologo -warnaserror
 
       - name: Build the Windows front end
+        if: matrix.machine == 1
         run: dotnet build NitroLite.Desktop/NitroLite.Desktop.csproj -c Release -f net10.0-windows --nologo -warnaserror
 
       # The suite is mostly tests that wait for a timer, so several processes at once finish it in a fraction of the
@@ -78,7 +86,7 @@ jobs:
       # The runner has four cores: six processes starved each other until tests that measure time failed.
       - name: Test
         shell: pwsh
-        run: ./scripts/test.ps1 -NoBuild -Shards 3
+        run: ./scripts/test.ps1 -NoBuild -Shards 3 -Machines 3 -Machine ${{ matrix.machine }}
 
   linux:
     name: Linux build and package

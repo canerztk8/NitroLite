@@ -9,7 +9,12 @@
 
     Every shard but the last names its test classes. The last one runs everything the others did not name, so a new
     class cannot be left out. The split is balanced with the seconds each class took last time
-    (TestResults/class-seconds.json, not in git); without that file the classes are spread evenly.
+    (TestResults/class-seconds.json, not in git). Without that file it uses scripts/slow-test-classes.json, which lists
+    the classes that take a second or more; it only has to be roughly right.
+
+    -Machines and -Machine share the suite between several machines: each runs its own -Shards processes, and together
+    they run exactly what one machine would. Every machine has to work out the same split, so a split run ignores the
+    times measured on this one.
 
     The script fails if any shard fails. Nothing is retried.
 
@@ -18,17 +23,26 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -NoBuild -Shards 4
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File scripts\test.ps1 -Shards 3 -Machines 3 -Machine 2
 #>
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
     [ValidateRange(1, 32)]
     [int]$Shards = [Math]::Max(1, [Math]::Min(8, [int][Math]::Floor([Environment]::ProcessorCount / 2))),
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [ValidateRange(1, 16)]
+    [int]$Machines = 1,
+    [ValidateRange(1, 16)]
+    [int]$Machine = 1
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+if ($Machine -gt $Machines) { throw "There is no machine $Machine of $Machines." }
 
 $root = Split-Path -Parent $PSScriptRoot
 $tests = Join-Path $root 'NitroLite.Tests'
@@ -44,23 +58,26 @@ if (-not $NoBuild) {
 $dll = Join-Path $tests "bin\$Configuration\net10.0-windows\NitroLite.Tests.dll"
 if (-not (Test-Path $dll)) { throw "$dll does not exist. Run without -NoBuild." }
 
-# The seconds each class took last time, or one each for every class in the sources.
+# The seconds each class took last time, or the known slow classes and next to nothing for every other class in the sources.
 $seconds = @{}
-if (Test-Path $secondsFile) {
+if ($Machines -eq 1 -and (Test-Path $secondsFile)) {
     (Get-Content $secondsFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $seconds[$_.Name] = [double]$_.Value }
 }
 else {
     Get-ChildItem $tests -Filter *.cs -File | Select-String -Pattern '^public (?:sealed |partial )*class (\w+)' |
-        ForEach-Object { $seconds['NitroLite.Tests.' + $_.Matches[0].Groups[1].Value] = 1.0 }
+        ForEach-Object { $seconds['NitroLite.Tests.' + $_.Matches[0].Groups[1].Value] = 0.1 }
+    (Get-Content (Join-Path $PSScriptRoot 'slow-test-classes.json') -Raw | ConvertFrom-Json).PSObject.Properties |
+        ForEach-Object { $seconds[$_.Name] = [double]$_.Value }
 }
 
 # Longest class first, each into the shard with the least so far. The last shard starts with nothing named; it gets
 # its share by leaving the classes that fall to it out of the filters.
-$load = New-Object 'double[]' $Shards
-$named = @(for ($i = 0; $i -lt $Shards; $i++) { , (New-Object 'System.Collections.Generic.List[string]') })
+$all = $Shards * $Machines
+$load = New-Object 'double[]' $all
+$named = @(for ($i = 0; $i -lt $all; $i++) { , (New-Object 'System.Collections.Generic.List[string]') })
 foreach ($class in $seconds.GetEnumerator() | Sort-Object @{ Expression = 'Value'; Descending = $true }, Name) {
     $least = 0
-    for ($i = 1; $i -lt $Shards; $i++) { if ($load[$i] -lt $load[$least]) { $least = $i } }
+    for ($i = 1; $i -lt $all; $i++) { if ($load[$i] -lt $load[$least]) { $least = $i } }
     $load[$least] += $class.Value
     $named[$least].Add($class.Name)
 }
@@ -68,8 +85,8 @@ foreach ($class in $seconds.GetEnumerator() | Sort-Object @{ Expression = 'Value
 New-Item -ItemType Directory -Path $results -Force | Out-Null
 Get-ChildItem $results -File | Where-Object { $_.Name -match '^shard-\d+\.(trx|out|err)$' } | Remove-Item -Force
 
-$last = $Shards - 1
-$running = for ($i = 0; $i -lt $Shards; $i++) {
+$last = $all - 1
+$running = for ($i = $Shards * ($Machine - 1); $i -lt $Shards * $Machine; $i++) {
     # The trailing dot keeps FooTests from also matching FooTestsExtra.
     $filter = if ($i -lt $last) { @($named[$i] | ForEach-Object { "FullyQualifiedName~$_." }) -join '|' }
     elseif ($last -gt 0) { @($named[0..($last - 1)] | ForEach-Object { $_ } | ForEach-Object { "FullyQualifiedName!~$_." }) -join '&' }
@@ -113,7 +130,7 @@ foreach ($shard in $running) {
     }
 }
 
-if (-not $broken) { $measured | ConvertTo-Json | Set-Content $secondsFile -Encoding UTF8 }
+if (-not $broken -and $Machines -eq 1) { $measured | ConvertTo-Json | Set-Content $secondsFile -Encoding UTF8 }
 
 Write-Host ('{0} passed, {1} failed, {2} skipped, {3} in all: {4:n0} s in {5} processes' -f `
         $total.passed, $total.failed, $total.skipped, ($total.passed + $total.failed + $total.skipped),
