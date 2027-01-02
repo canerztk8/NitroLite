@@ -132,6 +132,9 @@ foreach ($shard in $running) {
 
 if (-not $broken -and $Machines -eq 1) { $measured | ConvertTo-Json | Set-Content $secondsFile -Encoding UTF8 }
 
+# What to shorten first, and what scripts/slow-test-classes.json should say.
+Write-Host ('Slowest classes, in seconds: ' + (@($measured.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 20 |
+            ForEach-Object { '{0} {1:n0}' -f ($_.Name -replace '^NitroLite\.Tests\.', ''), $_.Value }) -join ', '))
 Write-Host ('{0} passed, {1} failed, {2} skipped, {3} in all: {4:n0} s in {5} processes' -f `
         $total.passed, $total.failed, $total.skipped, ($total.passed + $total.failed + $total.skipped),
     $clock.Elapsed.TotalSeconds, @($running).Count)
