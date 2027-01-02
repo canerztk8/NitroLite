@@ -8342,6 +8342,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // it; the loop treats it as a lost reading and hands the fans back to the firmware.
             bool channelUnverified = data.IsChannelVerified == false;
             int fanGpu = GpuTemperatureForFans(data);
+
+            // A GPU sensor that vanished says nothing about the card having cooled, so the fans are not slowed on its
+            // account: the fan decision keeps that card's last figure as a lower bound until a reading or a sleeping
+            // card. The bound is kept apart from the result, which may hold another GPU's temperature meanwhile.
+            data.Provenance.TryGetValue("gpu-temp", out var gpuSource);
+            if (gpuSource == MonitorData.GpuTemperatureLost) fanGpu = Math.Max(fanGpu, _lastGpuReadingC);
+            else _lastGpuReadingC = fanGpu;
             _fanGpuTemperatureC = fanGpu;
             _fanReading = new FanReading(data.CpuTemperature, fromFallback, fanGpu, FanClock(), channelUnverified);
 
@@ -9123,6 +9130,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>The last sample's GPU figure as the fan decision may use it; 0 when it may not.</summary>
     private volatile int _fanGpuTemperatureC;
+
+    /// <summary>The fan figure of the last sample whose GPU sensor was not lost.</summary>
+    private int _lastGpuReadingC;
 
     /// <summary>
     /// Above this a GPU figure is not believed: a real die shuts down before it reports more, and the EC's byte sentinels

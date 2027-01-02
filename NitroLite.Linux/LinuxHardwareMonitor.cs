@@ -96,6 +96,9 @@ public sealed class LinuxHardwareMonitor : IHardwareMonitor
             }
         }
 
+        // Marked so the fan loop can tell a sensor that vanished from a card that went to sleep.
+        if (nvidia is { Lost: true }) data.Provenance["gpu-temp"] = MonitorData.GpuTemperatureLost;
+
         // Without NVIDIA, GPU load, VRAM and clocks have no portable Linux source: amdgpu exposes them per-process
         // through debugfs, which needs root. Leaving them at zero is what makes the page show "no reading" instead of
         // a fabricated 0 %.

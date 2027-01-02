@@ -98,6 +98,11 @@ public readonly record struct WmiSensorResponses(SensorResponse Cpu, SensorRespo
 
 public class MonitorData
 {
+    /// <summary>
+    /// The <c>gpu-temp</c> provenance of a sample whose discrete-GPU sensor stopped answering while the card was awake.
+    /// </summary>
+    public const string GpuTemperatureLost = "nvidia-smi lost";
+
     [JsonIgnore]
     public WmiSensorResponses? RawWmiSensors { get; set; }
 

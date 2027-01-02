@@ -13,6 +13,11 @@ public sealed record NvidiaSample
     public double MemoryTotalMb { get; init; }
     public double ClockMhz { get; init; }
     public double PowerWatts { get; init; }
+
+    /// <summary>
+    /// The card is not asleep, yet its last temperature is too old to report. Says nothing about the card having cooled.
+    /// </summary>
+    public bool Lost { get; init; }
 }
 
 /// <summary>
@@ -27,7 +32,8 @@ public sealed record NvidiaSample
 /// Two rules keep it from costing battery. A GPU the kernel has put to sleep (<c>runtime_status</c> is
 /// <c>suspended</c>) is not asked at all, because <c>nvidia-smi</c> wakes it and an idle laptop would then never let it
 /// sleep again. And the query runs on a worker thread at most every <see cref="MinInterval"/>, so the one-second
-/// telemetry tick reads the last answer instead of waiting on a process.
+/// telemetry tick reads the last answer instead of waiting on a process. A tool that keeps failing is asked less often,
+/// and an answer older than <see cref="MaxAge"/> is no longer reported.
 /// </para>
 /// </remarks>
 public sealed class LinuxNvidiaGpu
@@ -46,9 +52,25 @@ public sealed class LinuxNvidiaGpu
     public static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(8);
 
     /// <summary>
+    /// How old a reading may be and still be reported. Room for one failed query at the tray's five-second tick.
+    /// </summary>
+    public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(25);
+
+    /// <summary>
+    /// The longest wait between two queries of a tool that keeps failing. Short on purpose: a card that is awake may
+    /// be heating while its last figure stands in for it, so a tool that recovers must be noticed soon.
+    /// </summary>
+    public static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(1);
+
+    /// <summary>The normal interval after up to one failure, then twice as long for each further one.</summary>
+    internal static TimeSpan RetryDelay(int failures) => failures <= 1
+        ? MinInterval
+        : TimeSpan.FromTicks(Math.Min(MinInterval.Ticks << Math.Min(failures - 1, 10), MaxRetryDelay.Ticks));
+
+    /// <summary>
     /// Whether one query may start now: the machine has the card and the tool, the kernel has not put the card to
     /// sleep, the card is still on the bus, no query is in flight, and the last one is older than
-    /// <see cref="MinInterval"/>.
+    /// <see cref="RetryDelay"/>.
     /// </summary>
     /// <remarks>
     /// Pure, so the rule can be asserted without a GPU. The "reachable" arm is the one that was missing: a driver unbind
@@ -56,8 +78,8 @@ public sealed class LinuxNvidiaGpu
     /// the suspend direction was checked.
     /// </remarks>
     internal static bool ShouldStartQuery(
-        bool available, bool suspended, bool reachable, bool running, TimeSpan sinceLastQuery) =>
-        available && reachable && !suspended && !running && sinceLastQuery >= MinInterval;
+        bool available, bool suspended, bool reachable, bool running, TimeSpan sinceLastQuery, int failures = 0) =>
+        available && reachable && !suspended && !running && sinceLastQuery >= RetryDelay(failures);
 
     private static readonly string[] QueryArguments =
     {
@@ -72,11 +94,15 @@ public sealed class LinuxNvidiaGpu
     private readonly object _gate = new();
 
     private NvidiaSample? _last;
-    private long _lastStartedTicks;
+    private readonly TimeProvider _time;
+    private Moment? _lastStarted;
+    private Moment _lastTaken;
+    private int _failures;
     private bool _running;
 
-    public LinuxNvidiaGpu(ISysfsFileSystem fs, ICommandRunner? runner = null)
+    public LinuxNvidiaGpu(ISysfsFileSystem fs, ICommandRunner? runner = null, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _fs = fs ?? throw new ArgumentNullException(nameof(fs));
         _runner = runner ?? ProcessCommandRunner.Instance;
         _device = FindDevice(fs);
@@ -103,8 +129,9 @@ public sealed class LinuxNvidiaGpu
         _device != null && !string.IsNullOrWhiteSpace(_fs.ReadAllText(LinuxPaths.Combine(_device, "vendor")));
 
     /// <summary>
-    /// The newest reading, or null when there is none yet or the GPU is asleep. Starts a refresh in the background
-    /// when the last one is older than <see cref="MinInterval"/>; never blocks.
+    /// The newest reading, or null when there is none yet. A sleeping GPU answers with its name alone, and so does one
+    /// whose last reading is older than <see cref="MaxAge"/>, which is then marked <see cref="NvidiaSample.Lost"/>.
+    /// Starts a refresh in the background when one is due; never blocks.
     /// </summary>
     public NvidiaSample? Latest()
     {
@@ -115,28 +142,52 @@ public sealed class LinuxNvidiaGpu
         bool suspended = IsSuspended;
         if (suspended)
         {
-            lock (_gate) return _last == null ? null : new NvidiaSample { Name = _last.Name };
+            lock (_gate)
+            {
+                // The card that wakes up is asked at the normal rate again, whatever failed before it slept.
+                _failures = 0;
+                return _last == null ? null : new NvidiaSample { Name = _last.Name };
+            }
         }
 
         bool reachable = IsReachable;
 
         lock (_gate)
         {
-            var now = Environment.TickCount64;
-            var since = _lastStartedTicks == 0
-                ? TimeSpan.MaxValue
-                : TimeSpan.FromMilliseconds(now - _lastStartedTicks);
+            var since = _lastStarted is { } last ? Since(last) : TimeSpan.MaxValue;
 
-            if (ShouldStartQuery(IsAvailable, suspended, reachable, _running, since))
+            // Judged before the refresh starts, so a quick one cannot put a new reading under the old one's age.
+            var answer = _last == null || Since(_lastTaken) <= MaxAge
+                ? _last
+                : new NvidiaSample { Name = _last.Name, Lost = _last.TemperatureC > 0 };
+
+            if (ShouldStartQuery(IsAvailable, suspended, reachable, _running, since, _failures))
             {
+                var started = new Moment(_time.GetTimestamp(), _time.GetUtcNow());
                 _running = true;
-                _lastStartedTicks = now;
-                _ = Task.Run(Refresh);
+                _lastStarted = started;
+                Pending = Task.Run(() => Refresh(started));
             }
 
-            return _last;
+            return answer;
         }
     }
+
+    /// <summary>
+    /// The longer of the two clocks' answers. The monotonic one stands still while Linux sleeps, and the wall clock
+    /// alone would be fooled by being set back.
+    /// </summary>
+    private TimeSpan Since(Moment moment)
+    {
+        var running = _time.GetElapsedTime(moment.Timestamp);
+        var wall = _time.GetUtcNow() - moment.Utc;
+        return wall > running ? wall : running;
+    }
+
+    private readonly record struct Moment(long Timestamp, DateTimeOffset Utc);
+
+    /// <summary>The background query started last, for tests.</summary>
+    internal Task Pending { get; private set; } = Task.CompletedTask;
 
     /// <summary>Runs the query now, on the calling thread. Exposed for tests and for the one-shot hardware report.</summary>
     public NvidiaSample? QueryNow()
@@ -146,19 +197,30 @@ public sealed class LinuxNvidiaGpu
         return result.Ok ? Parse(result.Output) : null;
     }
 
-    private void Refresh()
+    private void Refresh(Moment started)
     {
+        NvidiaSample? sample = null;
         try
         {
-            var sample = QueryNow();
-            lock (_gate)
-            {
-                if (sample != null) _last = sample;
-            }
+            sample = QueryNow();
         }
         finally
         {
-            lock (_gate) _running = false;
+            lock (_gate)
+            {
+                bool answered = sample is { TemperatureC: > 0 };
+                _failures = answered ? 0 : Math.Min(_failures + 1, 1000);
+
+                // An answer without a temperature does not replace one with: it ages out like a failure. It is kept
+                // only when it is all there is, for the card's name.
+                if (answered || (_last == null && sample != null))
+                {
+                    _last = sample;
+                    _lastTaken = started;
+                }
+
+                _running = false;
+            }
         }
     }
 
