@@ -82,7 +82,7 @@ public class LinuxFunctionalParityTests
 
     /// <summary>A controller over <paramref name="fs"/>, with OpenRGB pointed at a closed port.</summary>
     private static LinuxSysfsHardwareController Controller(InMemorySysfsFileSystem fs, AppSettings settings) =>
-        LinuxSysfsHardwareController.Create(settings, fs, Catalog(), new OpenRgbClient(port: 1));
+        LinuxSysfsHardwareController.Create(settings, fs, Catalog(), NoOpenRgbServer.Client());
 
     /// <summary>A process table a test can rewrite between polls.</summary>
     private sealed class FakeScanner : IProcessScanner

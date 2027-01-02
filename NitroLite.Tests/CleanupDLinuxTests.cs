@@ -100,7 +100,7 @@ public class CleanupDLinuxTests
         fs.WithFile(LinuxPaths.PlatformProfile, "balanced\n");
         fs.WithFile(LinuxPaths.PlatformProfileChoices, "quiet balanced performance\n");
 
-        using var controller = LinuxSysfsHardwareController.Create(new AppSettings(), fs, Catalog(), new OpenRgbClient(port: 1));
+        using var controller = LinuxSysfsHardwareController.Create(new AppSettings(), fs, Catalog(), NoOpenRgbServer.Client());
         Assert.False(controller.Capabilities.Hardware.FanControl);
 
         // Linuwu-Sense is installed while the app runs.
@@ -122,7 +122,7 @@ public class CleanupDLinuxTests
     {
         var fs = TwoFanMachine();
         fs.DenyWrite(LinuxPaths.PlatformProfile);
-        using var controller = LinuxSysfsHardwareController.Create(new AppSettings(), fs, Catalog(), new OpenRgbClient(port: 1));
+        using var controller = LinuxSysfsHardwareController.Create(new AppSettings(), fs, Catalog(), NoOpenRgbServer.Client());
 
         Assert.False(await controller.SetOperatingModeAsync(OperatingMode.Turbo));
         Assert.True(controller.PermissionHintRaised);

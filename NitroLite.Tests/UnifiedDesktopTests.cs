@@ -440,7 +440,7 @@ public class UnifiedDesktopTests
     {
         var settings = new AppSettings();
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
-        var controller = LinuxSysfsHardwareController.Create(settings, fs, catalog, new OpenRgbClient(port: 1));
+        var controller = LinuxSysfsHardwareController.Create(settings, fs, catalog, NoOpenRgbServer.Client());
 
         var vm = new MainViewModel(
             settings,

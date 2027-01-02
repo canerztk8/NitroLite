@@ -84,7 +84,7 @@ public class WpfParityUiTests
         var appSettings = settings ?? new AppSettings();
 
         var controller = LinuxSysfsHardwareController.Create(
-            appSettings, fs, Catalog(), new OpenRgbClient(port: 1));
+            appSettings, fs, Catalog(), NoOpenRgbServer.Client());
 
         var vm = new MainViewModel(
             appSettings,

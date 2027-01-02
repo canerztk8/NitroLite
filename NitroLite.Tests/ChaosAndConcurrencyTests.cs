@@ -160,7 +160,7 @@ public class ChaosAndConcurrencyTests
         var (fs, _) = BuildNitro16();
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
         using var flaky = new FlakyHardware(controller, failFirstReads: 1);
 
@@ -253,7 +253,7 @@ public class ChaosAndConcurrencyTests
         var (fs, _) = BuildNitro16();
         var settings = new AppSettings();
 
-        var openRgb = new OpenRgbClient(port: 1);
+        var openRgb = NoOpenRgbServer.Client();
         var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
         controller.Dispose();
         openRgb.Dispose();
@@ -537,7 +537,7 @@ public class ChaosAndConcurrencyTests
         var (fs, _) = BuildNitro16();
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         Assert.Equal(63, (await controller.GetMonitorDataAsync())!.CpuTemperature);
@@ -574,7 +574,7 @@ public class ChaosAndConcurrencyTests
         var (fs, _) = BuildNitro16();
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         var before = await controller.GetMonitorDataAsync();
@@ -611,7 +611,7 @@ public class ChaosAndConcurrencyTests
         fs.DenyWrite(LinuxPaths.PlatformProfile);
 
         var settings = new AppSettings();
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         Assert.False(await controller.SetOperatingModeAsync(OperatingMode.Turbo));

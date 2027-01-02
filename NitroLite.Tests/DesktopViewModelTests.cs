@@ -117,7 +117,7 @@ public class DesktopViewModelTests
         // Port 1 is closed on every machine, so the OpenRGB probe answers "nothing listening" deterministically
         // instead of depending on whether the developer runs OpenRGB.
         var controller = LinuxSysfsHardwareController.Create(
-            appSettings, fs, Catalog(), new OpenRgbClient(port: 1));
+            appSettings, fs, Catalog(), NoOpenRgbServer.Client());
 
         var vm = new MainViewModel(
             appSettings,
