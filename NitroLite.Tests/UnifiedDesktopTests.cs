@@ -434,13 +434,13 @@ public class UnifiedDesktopTests
 
     /// <summary>
     /// A view model over a real <see cref="LinuxSysfsHardwareController"/> and an in-memory <c>/sys</c> tree. The
-    /// OpenRGB client is pointed at a closed port so a developer running OpenRGB cannot change a result.
+    /// OpenRGB client is given no server to reach so a developer running OpenRGB cannot change a result.
     /// </summary>
     private static (MainViewModel Vm, LinuxSysfsHardwareController Controller) Create(InMemorySysfsFileSystem fs)
     {
         var settings = new AppSettings();
         var catalog = ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
-        var controller = LinuxSysfsHardwareController.Create(settings, fs, catalog, new OpenRgbClient(port: 1));
+        var controller = LinuxSysfsHardwareController.Create(settings, fs, catalog, NoOpenRgbServer.Client());
 
         var vm = new MainViewModel(
             settings,

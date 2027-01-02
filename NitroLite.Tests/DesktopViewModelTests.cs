@@ -23,7 +23,7 @@ namespace NitroLite.Tests;
 /// advertises, whether the curve respects the thermal floors, and whether the udev banner appears.
 /// </para>
 /// <para>
-/// The OpenRGB client is pointed at a closed port so a developer who happens to be running OpenRGB on 6742 cannot
+/// The OpenRGB client is given no server to reach so a developer who happens to be running OpenRGB on 6742 cannot
 /// change a test result.
 /// </para>
 /// </remarks>
@@ -114,10 +114,10 @@ public class DesktopViewModelTests
     {
         var appSettings = settings ?? new AppSettings();
 
-        // Port 1 is closed on every machine, so the OpenRGB probe answers "nothing listening" deterministically
+        // No OpenRGB server can be reached, so the probe answers "nothing listening" deterministically
         // instead of depending on whether the developer runs OpenRGB.
         var controller = LinuxSysfsHardwareController.Create(
-            appSettings, fs, Catalog(), new OpenRgbClient(port: 1));
+            appSettings, fs, Catalog(), NoOpenRgbServer.Client());
 
         var vm = new MainViewModel(
             appSettings,

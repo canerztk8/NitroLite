@@ -1066,7 +1066,7 @@ public class FanGateAndSensorLinuxTests
         fs.WithoutFile(Hwmon("hwmon0", "fan2_input"));
         fs.WithFile(Sense("fan_speed"), "40,50\n");
         using var controller = LinuxSysfsHardwareController.Create(
-            new AppSettings(), fs, Catalog(), new OpenRgbClient(port: 1));
+            new AppSettings(), fs, Catalog(), NoOpenRgbServer.Client());
 
         var data = await controller.GetMonitorDataAsync();
 
@@ -1097,7 +1097,7 @@ public class FanGateAndSensorLinuxTests
         fs.WithFile(Hwmon("hwmon2", "temp1_input"), "90000\n");
 
         using var controller = LinuxSysfsHardwareController.Create(
-            new AppSettings(), fs, Catalog(), new OpenRgbClient(port: 1));
+            new AppSettings(), fs, Catalog(), NoOpenRgbServer.Client());
         using var vm = new MainViewModel(
             new AppSettings(), controller, controller.Capabilities, TempSettingsPath(),
             fanStall: new FanStallWatchdog(sustainFor: TimeSpan.FromSeconds(1)));

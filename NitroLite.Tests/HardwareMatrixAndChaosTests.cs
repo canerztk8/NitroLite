@@ -93,7 +93,7 @@ public class HardwareMatrixAndChaosTests
         var settings = new AppSettings();
         var settingsPath = TempSettingsPath();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
         using var vm = CreateViewModel(settings, controller, controller.Capabilities, settingsPath, controller);
 
@@ -133,7 +133,7 @@ public class HardwareMatrixAndChaosTests
         var (fs, _) = Build(Chassis.NitroV15Restricted);
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         Assert.Null(await controller.GetBatteryChargeModeAsync());
@@ -154,7 +154,7 @@ public class HardwareMatrixAndChaosTests
         var (fs, _) = Build(Chassis.Nitro5Legacy);
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
         using var vm = CreateViewModel(settings, controller, controller.Capabilities, TempSettingsPath(), controller);
 
@@ -180,7 +180,7 @@ public class HardwareMatrixAndChaosTests
         var (fs, _) = Build(Chassis.PredatorHelios16);
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         Assert.Equal(OperatingMode.Turbo, await controller.GetOperatingModeAsync());
@@ -203,7 +203,7 @@ public class HardwareMatrixAndChaosTests
         var (fs, _) = Build(Chassis.UnsupportedVm);
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
         using var vm = CreateViewModel(settings, controller, controller.Capabilities, TempSettingsPath(), controller);
 
@@ -645,7 +645,7 @@ public class HardwareMatrixAndChaosTests
         using var fs = CreateOnDiskNitro16();
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         Assert.Equal("both", controller.Capabilities.Tier);
@@ -682,7 +682,7 @@ public class HardwareMatrixAndChaosTests
         File.Delete(fs.Map(Keyboard(LinuxPaths.NitroSense, LinuxPaths.PerZoneMode)));
 
         var settings = new AppSettings();
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         var data = await controller.GetMonitorDataAsync();
@@ -718,7 +718,7 @@ public class HardwareMatrixAndChaosTests
         OverwriteNode(fs, Sense(LinuxPaths.NitroSense, LinuxPaths.FanSpeed), "cpu,gpu\n");
 
         var settings = new AppSettings();
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         var data = await controller.GetMonitorDataAsync();
@@ -744,7 +744,7 @@ public class HardwareMatrixAndChaosTests
         // one. A re-probe is what sees that: the sample comes from the tree the probe read, so a node that changes
         // afterwards is not re-read on every tick.
         OverwriteNode(fs, "/sys/class/hwmon/hwmon2/temp1_input", "not-a-number\n");
-        using var openRgbAgain = new OpenRgbClient(port: 1);
+        using var openRgbAgain = NoOpenRgbServer.Client();
         using var reprobed = LinuxSysfsHardwareController.Create(new AppSettings(), fs, Catalog(), openRgbAgain);
         var withoutDie = await reprobed.GetMonitorDataAsync();
 
@@ -761,7 +761,7 @@ public class HardwareMatrixAndChaosTests
         File.SetAttributes(node, FileAttributes.ReadOnly);
 
         var settings = new AppSettings();
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         // The probe sees the permission before the user presses anything, which is what the settings page needs.
@@ -912,7 +912,7 @@ public class HardwareMatrixAndChaosTests
         var (fs, _) = Build(Chassis.Nitro16An1641);
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
 
         // The same controller Create builds, except for the pause before each read-back: that pause gives a real EC
         // time to apply a value, the fake tree applies it at once, and over a hundred cycles it was over a minute.
@@ -1150,7 +1150,7 @@ public class HardwareMatrixAndChaosTests
         var (fs, _) = Build(Chassis.Nitro16An1641);
         var settings = new AppSettings();
 
-        using var openRgb = new OpenRgbClient(port: 1);
+        using var openRgb = NoOpenRgbServer.Client();
         using var controller = LinuxSysfsHardwareController.Create(settings, fs, Catalog(), openRgb);
 
         var report = controller.Capabilities.BuildHardwareReport();

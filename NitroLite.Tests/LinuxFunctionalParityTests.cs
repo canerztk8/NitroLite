@@ -80,9 +80,9 @@ public class LinuxFunctionalParityTests
     private static ProfileCatalog Catalog() =>
         ProfileCatalog.FromJson(ProfileCatalog.ReadEmbeddedJson(), null, out _);
 
-    /// <summary>A controller over <paramref name="fs"/>, with OpenRGB pointed at a closed port.</summary>
+    /// <summary>A controller over <paramref name="fs"/>, with OpenRGB given no server to reach.</summary>
     private static LinuxSysfsHardwareController Controller(InMemorySysfsFileSystem fs, AppSettings settings) =>
-        LinuxSysfsHardwareController.Create(settings, fs, Catalog(), new OpenRgbClient(port: 1));
+        LinuxSysfsHardwareController.Create(settings, fs, Catalog(), NoOpenRgbServer.Client());
 
     /// <summary>A process table a test can rewrite between polls.</summary>
     private sealed class FakeScanner : IProcessScanner
