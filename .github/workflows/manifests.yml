@@ -1,0 +1,54 @@
+name: Package manifests
+
+# The Scoop and winget manifests and the issue templates are edited after a release, and only PackagingManifestTests
+# reads them. CI skips a push that changes nothing else, and this runs that one class for it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/scoop/**'
+      - 'packaging/winget/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/workflows/manifests.yml'
+  pull_request:
+    paths:
+      - 'packaging/scoop/**'
+      - 'packaging/winget/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/workflows/manifests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manifests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  manifests:
+    name: Package manifests agree
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            NitroLite.Core/NitroLite.Core.csproj
+            NitroLite.Linux/NitroLite.Linux.csproj
+            NitroLite.Windows/NitroLite.Windows.csproj
+            NitroLite.Desktop/NitroLite.Desktop.csproj
+            NitroLite.Tests/NitroLite.Tests.csproj
+
+      - name: Test the manifests
+        # A filter that matches nothing passes, so the result has to name tests that ran.
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet test NitroLite.Tests/NitroLite.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~PackagingManifestTests." | tee result.txt
+          grep -Eq 'Passed: +[1-9]' result.txt

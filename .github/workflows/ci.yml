@@ -1,12 +1,35 @@
 ﻿name: CI
 
-# Every push and every pull request. The Windows job is the gate that has always existed; the Linux job is what
+# Every push and every pull request that changes something this workflow builds or tests. The Windows job is the gate that has always existed; the Linux job is what
 # keeps the cross-platform half honest, because a change that only compiles on Windows is a change that breaks the
 # Linux build silently until someone tries it.
 on:
   push:
     branches: [main]
+    # Files that no build, test or package step of this workflow reads. A push that touches anything else as well runs
+    # everything. The package manifests and the issue templates are read by one test class, which manifests.yml runs.
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'wiki/**'
+      - 'trailer/**'
+      - 'packaging/README.md'
+      - 'packaging/scoop/**'
+      - 'packaging/winget/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
   pull_request:
+    # The same list as above.
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'wiki/**'
+      - 'trailer/**'
+      - 'packaging/README.md'
+      - 'packaging/scoop/**'
+      - 'packaging/winget/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/FUNDING.yml'
   workflow_dispatch:
 
 permissions:
