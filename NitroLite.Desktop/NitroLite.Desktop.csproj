@@ -29,6 +29,12 @@
     <!-- The Linux CI restores this project, which evaluates both targets. Without this the restore fails with
          NETSDK1100 before the net10.0 half is ever built. It is a no-op on Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
+    <!-- HiddenRenderThrottle needs IRenderTimer, which Avalonia keeps out of its public reference assemblies. The price
+         is that an Avalonia update can break this file at compile time, so AVA3001, which only says that, is a message
+         here: the package version is pinned below and the build finds the break. -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);AVA3001</MSBuildWarningsAsMessages>
   </PropertyGroup>
 
   <PropertyGroup>

@@ -21,6 +21,7 @@ public partial class App : Application, IDisposable
     private INitroSenseWatcher? _nitroSense;
     private AppLifecycle? _lifecycle;
     private UiStallWatch? _stallWatch;
+    private HiddenRenderThrottle? _renderThrottle;
 
     /// <summary>
     /// The single-instance guard the entry point acquired. Held here so a second launch can be turned into "show the
@@ -143,6 +144,7 @@ public partial class App : Application, IDisposable
             // seam yet; the loop's own gap detection still keeps a stale reading from handing the fans back there.
             SubscribeToResume();
 
+            _renderThrottle = HiddenRenderThrottle.Attach();
             _window = new MainWindow { DataContext = _host.ViewModel };
 
             var host = _host;
@@ -470,6 +472,10 @@ public partial class App : Application, IDisposable
 
         _stallWatch?.Dispose();
         _stallWatch = null;
+
+        // Before the windows are closed: each of them waits for one more frame.
+        _renderThrottle?.Dispose();
+        _renderThrottle = null;
 
         // A process-wide static event, so it pins this App for the life of the process unless it is removed. Left
         // armed after the host is gone, it would also swallow a UI exception raised during shutdown and count it
