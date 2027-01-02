@@ -37,6 +37,21 @@ public class CareCenterClient
 
     public string? LastError { get; private set; }
 
+    private readonly Uri _endpoint;
+    private readonly Func<bool> _serviceEnabled;
+
+    public CareCenterClient() : this(new Uri(Endpoint))
+    {
+    }
+
+    /// <summary>For the tests, which stand a fake agent on an ephemeral port. Nothing in the product passes them.</summary>
+    internal CareCenterClient(Uri endpoint, Func<bool>? serviceEnabled = null)
+    {
+        _endpoint = endpoint;
+        _serviceEnabled = serviceEnabled ??
+                          (() => LoopbackConnect.ServiceEnabled(Hardware.CareCenterProbe.ServiceName));
+    }
+
     /// <summary>
     /// True when the agent presented a certificate other than the one trusted on first use. The connection is
     /// refused, which is right, but the certificate can rotate with an Acer update, so the page offers a way to
@@ -171,10 +186,24 @@ public class CareCenterClient
         CertificateMismatch = false;
         using var cts = new CancellationTokenSource(Timeout);
         using var ws = new ClientWebSocket();
+        // The handler ClientWebSocket would build for itself, plus a connect that reports an absent agent at once.
+        // The certificate check sits on the handler because ClientWebSocket refuses its own with a supplied invoker.
+        using var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.Zero,
+            UseCookies = false,
+            ConnectCallback = async (context, token) =>
+            {
+                var client = await LoopbackConnect.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port,
+                    _serviceEnabled, token).ConfigureAwait(false);
+                client.NoDelay = true; // as the handler's own connect sets it
+                return client.GetStream(); // owns the socket
+            }
+        };
         // The agent uses a self-signed certificate for localhost, so the chain cannot be validated. Pin the
         // certificate on first use instead of accepting anything: another local process that binds 4343 while
         // AcerCCAgent is stopped must not be able to answer for it.
-        ws.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
         {
             if (certificate == null) return false;
 
@@ -184,10 +213,11 @@ public class CareCenterClient
             // SslPolicyErrors.None is exactly what let it.
             return IsPinnedCertificate(certificate);
         };
+        using var invoker = new HttpMessageInvoker(handler, disposeHandler: false);
 
         try
         {
-            await ws.ConnectAsync(new Uri(Endpoint), cts.Token);
+            await ws.ConnectAsync(_endpoint, invoker, cts.Token);
 
             var authSession = Guid.NewGuid().ToString();
             await SendAsync(ws, new JsonObject
