@@ -139,8 +139,6 @@ public sealed class WindowsProcessScanner : IProcessScanner
     /// <summary>Every process this user can see, in the order the operating system returned them.</summary>
     public IReadOnlyList<RunningProcess> Scan()
     {
-        var result = new List<RunningProcess>();
-
         IReadOnlyList<WindowsProcessEntry> entries;
         try
         {
@@ -149,9 +147,10 @@ public sealed class WindowsProcessScanner : IProcessScanner
         catch (Exception ex)
         {
             AppLog.Warn("Process table could not be listed", ex.Message);
-            return result;
+            return [];
         }
 
+        var result = new List<RunningProcess>(entries.Count);
         foreach (var entry in entries)
         {
             if (entry.Pid <= 0) continue;
@@ -169,22 +168,21 @@ public sealed class WindowsProcessScanner : IProcessScanner
     /// <summary>The live table. Every failure is swallowed per process, never for the whole scan.</summary>
     private IReadOnlyList<WindowsProcessEntry> EnumerateRunningProcesses()
     {
-        var entries = new List<WindowsProcessEntry>();
-
         // One set per scan rather than one per process, and null when there is no hint: then every process is read,
         // which is the old behaviour and still the only correct one for a caller that matches on paths.
         var interest = ExecutablesOfInterest;
         var wanted = interest is { Count: > 0 } ? Wanted(interest) : null;
 
-        // One Toolhelp traversal for the whole table. Process.GetProcesses() reads the same rows but builds an object
+        // One traversal for the whole table. Process.GetProcesses() reads the same rows but builds an object
         // per process that then has to be disposed, and this runs every five seconds for the life of the session.
         var rows = WindowsProcessTable.Snapshot();
         if (rows == null)
         {
             AppLog.Warn("Process table could not be listed", "the Toolhelp snapshot was refused");
-            return entries;
+            return [];
         }
 
+        var entries = new List<WindowsProcessEntry>(rows.Count);
         int unreadable = 0;
 
         foreach (var row in rows)

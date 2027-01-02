@@ -17,6 +17,10 @@ public readonly record struct WindowsProcessRow(int Pid, string Name);
 /// </summary>
 /// <remarks>
 /// <para>
+/// Windows 11 26100.4770 and later answer from <see cref="BasicProcessList"/>; everything else, and any failure there,
+/// takes a Toolhelp snapshot. Both give the same rows in the same order.
+/// </para>
+/// <para>
 /// <c>CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)</c> hands back every row of the table in one pass, with the name
 /// already in it. <see cref="Process.GetProcesses()"/> is the obvious alternative and reads the table too, but it builds
 /// a <see cref="Process"/> object per row, and every one of them has to be disposed: the game poll runs every five
@@ -32,7 +36,12 @@ public static class WindowsProcessTable
     private const uint SnapshotProcesses = 0x00000002;
 
     /// <summary>Every process this caller can see, in the order the kernel lists them, or null when the read failed.</summary>
-    public static IReadOnlyList<WindowsProcessRow>? Snapshot()
+    public static IReadOnlyList<WindowsProcessRow>? Snapshot() => Snapshot(BasicProcessList.Live);
+
+    internal static IReadOnlyList<WindowsProcessRow>? Snapshot(BasicProcessList basic) =>
+        basic.Read() ?? ToolhelpSnapshot();
+
+    internal static IReadOnlyList<WindowsProcessRow>? ToolhelpSnapshot()
     {
         IntPtr snapshot = IntPtr.Zero;
         try
@@ -75,9 +84,11 @@ public static class WindowsProcessTable
     }
 
     /// <summary>The file name without its <c>.exe</c>, so a row compares like <see cref="Process.ProcessName"/>.</summary>
-    public static string Stem(string? fileName)
+    public static string Stem(string? fileName) => TrimExtension(fileName).ToString();
+
+    internal static ReadOnlySpan<char> TrimExtension(ReadOnlySpan<char> fileName)
     {
-        var trimmed = fileName?.Trim() ?? "";
+        var trimmed = fileName.Trim();
         return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed[..^4] : trimmed;
     }
 

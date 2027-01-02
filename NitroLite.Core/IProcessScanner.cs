@@ -37,10 +37,11 @@ public readonly record struct RunningProcess(int Pid, string Name, string Execut
     {
         if (string.IsNullOrWhiteSpace(exeName)) return false;
 
-        var wanted = exeName.Trim();
-        var fileName = FileName;
+        // Spans throughout: this runs for every rule against every process on each poll, and must not build strings.
+        var wanted = exeName.AsSpan().Trim();
+        ReadOnlySpan<char> fileName = FileName;
         if (fileName.Equals(wanted, StringComparison.OrdinalIgnoreCase)) return true;
-        if (Name.Equals(wanted, StringComparison.OrdinalIgnoreCase)) return true;
+        if (wanted.Equals(Name, StringComparison.OrdinalIgnoreCase)) return true;
 
         // Both sides lose the extension. A profile written on Windows says "Cyberpunk2077"; the process a Proton
         // prefix starts reports "Cyberpunk2077.exe", and a native Linux build reports "cs2" with no extension at all.
@@ -49,7 +50,7 @@ public readonly record struct RunningProcess(int Pid, string Name, string Execut
         if (wantedStem.Length == 0) return false;
 
         return Path.GetFileNameWithoutExtension(fileName).Equals(wantedStem, StringComparison.OrdinalIgnoreCase) ||
-               Name.Equals(wantedStem, StringComparison.OrdinalIgnoreCase);
+               wantedStem.Equals(Name, StringComparison.OrdinalIgnoreCase);
     }
 }
 
