@@ -112,13 +112,17 @@ public class AcerAgentClient : IDisposable
     {
     }
 
+    private readonly Func<bool> _serviceEnabled;
+
     /// <summary>The one constructor, with the transport and its budgets injectable for the tests.</summary>
     internal AcerAgentClient(string host, int port, TimeSpan? connectTimeout = null,
         TimeSpan? handshakeTimeout = null, TimeSpan? requestTimeout = null,
         Func<NitroLite.Core.Hardware.AcerRegistrySnapshot>? registry = null,
         NitroLite.Core.Hardware.IAcerServicePeer? peer = null,
-        Func<TimeSpan>? peerClock = null)
+        Func<TimeSpan>? peerClock = null,
+        Func<bool>? serviceEnabled = null)
     {
+        _serviceEnabled = serviceEnabled ?? (() => LoopbackConnect.ServiceEnabled("AASSvc"));
         _registry = registry ?? NitroLite.Core.Hardware.AcerRegistrySnapshot.Read;
         _peer = peer ?? NitroLite.Core.Hardware.WindowsAcerServicePeer.Instance;
         _peerClock = peerClock ?? (() => _connectClock.Elapsed);
@@ -365,9 +369,9 @@ public class AcerAgentClient : IDisposable
         TcpClient? client = null;
         try
         {
-            client = new TcpClient();
             using var connectCts = new CancellationTokenSource(_connectTimeout);
-            await client.ConnectAsync(_host, _port, connectCts.Token).ConfigureAwait(false);
+            client = await LoopbackConnect.ConnectAsync(_host, _port, _serviceEnabled, connectCts.Token)
+                .ConfigureAwait(false);
             _client = client;
             _stream = client.GetStream();
 
