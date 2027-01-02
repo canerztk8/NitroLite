@@ -8235,22 +8235,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>The fetch behind <see cref="RefreshRemoteProfilesAsync"/>; a test points it at a local server.</summary>
+    internal Func<Task<RemoteProfileResult>> RemoteProfileRefresh { get; set; } = () => RemoteProfiles.RefreshAsync();
+
     /// <summary>
-    /// Fetches the published profile table and, when it replaced something, re-probes so the new table is the one in
-    /// use for the rest of the session. Runs on the window's own context so the rescan raises its notifications there.
+    /// Fetches the published profile table and, when it replaced something (never for an unchanged table), re-probes
+    /// so the new table is the one in use for the rest of the session. Runs on the window's own context so the rescan
+    /// raises its notifications there.
     /// </summary>
-    private async Task RefreshRemoteProfilesAsync()
+    internal async Task RefreshRemoteProfilesAsync()
     {
         try
         {
-            var result = await Task.Run(() => RemoteProfiles.RefreshAsync()).ConfigureAwait(true);
+            var result = await Task.Run(RemoteProfileRefresh).ConfigureAwait(true);
             if (_disposed) return;
 
             AppLog.Info("Published profiles", result.Saved
                 ? $"The published profile table replaced the installed copy ({result.Reason})."
-                : $"The published profile table was not used: {result.Reason}.");
+                : result.Unchanged
+                    ? $"The published profile table was checked: {result.Reason}."
+                    : $"The published profile table was not used: {result.Reason}.");
 
-            if (!result.Saved || _hardware == null || _rescan == null) return;
+            if (_hardware == null || _rescan == null) return;
+            bool rescan = result.Saved ||
+                          (result.Unchanged && await _rescan.HardwareChangedSinceLaunchSnapshotAsync().ConfigureAwait(true));
+            if (!rescan || _disposed) return;
             await RescanAsync().ConfigureAwait(true);
         }
         catch (Exception ex)

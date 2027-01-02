@@ -1022,6 +1022,30 @@ public sealed class AppHost : IDisposable
             }
         });
 
+        // The published table came back unchanged, so nothing rescans. A launch answered from the saved probe still
+        // gets one live probe behind it: the saved one can hold a timed-out row, and it has no WMI data for a report.
+        // Only the snapshot is replaced; the switched-off controls are reset only when the answers differ.
+        async Task<bool> HardwareChanged()
+        {
+            var launch = probeTask;
+            var saved = await launch.ConfigureAwait(true);
+            if (saved?.FromCache != true) return false;
+
+            var live = await Task.Run(async () =>
+                CapabilityProbe.Probe(await identityTask.ConfigureAwait(false), ProfileCatalog.Load()))
+                .ConfigureAwait(true);
+            if (!CapabilityProbe.SameAnswers(saved, live)) return true;
+
+            // Unless the user pressed rescan meanwhile, which has its own, newer probe running.
+            if (ReferenceEquals(probeTask, launch))
+            {
+                CapabilityProbe.Store(settings, live);
+                probeTask = Task.FromResult<CapabilitySnapshot?>(live);
+            }
+
+            return false;
+        }
+
         var platform = new WindowsPlatformSnapshot(
             identity, Probe, () => hybrid.ActiveBackendName, readBack, () => wmi,
             backendDetail: () => hybrid.DescribeBackend(),
@@ -1034,7 +1058,8 @@ public sealed class AppHost : IDisposable
                 probeTask = StartProbe();
             },
             channelEncrypted: () => agent.Agent.ChannelEncrypted,
-            modeRoute: () => hybrid.DescribeModeRoute())
+            modeRoute: () => hybrid.DescribeModeRoute(),
+            hardwareChanged: HardwareChanged)
         {
             AgentExchanges = agent.Agent.Exchanges
         };

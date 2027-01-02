@@ -300,6 +300,20 @@ public static class CapabilityProbe
         };
     }
 
+    /// <summary>
+    /// Whether two probes found the same hardware. The detail texts are left out: they carry counts and timings.
+    /// </summary>
+    public static bool SameAnswers(CapabilitySnapshot first, CapabilitySnapshot second)
+    {
+        static IEnumerable<(string, HardwareProbeOutcome)> Answers(CapabilitySnapshot snapshot) => snapshot.Capabilities
+            .Select(c => (c.Capability, c.Outcome))
+            .OrderBy(c => c.Capability, StringComparer.Ordinal);
+
+        return first.WmiMuxSignal == second.WmiMuxSignal
+               && first.WmiBatteryChargeLimitPresent == second.WmiBatteryChargeLimitPresent
+               && Answers(first).SequenceEqual(Answers(second));
+    }
+
     /// <summary>Writes the snapshot into the settings object. The caller saves the file.</summary>
     public static void Store(AppSettings settings, CapabilitySnapshot snapshot)
     {
