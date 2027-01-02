@@ -4,7 +4,7 @@
 git clone https://github.com/canerztk8/NitroLite.git
 cd NitroLite
 
-dotnet test NitroLite.Tests/NitroLite.Tests.csproj
+powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 dotnet build -c Release NitroLite.Desktop/NitroLite.Desktop.csproj -f net10.0-windows
 ```
 

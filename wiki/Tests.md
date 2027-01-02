@@ -4,8 +4,11 @@ Over 3,100 tests: protocol packets, Eco/game transitions, recovery scenarios, fo
 concurrency, and the read-back rule that decides whether a hardware write may be called applied.
 
 ```powershell
-dotnet test NitroLite.Tests/NitroLite.Tests.csproj
+powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 ```
+
+This runs the whole suite in several processes at once, the way CI does. `dotnet test NitroLite.Tests/NitroLite.Tests.csproj`
+runs the same tests one after the other, which takes several times as long; use it with `--filter <Class>` for a single class.
 
 - The tests use their own temporary data folder (`NITROLITE_DATA_DIR`) and never touch your real settings.
 - Six tests are skipped by default: four that change the real system (changing a connected mouse's profile, power
