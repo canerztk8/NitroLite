@@ -173,7 +173,7 @@ public class FanGateAndSensorTests
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
         // Fake time passes in steps the loop does not take for a sleep, and nothing refreshes the reading.
-        await CleanupA1Tests.AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await CleanupA1Tests.AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
         Assert.Equal(FanMode.Custom, vm.SelectedFanMode?.Mode);
         Assert.True(vm.CpuTemperature > 0, "the page still shows the last temperature");
 

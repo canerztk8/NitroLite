@@ -42,7 +42,7 @@ public class CleanupA1Tests
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
 
-        await AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
         await WaitUntilAsync(() => vm.SelectedFanMode?.Mode == FanMode.Auto, 2000);
         Assert.Equal(vm.Labels.FanTemperatureLostHandedBack, vm.Status);
     }
@@ -141,7 +141,7 @@ public class CleanupA1Tests
         await FanStepsAsync(vm, 3);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
 
-        await AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
         await WaitUntilAsync(() => vm.SelectedFanMode?.Mode == FanMode.Auto, 2000);
     }
 
@@ -348,12 +348,14 @@ public class CleanupA1Tests
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
+        // The sleep is the gap since the step before it, so there has to have been one.
+        await FanStepsAsync(vm, 0);
         clock.Advance(60_000);
         await FanStepsAsync(vm, 3);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
         Assert.Equal(FanMode.Custom, vm.SelectedFanMode?.Mode);
 
-        await AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
     }
 
     // ---------------------------------------------------------------- 10. the mode read-back
@@ -433,47 +435,32 @@ public class CleanupA1Tests
     }
 
     /// <summary>
-    /// Lets fake time pass with the fan steps until the condition holds: every read of the clock (one per fan step)
-    /// moves it six seconds. Tied to the steps rather than to real time, so a slow, loaded run can never put more than
-    /// six fake seconds between two steps and be mistaken for a sleep (ten seconds), however late a step runs.
+    /// Lets fake time pass until the condition holds: six seconds, then a fan step that has seen them, and again. Tied
+    /// to the steps rather than to real time, so a slow, loaded run can never put more than six fake seconds between
+    /// two steps and be mistaken for a sleep (ten seconds), however late a step runs; and the clock stands still from
+    /// the moment the condition holds.
     /// </summary>
-    internal static async Task AdvanceUntilAsync(FakeClock clock, Func<bool> condition, int timeoutMs)
+    internal static async Task AdvanceUntilAsync(MainViewModel vm, FakeClock clock, Func<bool> condition, int timeoutMs)
     {
-        clock.AutoStepMs = 6000;
-        try
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline)
         {
-            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-            while (DateTime.UtcNow < deadline)
-            {
-                if (condition()) return;
-                await Task.Delay(100);
-            }
+            clock.Advance(6000);
 
-            Assert.True(condition(), "the condition did not become true within " + timeoutMs + " ms");
+            // The step under way may have read the clock before it moved, so the one after it is waited for. The loop
+            // stops once it has handed the fans back, which is what the condition is for.
+            long target = vm.FanStepsFinished + 2;
+            await WaitUntilAsync(() => condition() || vm.FanStepsFinished >= target);
         }
-        finally
-        {
-            clock.AutoStepMs = 0;
-        }
+
+        Assert.True(condition(), "the condition did not become true within " + timeoutMs + " ms");
     }
 
     internal sealed class FakeClock
     {
         private long _ms = 1_000_000;
-        private long _autoStepMs;
 
-        /// <summary>When above zero, every read moves the clock this far first.</summary>
-        public long AutoStepMs
-        {
-            get => Interlocked.Read(ref _autoStepMs);
-            set => Interlocked.Exchange(ref _autoStepMs, value);
-        }
-
-        public long Now()
-        {
-            long step = AutoStepMs;
-            return step > 0 ? Interlocked.Add(ref _ms, step) : Interlocked.Read(ref _ms);
-        }
+        public long Now() => Interlocked.Read(ref _ms);
 
         public void Advance(long ms) => Interlocked.Add(ref _ms, ms);
     }

@@ -170,7 +170,14 @@ public sealed class FanCurveLoop : IDisposable
             // replaced it owns the fans now.
             if (token.IsCancellationRequested) return;
 
-            await _step().ConfigureAwait(false);
+            try
+            {
+                await _step().ConfigureAwait(false);
+            }
+            finally
+            {
+                Interlocked.Increment(ref _stepsFinished);
+            }
         }
         catch (Exception ex)
         {
@@ -178,7 +185,6 @@ public sealed class FanCurveLoop : IDisposable
         }
         finally
         {
-            Interlocked.Increment(ref _stepsFinished);
             _stepGate.Release();
         }
     }
