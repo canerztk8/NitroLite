@@ -50,8 +50,11 @@ jobs:
       - name: Build the Windows front end
         run: dotnet build NitroLite.Desktop/NitroLite.Desktop.csproj -c Release -f net10.0-windows --nologo -warnaserror
 
+      # The suite is mostly tests that wait for a timer, so several processes at once finish it in a fraction of the
+      # time. It is the same suite: the script fails if any process fails, and retries nothing.
       - name: Test
-        run: dotnet test NitroLite.Tests/NitroLite.Tests.csproj -c Release --no-build --nologo
+        shell: pwsh
+        run: ./scripts/test.ps1 -NoBuild -Shards 6
 
   linux:
     name: Linux build and package

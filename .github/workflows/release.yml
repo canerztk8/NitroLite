@@ -82,7 +82,8 @@ jobs:
       - name: Test
         # The packaging script runs the same suite unless it is told not to. Running it
         # here instead keeps the result visible as its own step, and runs it only once.
-        run: dotnet test NitroLite.Tests/NitroLite.Tests.csproj -c Release --nologo -v q
+        shell: pwsh
+        run: ./scripts/test.ps1 -Shards 6
 
       - name: Package
         shell: pwsh
