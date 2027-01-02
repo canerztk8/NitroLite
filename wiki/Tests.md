@@ -31,6 +31,17 @@ Three suites are worth knowing about, because they are what keeps a hardware app
   consecutive telemetry and setting cycles, and the settings, `FanCurve` and `ManualFanFloor` are fed `NaN`,
   `Infinity`, `-100` and `500` to prove they clamp instead of propagating.
 
+### Checking that a test notices the defect
+
+A test that passes proves little until it has been seen to fail. `scripts/mutate.ps1` puts defects into a copy of the
+code, one at a time, and reports which of them no test noticed. Your working tree is not touched.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\mutate.ps1 -Mutations defects.json -Tests FanSafetyTests,AuditG1Tests
+```
+
+`defects.json` is a list of `{ "name", "file", "find", "replace" }`; `find` has to occur exactly once in the file.
+
 ### Capturing screenshots
 
 `scripts/screenshot.ps1` captures pages without you having to open the app, centre it and grab the
