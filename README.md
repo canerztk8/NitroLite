@@ -40,7 +40,7 @@
 - **Per-game profiles**: each game gets its own mode and fan setting, restored when you quit.
 
 It shows only the controls your laptop actually has. No account, no ads, no usage tracking, and you do not need NitroSense
-installed. About a 21 MB download and 70 MB of RAM in the tray.
+installed. About a 39 MB download and 70 MB of RAM in the tray.
 
 → **[Every feature in detail](https://github.com/canerztk8/NitroLite/wiki/Features)**
 

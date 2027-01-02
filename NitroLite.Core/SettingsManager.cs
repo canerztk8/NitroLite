@@ -1,5 +1,4 @@
-﻿using System.IO;
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace NitroLite.Core;
 
@@ -125,6 +124,13 @@ public static class SettingsManager
             return (null, ex.Message, false);
         }
     }
+
+    /// <summary>
+    /// Builds the serializer's description of <see cref="AppSettings"/> on the thread pool, so the first
+    /// <see cref="LoadSettings(string, string?, string?)"/> finds it ready. Reads and writes no file; the description
+    /// is most of what the first read costs.
+    /// </summary>
+    public static Task<AppSettings?> WarmUpAsync() => Task.Run(() => JsonSerializer.Deserialize<AppSettings>("{}"));
 
     /// <summary>
     /// Writes a migrated file back. A failure is logged and otherwise ignored: the migration is idempotent until it has
