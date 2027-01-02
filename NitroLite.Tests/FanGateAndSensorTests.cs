@@ -298,6 +298,98 @@ public class FanGateAndSensorTests
         await WaitUntilAsync(() => vm.SelectedFanMode?.Mode == FanMode.Auto, 2000);
     }
 
+    // ---------------------------------------------------------------- the nvidia-smi reading that goes away
+
+    [Theory]
+    [InlineData(false)] // the tool stops answering: nothing says the card cooled, so the fans are not slowed
+    [InlineData(true)] // the kernel put the card to sleep: it makes no heat, so the fans follow the processor
+    public async Task AVanishedGpuReadingSlowsTheFansOnlyWhenTheCardSleeps(bool suspended)
+    {
+        var rig = new LinuxNvidiaStaleTests.Rig();
+        var monitor = new LinuxHardwareMonitor(rig.Fs, nvidia: rig.Gpu);
+        var hardware = new FanGateHardware();
+        using var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(), monitor: monitor);
+        await vm.InitializeAsync();
+
+        async Task TickAsync()
+        {
+            // A new object each time: the monitor writes into the sample it is given.
+            var sample = Hot(50);
+            sample.GpuTemperature = 0;
+            hardware.Sample = sample;
+            await vm.RefreshTelemetryAsync();
+            await rig.Gpu.Pending;
+        }
+
+        await TickAsync();
+        await TickAsync();
+        Assert.Equal(90, vm.GpuTemperature);
+
+        vm.CurveEnabled = false;
+        vm.CustomCpuPercent = 30;
+        vm.CustomGpuPercent = 30;
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+        await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom && w.Cpu > 30));
+
+        if (suspended) rig.Fs.WithFile("/sys/bus/pci/devices/0000:01:00.0/power/runtime_status", "suspended\n");
+        else rig.Runner.Answer = new CommandResult(9, "", "NVML mismatch");
+
+        int writesBefore = hardware.FanWritesSnapshot().Count;
+        for (int i = 0; i < 4; i++)
+        {
+            rig.Clock.Advance(TimeSpan.FromSeconds(10));
+            await TickAsync();
+        }
+
+        Assert.Equal(0, vm.GpuTemperature);
+
+        // Two periods of the fan loop.
+        await Task.Delay(3500);
+
+        bool slowed = hardware.FanWritesSnapshot().Skip(writesBefore).Any(w => w.Mode == FanMode.Custom && w.Cpu == 30);
+        Assert.Equal(suspended, slowed);
+    }
+
+    [Fact]
+    public async Task ALostGpuKeepsItsOwnLastFigureAndNotTheOtherGpusPeak()
+    {
+        var rig = new LinuxNvidiaStaleTests.Rig();
+        rig.Runner.Answer = new CommandResult(0, "NVIDIA GeForce RTX 4060, 50, 3, 500, 8188, 1200, 12.5", "");
+        var monitor = new LinuxHardwareMonitor(rig.Fs, nvidia: rig.Gpu);
+        var hardware = new FanGateHardware();
+        using var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(), monitor: monitor);
+        await vm.InitializeAsync();
+
+        async Task TickAsync(int otherGpu)
+        {
+            var sample = Hot(45);
+            sample.GpuTemperature = otherGpu;
+            hardware.Sample = sample;
+            await vm.RefreshTelemetryAsync();
+            await rig.Gpu.Pending;
+        }
+
+        await TickAsync(0);
+        await TickAsync(0);
+        vm.CurveEnabled = false;
+        vm.CustomCpuPercent = 30;
+        vm.CustomGpuPercent = 30;
+        vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
+
+        rig.Runner.Answer = new CommandResult(9, "", "NVML mismatch");
+        for (int i = 0; i < 4; i++)
+        {
+            rig.Clock.Advance(TimeSpan.FromSeconds(10));
+            await TickAsync(0);
+        }
+
+        // One hot sample of the integrated GPU raises the fans, and they come down again with it.
+        await TickAsync(96);
+        await WaitUntilAsync(() => hardware.FanWritesSnapshot().LastOrDefault() is { Cpu: > 60 });
+        await TickAsync(45);
+        await WaitUntilAsync(() => hardware.FanWritesSnapshot().LastOrDefault() is { Cpu: < 60 });
+    }
+
     // ---------------------------------------------------------------- helpers
 
     // ---------------------------------------------------------------- SEC-05: the channel whose owner was not verified
