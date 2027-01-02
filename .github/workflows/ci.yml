@@ -75,9 +75,10 @@ jobs:
 
       # The suite is mostly tests that wait for a timer, so several processes at once finish it in a fraction of the
       # time. It is the same suite: the script fails if any process fails, and retries nothing.
+      # The runner has four cores: six processes starved each other until tests that measure time failed.
       - name: Test
         shell: pwsh
-        run: ./scripts/test.ps1 -NoBuild -Shards 6
+        run: ./scripts/test.ps1 -NoBuild -Shards 3
 
   linux:
     name: Linux build and package

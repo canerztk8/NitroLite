@@ -250,7 +250,10 @@ public class AuditG4LinuxTests
         using var _ = listener;
         var fs = KernelFan();
         var authorizer = new BlockFirst();
-        using var server = new LinuxHelperServer(listener, PolicyFor(fs), fs, authorizer);
+        // The server would give up on the blocked authorization after 15 s and serve the next client then, which is the
+        // stall this looks for. A limit no wait below reaches keeps the first one blocked throughout.
+        using var server = new LinuxHelperServer(listener, PolicyFor(fs), fs, authorizer,
+            authorizationTimeout: TimeSpan.FromSeconds(60));
         using var stop = new CancellationTokenSource();
         var serving = server.RunAsync(stop.Token);
         using var squatter = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -260,9 +263,21 @@ public class AuditG4LinuxTests
             Assert.True(authorizer.Entered.Wait(TimeSpan.FromSeconds(15))); // inside the first, blocked, authorization
 
             using var client = new LinuxHelperClient(socketPath);
-            var answered = Task.Run(() => client.Allowed.Count);
-            Assert.True(await Task.WhenAny(answered, Task.Delay(20000)) == answered, "the second client was held up");
-            Assert.True(await answered > 0);
+            // The client gives its first question two seconds and then asks again on its own, so on a busy machine the
+            // list can arrive with a later question.
+            var answered = Task.Run(async () =>
+            {
+                var deadline = Environment.TickCount64 + 20000;
+                while (Environment.TickCount64 < deadline)
+                {
+                    if (client.Allowed.Count > 0) return true;
+                    await Task.Delay(50);
+                }
+
+                return false;
+            });
+            Assert.True(await Task.WhenAny(answered, Task.Delay(25000)) == answered && await answered,
+                "the second client was held up");
         }
         finally
         {
