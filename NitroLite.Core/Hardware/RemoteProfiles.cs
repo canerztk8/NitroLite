@@ -1,4 +1,8 @@
-﻿using System.Net.Http;
+﻿using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace NitroLite.Core.Hardware;
 
@@ -8,6 +12,9 @@ namespace NitroLite.Core.Hardware;
 /// <param name="ProfileCount">How many profiles the accepted document carried.</param>
 public sealed record RemoteProfileResult(bool Saved, string Reason, int ProfileCount)
 {
+    /// <summary>True when the published table is the one already installed: nothing to write, nothing to re-probe.</summary>
+    public bool Unchanged { get; init; }
+
     /// <summary>Nothing was written, for this reason.</summary>
     public static RemoteProfileResult Skipped(string reason) => new(false, reason, 0);
 }
@@ -21,6 +28,7 @@ public sealed record RemoteProfileResult(bool Saved, string Reason, int ProfileC
 /// The point is that a laptop nobody had when the binary was built can be supported without a new release. A table
 /// published to the project's own repository is fetched once at startup, validated as strictly as the embedded one,
 /// and stored atomically; the catalogue then reads three documents in priority order — user, downloaded, embedded.
+/// The request is compressed and conditional, so a table that has not changed is not downloaded or written again.
 /// </para>
 /// <para>
 /// Everything about the fetch is deliberately conservative. It is HTTPS to one host, it is bounded in size and time, it
@@ -69,18 +77,26 @@ public static class RemoteProfiles
     /// Fetches and installs the published table. Never throws: every failure is a <see cref="RemoteProfileResult"/> that
     /// says nothing was written.
     /// </summary>
-    public static async Task<RemoteProfileResult> RefreshAsync(CancellationToken cancellationToken = default)
+    public static Task<RemoteProfileResult> RefreshAsync(CancellationToken cancellationToken = default) =>
+        RefreshAsync(Client, null, RequestTimeout, cancellationToken);
+
+    /// <summary>The same, with the client, the cache file and the deadline given, so a test can point it at a local server.</summary>
+    internal static async Task<RemoteProfileResult> RefreshAsync(
+        HttpClient client, string? destination, TimeSpan timeout, CancellationToken cancellationToken)
     {
         // One deadline for the whole fetch, body included. HttpClient.Timeout stops at the headers when the response
         // is read with ResponseHeadersRead, so a server that trickles the body would otherwise hold this forever.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(RequestTimeout);
+        deadline.CancelAfter(timeout);
         var token = deadline.Token;
 
         try
         {
             if (!Uri.TryCreate(Source, UriKind.Absolute, out var uri) || !IsTrustedSource(uri))
                 return RemoteProfileResult.Skipped("the profile source is not the trusted host");
+
+            var path = string.IsNullOrWhiteSpace(destination) ? CachePath : destination;
+            var validator = ReadValidator(path);
 
             // Redirects are followed by hand so the host is checked at every hop: the default handler would follow
             // one to any host at all, after IsTrustedSource had only seen the first address.
@@ -90,7 +106,9 @@ public static class RemoteProfiles
                 if (!IsTrustedSource(uri))
                     return RemoteProfileResult.Skipped("the profile source redirected away from the trusted host");
 
-                response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token)
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                if (validator != null) request.Headers.IfNoneMatch.Add(validator);
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
                     .ConfigureAwait(false);
                 if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) break;
 
@@ -103,6 +121,10 @@ public static class RemoteProfiles
 
             using (response)
             {
+                // Only an answer to a question that was asked: an unasked 304 falls through as a failure.
+                if (response.StatusCode == HttpStatusCode.NotModified && validator != null)
+                    return Unchanged(0);
+
                 if (!response.IsSuccessStatusCode)
                     return RemoteProfileResult.Skipped($"the profile source answered {(int)response.StatusCode}");
 
@@ -115,7 +137,9 @@ public static class RemoteProfiles
                 if (text == null)
                     return RemoteProfileResult.Skipped($"the profile source returned more than {MaximumBytes} bytes");
 
-                return Install(text);
+                var result = Install(text, path);
+                if (result.Saved || result.Unchanged) WriteValidator(path, response.Headers.ETag, text);
+                return result;
             }
         }
         catch (OperationCanceledException)
@@ -127,6 +151,60 @@ public static class RemoteProfiles
             return RemoteProfileResult.Skipped($"{ex.GetType().Name}: {ex.Message}");
         }
     }
+
+    private static RemoteProfileResult Unchanged(int count) =>
+        new(false, "the published table has not changed", count) { Unchanged = true };
+
+    /// <summary>Beside the cache: the server's tag for it on the first line, the cached text's hash on the second.</summary>
+    private static string ValidatorPathFor(string path) => path + ".etag";
+
+    /// <summary>A real tag is under a hundred characters; a longer one would be a request header the server refuses.</summary>
+    private const int MaximumValidatorLength = 512;
+
+    /// <summary>
+    /// The tag to ask "has it changed?" with, or null for a full fetch. It is sent only while the cache is the exact
+    /// text it was stored for and this build still reads that cache, so a "not modified" answer can never leave a
+    /// missing, damaged or outdated table in place.
+    /// </summary>
+    private static EntityTagHeaderValue? ReadValidator(string path)
+    {
+        try
+        {
+            var file = new FileInfo(ValidatorPathFor(path));
+            if (!file.Exists || file.Length > MaximumValidatorLength ||
+                !ProfileCatalog.IsRemoteCacheCurrent(path, UpdateService.CurrentVersion))
+                return null;
+
+            var lines = File.ReadAllText(file.FullName).Split('\n');
+            return lines.Length == 2 && EntityTagHeaderValue.TryParse(lines[0], out var tag) &&
+                   tag.Tag != "*" && lines[1] == Fingerprint(BoundedTextFile.ReadAllText(path))
+                ? tag
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Stores the tag for the installed text. Failing only means the next fetch is a full one.</summary>
+    private static void WriteValidator(string path, EntityTagHeaderValue? tag, string text)
+    {
+        if (tag == null) return;
+        try
+        {
+            var file = ValidatorPathFor(path);
+            var contents = $"{tag}\n{Fingerprint(text)}";
+            if (BoundedTextFile.TryReadAllText(file) != contents) AtomicFile.WriteAllText(file, contents);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("The profile table's validator could not be written", ex.Message);
+        }
+    }
+
+    private static string Fingerprint(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     /// <summary>How many redirects one refresh may follow.</summary>
     private const int MaxRedirects = 3;
@@ -150,13 +228,14 @@ public static class RemoteProfiles
         }
 
         buffer.Position = 0;
-        using var reader = new StreamReader(buffer, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Validates a document and, when it is entirely acceptable, writes it to <paramref name="destination"/> (the cache
-    /// by default) in one atomic step. A rejected document leaves whatever was there untouched.
+    /// by default) in one atomic step. A rejected document leaves whatever was there untouched, and so does a document
+    /// that is already installed and current.
     /// </summary>
     public static RemoteProfileResult Install(string? json, string? destination = null)
     {
@@ -172,6 +251,13 @@ public static class RemoteProfiles
         try
         {
             var path = string.IsNullOrWhiteSpace(destination) ? CachePath : destination;
+
+            // A cache from an older build is ignored by the catalogue, so installing the same text again does change
+            // what is in use.
+            if (ProfileCatalog.IsRemoteCacheCurrent(path, UpdateService.CurrentVersion) &&
+                BoundedTextFile.TryReadAllText(path) == json)
+                return Unchanged(count);
+
             AtomicFile.WriteAllText(path, json);
 
             // The version of the app that accepted the table, so a later build can tell a cache that predates its own
@@ -186,6 +272,13 @@ public static class RemoteProfiles
         }
     }
 
+    /// <summary>
+    /// AllowAutoRedirect off: the refresh follows redirects itself, checking the host at every hop. Decompression on:
+    /// the size cap then counts decompressed bytes, which is what <see cref="ReadBoundedAsync"/> reads.
+    /// </summary>
+    internal static HttpClientHandler CreateHandler() =>
+        new() { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All };
+
     /// <summary>The shared client, created once and only when a refresh actually runs.</summary>
     private static HttpClient Client
     {
@@ -193,8 +286,7 @@ public static class RemoteProfiles
         {
             lock (Gate)
             {
-                // AllowAutoRedirect off: RefreshAsync follows redirects itself, checking the host at every hop.
-                return _client ??= new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                return _client ??= new HttpClient(CreateHandler())
                 {
                     Timeout = RequestTimeout
                 };

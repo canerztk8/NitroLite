@@ -54,6 +54,10 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
     /// <summary>Run on rescan, after the read-back reset: drops the capability caches and starts a fresh probe.</summary>
     private readonly Action? _onRescan;
 
+    private readonly Func<Task<bool>>? _hardwareChanged;
+
+    public Task<bool> HardwareChangedSinceLaunchSnapshotAsync() => _hardwareChanged?.Invoke() ?? Task.FromResult(false);
+
     /// <summary>Whether the Acer service channel is encrypted, as the live client knows it.</summary>
     private readonly Func<bool?>? _channelEncrypted;
     private readonly Func<IReadOnlyList<string>>? _modeRoute;
@@ -72,10 +76,12 @@ public sealed class WindowsPlatformSnapshot : IPlatformSnapshot, IRescannableBac
         Func<string>? backendDetail = null,
         Action? onRescan = null,
         Func<bool?>? channelEncrypted = null,
-        Func<IReadOnlyList<string>>? modeRoute = null)
+        Func<IReadOnlyList<string>>? modeRoute = null,
+        Func<Task<bool>>? hardwareChanged = null)
     {
         _modeRoute = modeRoute;
         _onRescan = onRescan;
+        _hardwareChanged = hardwareChanged;
         _channelEncrypted = channelEncrypted;
         Identity = identity ?? throw new ArgumentNullException(nameof(identity));
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));

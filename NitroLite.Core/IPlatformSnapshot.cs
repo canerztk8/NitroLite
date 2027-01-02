@@ -92,6 +92,12 @@ public interface IRescannableBackend
     /// </summary>
     void ResetReadBackCounters();
 
+    /// <summary>
+    /// For a start where nothing else asks for a rescan. A launch answered from a saved probe is checked against the
+    /// hardware; true means the answers differ and the window should rescan.
+    /// </summary>
+    Task<bool> HardwareChangedSinceLaunchSnapshotAsync() => Task.FromResult(false);
+
     /// <summary>The probe snapshot as it stands right now.</summary>
     IPlatformSnapshot Snapshot { get; }
 
