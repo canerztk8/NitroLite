@@ -23,7 +23,7 @@ namespace NitroLite.Tests;
 /// single real regression.
 /// </para>
 /// <para>
-/// The OpenRGB client is pointed at a closed port so a developer running OpenRGB on 6742 cannot change a result.
+/// The OpenRGB client is given no server to reach so a developer running OpenRGB on 6742 cannot change a result.
 /// </para>
 /// </remarks>
 public class WpfParityUiTests
