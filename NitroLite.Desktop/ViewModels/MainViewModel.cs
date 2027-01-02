@@ -1199,6 +1199,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         INitroKeyListener? nitroKey = null,
         INitroSenseWatcher? nitroSense = null,
         FanStallWatchdog? fanStall = null,
+        TimeSpan? fanStepInterval = null,
         Action<string>? urlOpener = null,
         Task? probeTask = null,
         SessionVerification? verification = null,
@@ -1295,7 +1296,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // The curve's own clock, started by InitializeAsync once the first read is done and stopped by Dispose. It is
         // built here rather than lazily so a test can assert the cadence without a window.
-        _curveLoop = new FanCurveLoop(StepFanAsync);
+        // Only a test passes an interval; production always gets FanCurveLoop.DefaultInterval.
+        _curveLoop = new FanCurveLoop(StepFanAsync, fanStepInterval);
 
         // A settings file written by an older build can carry a profile for a helper or a duplicate of a title that is
         // already listed. Cleaning it here is the one place it is safe: the scan filters its own candidates, so running
@@ -3069,6 +3071,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// probe has answered can be asserted without a window.
     /// </summary>
     public bool FanCurveRunning => _curveLoop.IsRunning;
+
+    /// <summary>How many fan steps have finished. For tests, which wait for steps rather than for time.</summary>
+    public long FanStepsFinished => _curveLoop.StepsFinished;
 
     public int CustomCpuPercent
     {

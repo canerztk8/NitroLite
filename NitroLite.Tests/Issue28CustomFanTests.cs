@@ -439,6 +439,14 @@ public class Issue28CustomFanTests
         Assert.True(condition(), "the condition did not become true within " + timeoutMs + " ms");
     }
 
+    /// <summary>
+    /// Returns once the fan loop has finished a step beyond <paramref name="before"/>, the count read before the card
+    /// was touched. The loop steps as soon as it is armed and then leaves a second and a half in which a test can
+    /// count the writes of a click alone. A card the loop does not run for has no step to wait for.
+    /// </summary>
+    private static Task FirstFanStepAsync(MainViewModel vm, long before) =>
+        vm.FanCurveRunning ? WaitUntilAsync(() => vm.FanStepsFinished > before) : Task.CompletedTask;
+
     private static void Pick(MainViewModel vm, FanSegmentKind kind) =>
         vm.FanSegments.First(s => s.Kind == kind).SelectCommand.Execute(null);
 
@@ -452,11 +460,12 @@ public class Issue28CustomFanTests
     {
         var hardware = new Phase3Fakes.StubHardware { Sample = Warm() };
         using var vm = await ReadyAsync(hardware);
+        long steps = vm.FanStepsFinished;
         Pick(vm, FanSegmentKind.Custom);
 
         // The click's own write, then the loop's first step, which commits; after that the loop is quiet.
         await WaitUntilAsync(() => Writes(hardware).Length >= 2);
-        await Task.Delay(2000);
+        await FirstFanStepAsync(vm, steps);
         hardware.FanWrites.Clear();
 
         if (inApp) await vm.ApplyModeAsync(OperatingMode.Extreme);
@@ -476,8 +485,9 @@ public class Issue28CustomFanTests
     {
         var hardware = new Phase3Fakes.StubHardware { Sample = Warm() };
         using var vm = await ReadyAsync(hardware);
+        long steps = vm.FanStepsFinished;
         Pick(vm, from);
-        await Task.Delay(2000); // the loop's first step for the card just picked
+        await FirstFanStepAsync(vm, steps); // the loop's first step for the card just picked
         hardware.FanWrites.Clear();
 
         Pick(vm, FanSegmentKind.Curve);
@@ -520,8 +530,9 @@ public class Issue28CustomFanTests
     {
         var hardware = new Phase3Fakes.StubHardware { Sample = Warm() };
         using var vm = await ReadyAsync(hardware);
+        long steps = vm.FanStepsFinished;
         Pick(vm, FanSegmentKind.Curve);
-        await Task.Delay(2000); // the loop's first step under the curve
+        await FirstFanStepAsync(vm, steps); // the loop's first step under the curve
         hardware.FanWrites.Clear();
 
         Pick(vm, kind);
@@ -539,9 +550,10 @@ public class Issue28CustomFanTests
     {
         var hardware = new Phase3Fakes.StubHardware { Sample = Warm() };
         using var vm = await ReadyAsync(hardware);
+        long steps = vm.FanStepsFinished;
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == mode);
         vm.CurveEnabled = true;
-        await Task.Delay(2000); // the loop's first step
+        await FirstFanStepAsync(vm, steps); // the loop's first step
         hardware.FanWrites.Clear();
 
         // Over an Auto card the shown pill already is Auto: the click on it still has to turn the curve off.
@@ -557,8 +569,9 @@ public class Issue28CustomFanTests
         var hardware = new Phase3Fakes.StubHardware { Sample = Warm() };
         var settings = new AppSettings();
         using var vm = await ReadyAsync(hardware, settings);
+        long steps = vm.FanStepsFinished;
         Pick(vm, FanSegmentKind.Curve);
-        await Task.Delay(2000); // the loop's first step sees a reading; without one there is nothing to lose
+        await FirstFanStepAsync(vm, steps); // the loop's first step sees a reading; without one there is nothing to lose
 
         hardware.Sample = new MonitorData();
         await vm.RefreshTelemetryAsync();
@@ -775,8 +788,9 @@ public class Issue28CustomFanTests
         using var _ = vm;
         Pick(vm, FanSegmentKind.Curve);
         hardware.ReportedFanMode = FanMode.Custom; // what the pre-game snapshot reads
+        long steps = vm.FanStepsFinished + 1; // one may already be under way
         await StartGameAsync(vm, scanner);
-        await Task.Delay(2000); // the loop's first step sees a reading
+        await FirstFanStepAsync(vm, steps); // a step under the game sees a reading
 
         hardware.Sample = new MonitorData();
         await vm.RefreshTelemetryAsync();

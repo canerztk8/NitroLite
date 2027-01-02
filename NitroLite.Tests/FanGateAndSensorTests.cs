@@ -53,9 +53,9 @@ public class FanGateAndSensorTests
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
-        // Longer than one loop period, so the loop itself has stepped on the good reading. A reading that is lost
+        // The loop itself has stepped on the good reading. A reading that is lost
         // before the loop has ever seen one is "no reading yet", which the loop waits out instead of handing back.
-        await Task.Delay(2000);
+        await CleanupA1Tests.FanStepsAsync(vm, 1);
 
         // The reading is lost: the loop hands the fans back, and that write is held inside the gate.
         hardware.Sample = LostReading();
@@ -107,8 +107,8 @@ public class FanGateAndSensorTests
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
-        // Longer than one loop period, so the loop itself has stepped on the good reading (see the slider test).
-        await Task.Delay(2000);
+        // The loop itself has stepped on the good reading (see the slider test).
+        await CleanupA1Tests.FanStepsAsync(vm, 1);
 
         hardware.Sample = LostReading();
         await vm.RefreshTelemetryAsync();
@@ -218,8 +218,8 @@ public class FanGateAndSensorTests
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
-        // Longer than one loop period, so the loop itself has stepped on the good reading.
-        await Task.Delay(2000);
+        // The loop itself has stepped on the good reading.
+        await CleanupA1Tests.FanStepsAsync(vm, 1);
 
         string logBefore = AppLog.ReadAllText() ?? "";
         hardware.Sample = LostReading();
@@ -228,9 +228,9 @@ public class FanGateAndSensorTests
         // The first attempt is made at once, and is refused.
         await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Auto) == 1, 5000);
 
-        // The loop keeps stepping — this is more than three steps — and does not ask again. The clock is the fan
+        // The loop keeps stepping and does not ask again. The clock is the fan
         // loop's own, so the steps are real and half a minute has not passed for it.
-        await Task.Delay(5000);
+        await CleanupA1Tests.FanStepsAsync(vm, 4);
         Assert.Equal(1, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
 
         // The card does not claim an Auto the firmware refused: the fans are still at the fixed speed.
@@ -246,7 +246,7 @@ public class FanGateAndSensorTests
         clock.Advance(31_000);
         await vm.RefreshTelemetryAsync();
         await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Auto) == 2, 5000);
-        await Task.Delay(1500);
+        await CleanupA1Tests.FanStepsAsync(vm, 2);
 
         // Refused again, and still the one line.
         Assert.Equal(2, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
@@ -273,7 +273,7 @@ public class FanGateAndSensorTests
         vm.CurveEnabled = false;
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
-        await Task.Delay(2000);
+        await CleanupA1Tests.FanStepsAsync(vm, 1);
 
         string logBefore = AppLog.ReadAllText() ?? "";
         var hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -284,8 +284,8 @@ public class FanGateAndSensorTests
         hardware.Sample = LostReading();
         await vm.RefreshTelemetryAsync();
 
-        // More than three steps, each of which gives up on the gate after a second.
-        await Task.Delay(5500);
+        // Each of these steps gives up on the gate after a second.
+        await CleanupA1Tests.FanStepsAsync(vm, 3);
 
         string log = (AppLog.ReadAllText() ?? "").Substring(logBefore.Length);
         Assert.Equal(1, CountLines(log, "The fans could not be set to automatic"));
@@ -406,7 +406,7 @@ public class FanGateAndSensorTests
         // on a number that counts as measured again.
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 8000);
-        await Task.Delay(2500);
+        await CleanupA1Tests.FanStepsAsync(vm, 2);
 
         Assert.Equal(1, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
         Assert.Contains(hardware.FanWritesSnapshot(), w => w.Mode == FanMode.Custom);
@@ -440,7 +440,7 @@ public class FanGateAndSensorTests
         Assert.True(marker.IsSet);
 
         // The reading is lost, and the hand-back holds the gate with its Auto write out.
-        await Task.Delay(2000);
+        await CleanupA1Tests.FanStepsAsync(vm, 1);
         hardware.Sample = LostReading();
         await vm.RefreshTelemetryAsync();
         await hardware.AutoEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -495,7 +495,7 @@ public class FanGateAndSensorTests
         FixedFanSpeedMarker? fanSpeedMarker = null)
     {
         var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(),
-            fanSpeedMarker: fanSpeedMarker);
+            fanSpeedMarker: fanSpeedMarker, fanStepInterval: CleanupA1Tests.FanStep);
         if (clock != null) vm.FanClock = clock;
         await vm.InitializeAsync();
         return vm;

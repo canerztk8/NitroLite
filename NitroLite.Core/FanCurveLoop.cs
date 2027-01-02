@@ -38,6 +38,7 @@ public sealed class FanCurveLoop : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private bool _disposed;
+    private long _stepsFinished;
 
     /// <param name="step">One evaluation. Called on a background thread, so it must not touch the UI.</param>
     /// <param name="interval">Overridable so a test can drive the loop without waiting a second and a half.</param>
@@ -58,6 +59,12 @@ public sealed class FanCurveLoop : IDisposable
             lock (_gate) return _loop is { IsCompleted: false };
         }
     }
+
+    /// <summary>
+    /// How many steps have finished since this object was created, failed ones included. A test waits for this number
+    /// to move instead of sleeping for what it hopes is long enough.
+    /// </summary>
+    public long StepsFinished => Interlocked.Read(ref _stepsFinished);
 
     /// <summary>Starts the loop. Calling it twice is a no-op rather than a second loop.</summary>
     public void Start()
@@ -171,6 +178,7 @@ public sealed class FanCurveLoop : IDisposable
         }
         finally
         {
+            Interlocked.Increment(ref _stepsFinished);
             _stepGate.Release();
         }
     }
