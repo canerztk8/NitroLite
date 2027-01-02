@@ -1,4 +1,5 @@
-﻿using NitroLite.Core.Hardware;
+﻿using System.IO;
+using NitroLite.Core.Hardware;
 
 namespace NitroLite.Core;
 
@@ -531,15 +532,45 @@ public sealed class GameProfileService
         var processes = await ScanAsync().ConfigureAwait(false);
         if (processes.Count == 0) return null;
 
+        // A few hash lookups per process first, so that only one some rule could name is compared rule by rule.
+        var likely = Nameable(processes, candidates);
         foreach (var profile in candidates)
         {
-            foreach (var process in processes)
+            foreach (var process in likely)
             {
                 if (process.Matches(profile.ExeName)) return (profile, process);
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The processes, in table order, that share a name with a rule in any of the ways
+    /// <see cref="RunningProcess.Matches"/> compares them. It may keep one too many, never one too few.
+    /// </summary>
+    private static List<RunningProcess> Nameable(
+        IReadOnlyList<RunningProcess> processes, IReadOnlyList<GameProfile> candidates)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in candidates)
+        {
+            var wanted = profile.ExeName.Trim();
+            names.Add(wanted);
+            names.Add(Path.GetFileNameWithoutExtension(wanted));
+        }
+
+        var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+        var kept = new List<RunningProcess>();
+        foreach (var process in processes)
+        {
+            ReadOnlySpan<char> fileName = process.FileName;
+            if (lookup.Contains(fileName) || names.Contains(process.Name) ||
+                lookup.Contains(Path.GetFileNameWithoutExtension(fileName)))
+                kept.Add(process);
+        }
+
+        return kept;
     }
 
     /// <summary>
