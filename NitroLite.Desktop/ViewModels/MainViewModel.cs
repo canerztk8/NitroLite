@@ -946,6 +946,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly FanCurveLoop _curveLoop;
 
+    /// <summary>How many fan steps have finished. For tests, which wait for steps rather than for time.</summary>
+    public long FanStepsFinished => _curveLoop.StepsFinished;
+
     /// <summary>
     /// Catches a fan that has stopped while its die is hot. Fed from the telemetry tick, and only with readings the
     /// Acer service actually produced: the fallback path reports 0 RPM because nothing measured the fans.
@@ -3071,9 +3074,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// probe has answered can be asserted without a window.
     /// </summary>
     public bool FanCurveRunning => _curveLoop.IsRunning;
-
-    /// <summary>How many fan steps have finished. For tests, which wait for steps rather than for time.</summary>
-    public long FanStepsFinished => _curveLoop.StepsFinished;
 
     public int CustomCpuPercent
     {
