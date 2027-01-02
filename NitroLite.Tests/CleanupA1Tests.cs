@@ -42,7 +42,7 @@ public class CleanupA1Tests
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
 
-        await AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
         await WaitUntilAsync(() => vm.SelectedFanMode?.Mode == FanMode.Auto, 2000);
         Assert.Equal(vm.Labels.FanTemperatureLostHandedBack, vm.Status);
     }
@@ -64,7 +64,7 @@ public class CleanupA1Tests
         {
             clock.Advance(2000);
             await vm.RefreshTelemetryAsync();
-            await Task.Delay(200);
+            await FanStepsAsync(vm, 0);
         }
 
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
@@ -112,7 +112,7 @@ public class CleanupA1Tests
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
 
         await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Custom) >= 2, 6000);
-        await Task.Delay(1600);
+        await FanStepsAsync(vm, 2);
 
         Assert.True(hardware.HasFanWrite(w => w.Mode == FanMode.Custom && w.Cpu == 30 && w.Gpu == 30));
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Custom && (w.Cpu > 30 || w.Gpu > 30)));
@@ -138,10 +138,10 @@ public class CleanupA1Tests
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
         // Start-up is not a lost reading: with the clock standing still the grace never runs out.
-        await Task.Delay(2000);
+        await FanStepsAsync(vm, 3);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
 
-        await AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
         await WaitUntilAsync(() => vm.SelectedFanMode?.Mode == FanMode.Auto, 2000);
     }
 
@@ -164,7 +164,7 @@ public class CleanupA1Tests
 
         // The loop stopped with the card: no more refused writes pile up.
         int custom = hardware.CountFanWrites(w => w.Mode == FanMode.Custom);
-        await Task.Delay(2000);
+        await Task.Delay(10 * FanStep);
         Assert.Equal(custom, hardware.CountFanWrites(w => w.Mode == FanMode.Custom));
         Assert.False(vm.FanCurveRunning);
     }
@@ -322,9 +322,9 @@ public class CleanupA1Tests
         await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Custom) >= 2, 6000);
 
         // Settled: the loop has committed the speed and proposes nothing more.
-        await Task.Delay(1800);
+        await FanStepsAsync(vm, 2);
         int settled = hardware.CountFanWrites(w => w.Mode == FanMode.Custom);
-        await Task.Delay(1800);
+        await FanStepsAsync(vm, 2);
         Assert.Equal(settled, hardware.CountFanWrites(w => w.Mode == FanMode.Custom));
 
         int settledFifty = hardware.CountFanWrites(w => w.Mode == FanMode.Custom && w.Cpu == 50 && w.Gpu == 50);
@@ -348,12 +348,14 @@ public class CleanupA1Tests
         vm.SelectedFanMode = vm.FanModes.First(f => f.Mode == FanMode.Custom);
         await WaitUntilAsync(() => hardware.HasFanWrite(w => w.Mode == FanMode.Custom), 4000);
 
+        // The sleep is the gap since the step before it, so there has to have been one.
+        await FanStepsAsync(vm, 0);
         clock.Advance(60_000);
-        await Task.Delay(3200);
+        await FanStepsAsync(vm, 3);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
         Assert.Equal(FanMode.Custom, vm.SelectedFanMode?.Mode);
 
-        await AdvanceUntilAsync(clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
+        await AdvanceUntilAsync(vm, clock, () => hardware.HasFanWrite(w => w.Mode == FanMode.Auto), 25000);
     }
 
     // ---------------------------------------------------------------- 10. the mode read-back
@@ -395,9 +397,27 @@ public class CleanupA1Tests
 
     private static async Task<MainViewModel> ReadyAsync(A1Hardware hardware, FakeClock clock)
     {
-        var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath()) { FanClock = clock.Now };
+        var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(), fanStepInterval: FanStep)
+        {
+            FanClock = clock.Now
+        };
         await vm.InitializeAsync();
         return vm;
+    }
+
+    /// <summary>The fan loop's period in these tests. The app's own is fifteen times as long, and most of these tests used
+    /// to spend their time waiting for it.</summary>
+    internal static readonly TimeSpan FanStep = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// Returns once the fan loop has started and finished <paramref name="steps"/> more steps. A step already under way
+    /// may have read its inputs before the test changed them, so it is not counted. It fails when the loop does not
+    /// step: a fixed sleep let such a test pass without the loop having run at all.
+    /// </summary>
+    internal static Task FanStepsAsync(MainViewModel vm, int steps)
+    {
+        long target = vm.FanStepsFinished + 1 + steps;
+        return WaitUntilAsync(() => vm.FanStepsFinished >= target, 20000);
     }
 
     // 10 s rather than 3 s: a shared CI runner under the full parallel suite has missed 3 s on a condition that holds
@@ -415,47 +435,32 @@ public class CleanupA1Tests
     }
 
     /// <summary>
-    /// Lets fake time pass with the fan steps until the condition holds: every read of the clock (one per fan step)
-    /// moves it six seconds. Tied to the steps rather than to real time, so a slow, loaded run can never put more than
-    /// six fake seconds between two steps and be mistaken for a sleep (ten seconds), however late a step runs.
+    /// Lets fake time pass until the condition holds: six seconds, then a fan step that has seen them, and again. Tied
+    /// to the steps rather than to real time, so a slow, loaded run can never put more than six fake seconds between
+    /// two steps and be mistaken for a sleep (ten seconds), however late a step runs; and the clock stands still from
+    /// the moment the condition holds.
     /// </summary>
-    internal static async Task AdvanceUntilAsync(FakeClock clock, Func<bool> condition, int timeoutMs)
+    internal static async Task AdvanceUntilAsync(MainViewModel vm, FakeClock clock, Func<bool> condition, int timeoutMs)
     {
-        clock.AutoStepMs = 6000;
-        try
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition() && DateTime.UtcNow < deadline)
         {
-            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-            while (DateTime.UtcNow < deadline)
-            {
-                if (condition()) return;
-                await Task.Delay(100);
-            }
+            clock.Advance(6000);
 
-            Assert.True(condition(), "the condition did not become true within " + timeoutMs + " ms");
+            // The step under way may have read the clock before it moved, so the one after it is waited for. The loop
+            // stops once it has handed the fans back, which is what the condition is for.
+            long target = vm.FanStepsFinished + 2;
+            await WaitUntilAsync(() => condition() || vm.FanStepsFinished >= target);
         }
-        finally
-        {
-            clock.AutoStepMs = 0;
-        }
+
+        Assert.True(condition(), "the condition did not become true within " + timeoutMs + " ms");
     }
 
     internal sealed class FakeClock
     {
         private long _ms = 1_000_000;
-        private long _autoStepMs;
 
-        /// <summary>When above zero, every read moves the clock this far first.</summary>
-        public long AutoStepMs
-        {
-            get => Interlocked.Read(ref _autoStepMs);
-            set => Interlocked.Exchange(ref _autoStepMs, value);
-        }
-
-        public long Now()
-        {
-            long step = AutoStepMs;
-            return step > 0 ? Interlocked.Add(ref _ms, step) : Interlocked.Read(ref _ms);
-        }
+        public long Now() => Interlocked.Read(ref _ms);
 
         public void Advance(long ms) => Interlocked.Add(ref _ms, ms);
     }

@@ -116,7 +116,7 @@ public class AuditG1Tests
         await vm.RefreshTelemetryAsync();
 
         // Long enough for at least one hand-back to time out on the gate.
-        await Task.Delay(1800);
+        await CleanupA1Tests.FanStepsAsync(vm, 1);
         Assert.False(hardware.HasFanWrite(w => w.Mode == FanMode.Auto));
 
         block.SetResult(true);
@@ -145,7 +145,7 @@ public class AuditG1Tests
 
         // The first Auto write throws, and is not repeated while the loop keeps stepping.
         await WaitUntilAsync(() => hardware.CountFanWrites(w => w.Mode == FanMode.Auto) >= 1, 5000);
-        await Task.Delay(4000);
+        await CleanupA1Tests.FanStepsAsync(vm, 3);
         Assert.Equal(1, hardware.CountFanWrites(w => w.Mode == FanMode.Auto));
 
         // Half a minute later, with the reading still gone, the hand-back is tried again and lands.
@@ -581,7 +581,7 @@ public class AuditG1Tests
         // The reading comes back before the UI thread has run anything.
         hardware.Sample = Hot(70);
         await vm.RefreshTelemetryAsync();
-        await Task.Delay(3500);
+        await CleanupA1Tests.FanStepsAsync(vm, 3);
 
         var writes = hardware.FanWritesSnapshot();
         int auto = writes.FindIndex(w => w.Mode == FanMode.Auto);
@@ -699,7 +699,8 @@ public class AuditG1Tests
 
     private static async Task<MainViewModel> ReadyAsync(RecordingHardware hardware)
     {
-        var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath());
+        var vm = new MainViewModel(new AppSettings(), hardware, null, TempSettingsPath(),
+            fanStepInterval: CleanupA1Tests.FanStep);
         await vm.InitializeAsync();
         return vm;
     }
