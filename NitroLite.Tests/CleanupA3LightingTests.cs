@@ -320,7 +320,7 @@ public class CleanupA3LightingTests
         await WaitUntilAsync(() => hardware.LightingInFlight > 0);
 
         onAdapter = false;
-        await vm.RefreshTelemetryAsync();
+        await vm.RefreshTelemetryAsync().WaitAsync(TimeSpan.FromMilliseconds(Settle));
         Assert.True(hardware.LightingInFlight > 0);
         answer.SetResult();
         await paint;
